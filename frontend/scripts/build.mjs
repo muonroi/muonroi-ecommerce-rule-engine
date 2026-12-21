@@ -80,7 +80,7 @@ for (const file of readdirSync(outDir)) {
       .replace(/\/vendor\/([a-z-]+)\/index\.js/g, `/vendor/$1/index.js?v=${v}`));
   } else if (file.endsWith('.js')) {
     writeFileSync(path, readFileSync(path, 'utf8')
-      .replace(/(from\s+['"]\.\/[a-z-]+\.js)(['"])/g, `$1?v=${v}$2`));
+      .replace(/(from\s+['"]\.\/[A-Za-z0-9._-]+\.js)(['"])/g, `$1?v=${v}$2`));
   }
 }
 for (const folder of readdirSync(join(outDir, 'vendor'))) {
@@ -88,7 +88,16 @@ for (const folder of readdirSync(join(outDir, 'vendor'))) {
     if (!file.endsWith('.js')) continue;
     const path = join(outDir, 'vendor', folder, file);
     writeFileSync(path, readFileSync(path, 'utf8')
-      .replace(/(from\s+['"]\.\/[a-z-]+\.js)(['"])/g, `$1?v=${v}$2`));
+      .replace(/(from\s+['"]\.\/[A-Za-z0-9._-]+\.js)(['"])/g, `$1?v=${v}$2`)
+);
+  }
+}
+for (const dir of [outDir, ...readdirSync(join(outDir, 'vendor')).map(f => join(outDir, 'vendor', f))]) {
+  for (const file of readdirSync(dir)) {
+    if (!file.endsWith('.js')) continue;
+    const text = readFileSync(join(dir, file), 'utf8');
+    const bad = text.match(/(?:from\s+|import\s*\(\s*)['"]\.\/[A-Za-z0-9._-]+\.js['"]/g);
+    if (bad) { console.error(`Unversioned relative import in ${file}: ${bad.join(', ')}`); process.exit(1); }
   }
 }
 console.log(`Frontend built -> ${outDir} (${vendorFiles} vendor files, build ${v})`);
