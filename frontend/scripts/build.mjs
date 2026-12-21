@@ -88,9 +88,7 @@ for (const folder of readdirSync(join(outDir, 'vendor'))) {
     if (!file.endsWith('.js')) continue;
     const path = join(outDir, 'vendor', folder, file);
     writeFileSync(path, readFileSync(path, 'utf8')
-      .replace(/(from\s+['"]\.\/[a-z-]+\.js)(['"])/g, `$1?v=${v}$2`)
-      .replace(/(from\s+['"]@muonroi\/[a-z-]+)(['"])/g,
-        (m, spec, q) => `${spec}?v=${v}${q}`));
+      .replace(/(from\s+['"]\.\/[a-z-]+\.js)(['"])/g, `$1?v=${v}$2`));
   }
 }
 console.log(`Frontend built -> ${outDir} (${vendorFiles} vendor files, build ${v})`);
