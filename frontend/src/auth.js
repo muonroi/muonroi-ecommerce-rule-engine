@@ -19,6 +19,7 @@ let currentUser = null;
 export function getCurrentUser() { return currentUser; }
 
 function renderAuthState() {
+  window.dispatchEvent(new CustomEvent('muonroi-auth', {detail: {user: currentUser}}));
   const area = $('authArea');
   if (!area) return;
   if (currentUser) {

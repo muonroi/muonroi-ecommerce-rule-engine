@@ -4,9 +4,17 @@
 <meta charset="utf-8"/>
 <meta name="viewport" content="width=device-width, initial-scale=1"/>
 <title>Muonroi Studio — Quy trình &amp; PDF kéo thả</title>
-<link rel="stylesheet" href="/studio.css?v=8"/>
+<link rel="stylesheet" href="/studio.css?v=9"/>
 </head>
 <body>
+<mu-app-shell id="appShell" app-name="Muonroi Studio"
+  app-subtitle="Quy trình, campaign và PDF kéo thả — không cần biết lập trình"
+  tenant-name="Chưa đăng nhập" edition="Enterprise" active="dashboard" lang="vi">
+  <span slot="title" id="shellTitle">Tổng quan</span>
+  <span slot="actions" class="shell-actions">
+    <a href="/components-demo.html">Nhúng thử component</a>
+    <a href="/swagger">Swagger</a>
+  </span>
 <header>
   <div>
     <h1>Muonroi Studio</h1>
@@ -82,17 +90,46 @@
 </section>
 
 <nav class="tabs" aria-label="Khu vực làm việc">
-  <button class="tab active" data-tab="workflow"><span data-icon="workflow" data-icon-size="16"></span> Quy trình</button>
+  <button class="tab active" data-tab="dashboard"><span data-icon="home" data-icon-size="16"></span> Tổng quan</button>
+  <button class="tab" data-tab="workflow"><span data-icon="workflow" data-icon-size="16"></span> Quy trình</button>
   <button class="tab" data-tab="data"><span data-icon="database" data-icon-size="16"></span> Dữ liệu của tôi</button>
   <button class="tab" data-tab="pdf"><span data-icon="receipt" data-icon-size="16"></span> Thiết kế PDF</button>
   <button class="tab" data-tab="runs"><span data-icon="history" data-icon-size="16"></span> Lịch sử chạy</button>
   <button class="tab" data-tab="logs"><span data-icon="list" data-icon-size="16"></span> Nhật ký hệ thống</button>
   <button class="tab" data-tab="outbox"><span data-icon="inbox" data-icon-size="16"></span> Hộp thư đi</button>
+  <button class="tab" data-tab="admin"><span data-icon="users" data-icon-size="16"></span> Quản trị</button>
 </nav>
 
 <main>
+  <!-- ═══════════ DASHBOARD TAB ═══════════ -->
+  <section id="tab-dashboard" class="tab-panel active">
+    <div class="card">
+      <div class="dash-toolbar">
+        <h2>Tổng quan shop của bạn</h2>
+        <button class="btn secondary small" id="dashRefresh" type="button">Tải lại số liệu</button>
+      </div>
+      <p class="muted">Số liệu thật từ máy chủ: quy trình, mẫu PDF, người dùng, lần chạy gần đây
+        và gói (edition/license) của shop. Bấm vào một thẻ số liệu để tới đúng khu vực làm việc.</p>
+      <div id="dashboardBody"><p class="muted">Đang kiểm tra đăng nhập…</p></div>
+    </div>
+  </section>
+
+  <!-- ═══════════ ADMIN TAB ═══════════ -->
+  <section id="tab-admin" class="tab-panel">
+    <div class="card">
+      <div class="dash-toolbar">
+        <h2>Quản trị người dùng &amp; shop</h2>
+        <button class="btn secondary small" id="adminRefresh" type="button">Tải lại</button>
+      </div>
+      <p class="muted">Quản trị shop xem người dùng trong shop của mình; quản trị hệ thống (host)
+        xem mọi shop (tenant) và người dùng của từng shop. Mục nào bạn không có quyền,
+        hệ thống sẽ nói rõ bằng tiếng Việt — dữ liệu luôn được máy chủ kiểm tra lại.</p>
+      <div id="adminBody"><p class="muted">Đang kiểm tra đăng nhập…</p></div>
+    </div>
+  </section>
+
   <!-- ═══════════ WORKFLOW TAB ═══════════ -->
-  <section id="tab-workflow" class="tab-panel active">
+  <section id="tab-workflow" class="tab-panel">
     <div class="toolbar card">
       <div class="toolbar-group" role="group" aria-label="Mẫu quy trình">
         <button class="btn secondary" data-template="pricing">Tính giá</button>
@@ -426,10 +463,12 @@
 </div>
 
 <div id="toast" role="status" aria-live="polite"></div>
+</mu-app-shell>
 <script type="importmap">
 {"imports": {
   "@muonroi/ui-engine-contract": "/vendor/ui-engine-contract/index.js",
-  "@muonroi/ui-engine-client": "/vendor/ui-engine-client/index.js"
+  "@muonroi/ui-engine-client": "/vendor/ui-engine-client/index.js",
+  "@muonroi/ui-engine-components": "/vendor/ui-engine-components/index.js"
 }}
 </script>
 <script type="module" src="/main.js"></script>

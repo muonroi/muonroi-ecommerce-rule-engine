@@ -9,6 +9,7 @@ import { cart, loadUiContract, snapshot } from './palette-config.js';
 import { BAND_LABELS, loadSavedPdfTemplates, renderBands, renderFieldList, renderPdfPreview, renderPdfProps, savePdfTemplate, schedulePdfPreview } from './pdf-designer.js';
 import { loadLogs, loadOutbox, loadRuns } from './runs-logs.js';
 import { renderSimPanel, runPricingSim } from './simulation.js';
+import { initShell, loadAdmin, loadDashboard, setShellTitle } from './shell-dashboard.js';
 import { $, debounce, toast } from './util.js';
 import { buildWithAi, closeWizard, finishWizard, openAiModal, openWizard, renderWizardStep } from './wizard-ai.js';
 import { loadMyWorkflows, loadSavedWorkflows, loadTemplate, openSavedWorkflow, saveWorkflow } from './workflows.js';
@@ -18,6 +19,9 @@ export function switchTab(name) {
   document.querySelectorAll('.tab').forEach(t => t.classList.toggle('active', t.dataset.tab === name));
   document.querySelectorAll('.tab-panel').forEach(p =>
     p.classList.toggle('active', p.id === 'tab-' + name));
+  setShellTitle(name);
+  if (name === 'dashboard') loadDashboard();
+  if (name === 'admin') loadAdmin();
   if (name === 'outbox') loadOutbox();
   if (name === 'runs') loadRuns();
   if (name === 'logs') loadLogs();
@@ -229,8 +233,12 @@ export async function init() {
   document.querySelectorAll('[data-ai-example]').forEach(b =>
     b.addEventListener('click', () => { $('aiPrompt').value = b.dataset.aiExample; }));
 
+  // SaaS shell (sidebar/topbar/user menu from @muonroi/ui-engine-components)
+  // wraps the Studio; dashboard/admin load real /api/admin/* data.
+  initShell(switchTab);
   // User login (demo account one-click) + license badge/activation token.
   await initAuth();
+  loadDashboard();
   await loadUiActivation();
 
   const templateList = await api('/api/studio/workflow-templates');
@@ -243,6 +251,7 @@ export async function init() {
   loadSavedWorkflows(); loadSavedPdfTemplates(); loadData(); loadOutbox(); loadMyWorkflows();
   const deepLinkId = new URLSearchParams(location.search).get('workflow');
   if (deepLinkId) {
+    switchTab('workflow');
     try { await openSavedWorkflow(Number(deepLinkId)); }
     catch { toast('Không mở được workflow từ liên kết — có thể đã bị xoá.'); }
   }

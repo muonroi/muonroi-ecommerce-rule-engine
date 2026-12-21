@@ -134,6 +134,19 @@ Status (ecommerce-rule-engine demo, 2026-12-21):
 
 ## Phase 2 — Basic OSS components · ~3–4 weeks
 
+> **Status 2026-12-21: reduced Phase 2 shipped.** `@muonroi/ui-engine-components`
+> 0.3.0 on npm: `<mu-workflow-canvas>` (drag/drop nodes, input/output ports,
+> True/False branches, pan/zoom/fit, duplicate/delete; no minimap/multi-select/
+> auto-layout yet), `<mu-node-palette>` (contract groups + diacritic-insensitive
+> search), `<mu-properties-panel>` (schema-generated form; fact-insert chips
+> deferred to the expression/data-picker round) and `<mu-app-shell>` (SaaS
+> sidebar/topbar/user menu/tenant switcher). Design tokens (`--mu-*`), SVG
+> icons, vi/en i18n, shadow DOM, ESM+CJS+types, headless logic exported.
+> Studio demo runs inside the shell with a real dashboard + admin screens;
+> `/components-demo.html` proves framework-free embedding against the live
+> contract. Still open from this phase: RunHistoryPanel/TraceViewer/
+> DecisionTableEditor/LogViewer as components, SentenceSummary, dark theme.
+
 Move the "good enough" parts from rule-components down to OSS (or rewrite
 them leaner):
 

@@ -27,7 +27,8 @@ if (!outDir.endsWith('wwwroot')) {
 
 const vendorPackages = [
   ['@muonroi/ui-engine-contract', 'ui-engine-contract'],
-  ['@muonroi/ui-engine-client', 'ui-engine-client']
+  ['@muonroi/ui-engine-client', 'ui-engine-client'],
+  ['@muonroi/ui-engine-components', 'ui-engine-components']
 ];
 for (const [pkg] of vendorPackages) {
   const dist = join(frontendDir, 'node_modules', ...pkg.split('/'), 'dist');

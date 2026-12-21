@@ -32,11 +32,30 @@ features (billing, impersonation, audit UI) slot in without a rewrite.
 - **Seeded public demo accounts:** tenant admin `demo@muonroi.com` /
   `Demo@12345`, host admin `host@muonroi.com` / `Host@12345`.
 
+## Done in the OSS components + SaaS shell round (2026-12-21)
+
+- **`@muonroi/ui-engine-components` 0.3.0 (OSS, npm):** framework-free Web
+  Components over contract+client — `<mu-workflow-canvas>` (drag/drop,
+  True/False branch ports, pan/zoom), `<mu-node-palette>` (contract groups
+  + search), `<mu-properties-panel>` (schema-generated form) and
+  `<mu-app-shell>` (sidebar, topbar, user menu, tenant display/switcher,
+  `--mu-*` design tokens, vi/en). Headless graph/form/palette logic exported;
+  embed proof at `/components-demo.html` on the demo (palette/form react to a
+  node definition added to the contract object — same path as a BE release).
+- **Studio SaaS shell:** the demo Studio now runs inside `<mu-app-shell>`
+  (real component, installed from npm) with a permission-aware sidebar.
+- **Dashboard home:** real stats from `GET /api/admin/dashboard` (workflow /
+  PDF template / user counts, runs, edition + license tier, recent runs),
+  Vietnamese login/locked states for anonymous and under-permissioned users.
+- **Admin UI (read-only):** tenant admin sees own-tenant users
+  (`/api/admin/users`); host admin sees all tenants (`/api/admin/tenants`)
+  plus per-tenant users via the shell tenant switcher. Server still
+  enforces (403), UI hides/locks what the permission set cannot do.
+
 ## Next (in order)
 
-1. **Admin UI** (Studio): tenant list + user management + dashboard home
-   on top of `/api/admin/*`; role-aware menus (hide what the permission
-   set cannot do, server still enforces).
+1. **Admin mutations:** invite users by email, change roles, suspend users;
+   create/suspend tenants from the host UI (API + UI).
 2. **Tenant lifecycle:** create/suspend tenant, invite users by email,
    password reset, email verification, login rate-limiting/lockout.
 3. **Editions as data:** `Edition` entity (name, feature flags, limits —

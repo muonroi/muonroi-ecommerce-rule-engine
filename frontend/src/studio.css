@@ -255,3 +255,23 @@ h2 .icon{color:var(--brand-dark)}
 .auth-switch{margin:14px 0 6px}
 .link-btn{border:0;background:transparent;color:var(--brand-dark);font:inherit;
   font-weight:800;cursor:pointer;padding:4px 2px;text-decoration:underline}
+
+/* SaaS shell (<mu-app-shell>) + dashboard/admin */
+mu-app-shell{--mu-brand:var(--brand);--mu-brand-dark:var(--brand-dark);
+  --mu-brand-soft:var(--soft);--mu-bg:var(--bg);--mu-border:var(--border);
+  --mu-sidebar-bg:#0b3d3d;display:block;min-height:100dvh}
+.shell-actions{display:inline-flex;gap:14px;align-items:center}
+.shell-actions a{color:var(--brand-dark);font-weight:700;text-decoration:none}
+.shell-actions a:hover{text-decoration:underline}
+.dash-toolbar{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}
+.dash-head{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin:10px 0 14px}
+.edition-badge{background:var(--soft);border:1px solid var(--border);color:var(--brand-dark);
+  border-radius:999px;padding:5px 12px;font-size:13px;font-weight:800;white-space:nowrap}
+.stat-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px;margin-bottom:18px}
+.stat-card{text-align:left;background:#fbfdfd;border:2px solid var(--border);border-radius:14px;
+  padding:16px;cursor:pointer;font:inherit;display:flex;flex-direction:column;gap:4px}
+.stat-card:hover{border-color:var(--brand)}
+.stat-num{font-size:32px;font-weight:900;color:var(--brand-dark);line-height:1}
+.stat-label{color:var(--muted);font-weight:650;font-size:13.5px}
+.locked-panel{background:#fffbe6;border:1px solid #f0d98c;border-radius:14px;padding:18px;margin-top:12px}
+.locked-panel .btn{margin-top:8px}
