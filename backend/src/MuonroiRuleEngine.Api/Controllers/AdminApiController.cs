@@ -296,7 +296,12 @@ public sealed partial class AdminApiController(
         using IDisposable quotaLock = await QuotaGate.AcquireAsync(ct);
         BillingService.QuotaCheck quota = await billing.CheckAsync(tenantId, "user", ct);
         if (!quota.Allowed)
+        {
+            Audit(actor!, "quota.blocked", "Tenant", tenantId, tenantId,
+                quota.ErrorVi ?? "Vượt hạn mức người dùng.");
+            await db.SaveChangesAsync(ct);
             return StatusCode(StatusCodes.Status403Forbidden, new { error = quota.ErrorVi });
+        }
 
         string? temporaryPassword = string.IsNullOrEmpty(request.Password)
             ? TemporaryPassword.Generate() : null;

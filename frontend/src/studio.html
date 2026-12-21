@@ -102,6 +102,7 @@
   <button class="tab" data-tab="billing"><span data-icon="receipt" data-icon-size="16"></span> Gói &amp; thanh toán</button>
   <button class="tab" data-tab="credentials"><span data-icon="key" data-icon-size="16"></span> Kết nối &amp; khoá</button>
   <button class="tab" data-tab="admin"><span data-icon="users" data-icon-size="16"></span> Quản trị</button>
+  <button class="tab" data-tab="advanced"><span data-icon="shield" data-icon-size="16"></span> Ruleset động &amp; phân quyền</button>
 </nav>
 
 <main>
@@ -146,16 +147,27 @@
         Mục nào bạn không có quyền, hệ thống sẽ nói rõ bằng tiếng Việt.</p>
       <div id="adminBody"><p class="muted">Đang kiểm tra đăng nhập…</p></div>
     </div>
-    <details class="card advanced-card" id="ruleDepthCard">
-      <summary><strong>Nâng cao: kiểm soát phát hành quy tắc</strong>
+  </section>
+
+
+  <!-- ═══════════ ADVANCED TAB (Ruleset động & phân quyền) ═══════════ -->
+  <section id="tab-advanced" class="tab-panel">
+    <div class="card">
+      <h2>Ruleset động &amp; phân quyền</h2>
+      <p class="muted">Trang riêng cho quản trị: duyệt phiên bản bộ quy tắc đã xuất bản,
+        chạy thử cho một phần shop (canary), quay lại bản trước và đối chiếu phân quyền.
+        Khác với mục Người dùng &amp; shop — tại đây không quản lý tài khoản.</p>
+    </div>
+    <div class="card advanced-card" id="ruleDepthCard">
+      <h3><strong>Kiểm soát phát hành quy tắc</strong>
         <span class="muted">— duyệt phiên bản, áp dụng thử cho một phần shop rồi mới mở rộng,
-        quay lại bản trước khi cần. Chỉ quản trị cần mục này.</span></summary>
+        quay lại bản trước khi cần. Chỉ quản trị cần mục này.</span></h3>
       <p class="muted">Quy trình đã xuất bản chạy ngay không cần khởi động lại máy chủ.
         Tại đây bạn duyệt phiên bản chờ duyệt, kích hoạt hoặc quay lại bản trước,
         chạy thử cho một phần shop, sinh kịch bản kiểm thử tự động và đối chiếu phân quyền.
         Thuật ngữ kỹ thuật tương ứng: bộ quy tắc đã xuất bản (ruleset), chạy thử một phần
         (canary), đối chiếu phân quyền (AuthZ).</p>
-      <div id="ruleDepthBody"><p class="muted">Mở mục này để tải dữ liệu…</p></div>
+      <div id="ruleDepthBody"><p class="muted">Đang tải bộ quy tắc đã xuất bản…</p></div>
       <details class="advanced">
         <summary>Nâng cao cho nhà phát triển</summary>
         <p class="muted">Tài liệu API và trang nhúng thử giao diện dành cho lập trình viên tích hợp:
@@ -163,7 +175,7 @@
           <a href="/components-demo.html">Nhúng thử giao diện</a> ·
           <a href="/">Trang giới thiệu</a>.</p>
       </details>
-    </details>
+    </div>
   </section>
 
   <!-- ═══════════ WORKFLOW TAB ═══════════ -->
@@ -209,6 +221,7 @@
     <div id="wfValidation" class="validation" aria-live="polite"></div>
     <div id="aiBanner" class="ai-banner" hidden></div>
     <div id="publishInfo" class="publish-info" hidden></div>
+    <p id="wfTemplateNote" class="muted" role="status" hidden></p>
     <details class="card my-workflows" id="myWorkflowsBox">
       <summary><strong><span data-icon="folder" data-icon-size="16"></span> Quy trình của tôi</strong> <span class="muted">(mở, nhân bản, đổi tên, xoá)</span></summary>
       <div id="myWorkflows" style="margin-top:10px"><p class="muted">Đang tải…</p></div>
@@ -379,11 +392,13 @@
             <option value="">Tất cả</option><option value="Information">Thông tin</option>
             <option value="Warning">Cảnh báo</option><option value="Error">Lỗi</option><option value="Debug">Gỡ lỗi</option>
           </select></label>
-        <input id="logSearch" type="search" placeholder="Tìm trong log… (vd: Pricing, webhook, agent)"
+        <input id="logSearch" type="search" placeholder="Tìm theo nội dung, mức, nguồn, mã shop, mã truy vết…"
           aria-label="Tìm trong log" style="min-width:260px"/>
         <label class="inline"><input id="logAuto" type="checkbox"/> Tự làm mới mỗi 5 giây</label>
         <button class="btn secondary" id="logsRefresh">Tải lại</button>
       </div>
+      <p class="muted">Phạm vi tìm kiếm: chỉ khớp <strong>nội dung, mức độ, nguồn, mã shop,
+        mã truy vết và mã lượt chạy</strong> đang hiển thị trong bảng — không khớp trường kỹ thuật ẩn.</p>
       <div id="logsList" style="margin-top:12px"><p class="muted">Đang tải…</p></div>
     </div>
   </section>

@@ -25,7 +25,7 @@ namespace MuonroiRuleEngine.Api.Controllers;
 [ApiController]
 public sealed partial class AutomationController(
     AppDbContext db, WorkflowRunService runService, TenantScope tenantScope,
-    BillingService billing, WebhookReplayCache replayCache,
+    BillingService billing, WebhookReplayCache replayCache, AuditService audit,
     Muonroi.Logging.Abstractions.IMLog<AutomationController> log) : ControllerBase
 {
     private const int MaxWebhookPayloadBytes = 256 * 1024;
@@ -242,7 +242,12 @@ public sealed partial class AutomationController(
         if (error is not null) return BadRequest(new { error });
         BillingService.QuotaCheck quota = await billing.CheckAsync(input.TenantId, "run", ct);
         if (!quota.Allowed)
+        {
+            await audit.RecordAsync(input.TenantId, scope.User?.Email ?? "",
+                "quota.blocked", quota.ErrorVi ?? "Vượt hạn mức lượt chạy.",
+                actorUserId: scope.User?.Id ?? 0, targetType: "WorkflowRun", ct: ct);
             return StatusCode(StatusCodes.Status403Forbidden, new { error = quota.ErrorVi });
+        }
         WorkflowDefinition? def = null;
         if (input.WorkflowId is { } workflowId)
         {
@@ -390,7 +395,8 @@ public sealed class LogsController(
                        ? "hiển thị mọi shop (quản trị hệ thống). "
                        : "chỉ hiển thị nhật ký của shop bạn. ") +
                    "Khởi động lại máy chủ sẽ xoá bộ nhớ đệm này — nhật ký đầy đủ " +
-                   "nằm ở log ECS trên máy chủ.",
+                   "nằm ở log ECS trên máy chủ. Tìm kiếm chỉ khớp nội dung, mức, " +
+                   "nguồn, mã shop, mã truy vết và mã lượt chạy đang hiển thị.",
             entries = entries.Select(e => new
             {
                 timeUtc = e.TimeUtc,

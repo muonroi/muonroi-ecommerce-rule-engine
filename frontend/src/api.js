@@ -44,6 +44,7 @@ export async function api(path, options = {}) {
     return await client().request({
       method: options.method || 'GET',
       path,
+      headers: options.headers,
       body: options.body ? JSON.parse(options.body) : undefined
     });
   } catch (e) {

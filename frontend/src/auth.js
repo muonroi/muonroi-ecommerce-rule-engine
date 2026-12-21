@@ -14,8 +14,14 @@ const esc = (v) => String(v ?? '').replace(/[&<>"']/g,
 
 let mode = 'login'; // login | register
 let currentUser = null;
+// Đã biết chắc đăng nhập hay chưa? Trước khi initAuth khôi phục xong
+// (hoặc shell gửi phiên vào island), currentUser=null chỉ nghĩa là
+// "chưa biết" — các trang phải hiện đang tải, không kết luận
+// "Đăng nhập để xem…" gây flash khi người dùng đã đăng nhập.
+let authReady = false;
 
 export function getCurrentUser() { return currentUser; }
+export function isAuthReady() { return authReady; }
 
 /** Cập nhật user hiện tại (vd sau khi đổi gói) và phát sự kiện đồng bộ
  *  cho mọi màn hình đang hiện gói/quyền — không chờ tải lại trang. */
@@ -77,6 +83,10 @@ export async function startGuestSession() {
 }
 
 function renderAuthState() {
+  // Mọi đường gọi tới đây đều đã xác định xong phiên (khôi phục, shell
+  // gửi phiên, đăng nhập/đăng xuất) — từ giờ null mới nghĩa là chưa
+  // đăng nhập thật.
+  authReady = true;
   window.dispatchEvent(new CustomEvent('muonroi-auth', {detail: {user: currentUser}}));
   renderSessionBanner();
   const area = $('authArea');

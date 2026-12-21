@@ -1850,6 +1850,7 @@ case chung; case nào đổi FAIL→PASS (retest) và PASS→FAIL (regression).
 | 2.2 | Thêm 3 case regression blind R3 (SHOP-13 tiêu đề PDF dài + preview trong khung nhìn; OPS-14 nhập đơn hàng Excel/CSV lỗi từng dòng + dedupe mã đơn; TECH-13 giới hạn 2MB/1.000 dòng + cách ly tenant + formula injection khi nhập đơn). Tổng 52 case; so điểm vòng trước tính trên tập chung. (Tích hợp P2: case nhập đơn đổi ID OPS-13 → OPS-14 vì OPS-13 đã dùng cho Zalo/Telegram ở 2.1.) |
 | 2.3 | Thêm 5 case regression blind R3 pricing minh bạch (PRICE-01 coupon trống không tự áp; PRICE-02 nhập coupon mới áp + sai mã báo rõ; PRICE-03 "Vì sao ra số này?" đủ dòng tiền, giảm chồng nhau cộng khớp; PRICE-04 quy tắc không áp kèm lý do 400.000đ < 500.000đ + thuế 8% rõ cơ sở; PRICE-05 duyệt tay ≥500.000đ giải thích cả hai phía ngưỡng). Báo riêng ngoài tập case chung khi so điểm. |
 | 2.4 | Thêm 10 case regression blind R3 nhóm đồng bộ trạng thái (SYNC-01..10: điều hướng trực tiếp trang Gói, header đổi gói, route /nang-cao, tìm kiếm nhật ký, audit hành động chính/quota, gating Pro khớp bảng giá, xác nhận đăng xuất dùng thử, presence/dropdown stale, nhãn giờ Việt Nam, nhất quán sau hạ gói). Tính điểm regression riêng, không đổi mẫu số tập chung. | Tổng 67 case.
+| 2.5 | Thêm 8 case regression P3 nhánh A (TRUST-01..08: route /nang-cao, audit khoá API/nâng-hạ gói/quota, chống bấm đúp, mẫu không ăn quota + cảnh báo sắp hết, xác nhận hạ gói, gating Free + khoá cũ tạm ngưng, hết flash mời đăng nhập, phạm vi tìm log). Tính điểm regression riêng. | Tổng 75 case.
 
 ## 10. Regression blind vòng 3 — đồng bộ trạng thái (SYNC)
 
@@ -2008,3 +2009,132 @@ case SYNC tính điểm riêng như regression (severity major = 3 điểm, mino
 - **Kết quả kỳ vọng:** 1–2. Mọi nơi hiện Miễn phí ngay. 3. Bị chặn tính năng Pro như SYNC-06; khoá/phòng ban cũ vẫn xem được, không bị xoá lặng lẽ. 4. Audit có dòng Đổi gói + Bị chặn tính năng gói Pro.
 - **PASS/FAIL:** PASS khi cả 4 đúng. FAIL nếu nơi nào còn Pro, dữ liệu cũ biến mất, hoặc tạo mới vẫn được.
 - **Hậu điều kiện:** Nâng lại Pro nếu seed cần.
+
+## 11. Regression P3 nhánh A — niềm tin người khó tính (TRUST)
+
+Tám case dưới đây khoá lại các lỗi thật vòng P3 nhánh A: route nâng cao,
+audit đầy đủ, chống bấm đúp, mẫu không ăn quota, xác nhận hạ gói, gating
+Free + chính sách khoá cũ tạm ngưng, hết flash mời đăng nhập, phạm vi tìm
+log. Tính điểm regression riêng như SYNC (major = 3, minor = 1). Test tự
+động tương ứng: `P3TrustTests` (audit/idempotency/gating/quota) và
+`StateSyncTests.LogSearch_MatchesOnlyDisplayedFields`.
+
+### TRUST-01 — /app/nang-cao hiện đúng trang Ruleset động & phân quyền
+
+| Trường | Giá trị |
+|---|---|
+| **ID / Role / Module** | TRUST-01 / TECH / Điều hướng shell |
+| **Loại / Priority / Severity** | functional / P1 / major |
+| **Truy vết** | P3-A1 (/nang-cao render Tổng quan vì island thiếu tab advanced) |
+
+- **Tiền điều kiện:** Đã đăng nhập quản trị shop.
+- **Dữ liệu test:** URL trực tiếp `/app/nang-cao`; mục sidebar "Ruleset động & phân quyền".
+- **Bước thực hiện:** 1. Mở trực tiếp URL ở tab mới. 2. Đọc tiêu đề + nội dung. 3. Sang Tổng quan rồi bấm mục sidebar quay lại.
+- **Kết quả kỳ vọng:** 1–2. Trang Ruleset động & phân quyền (bộ quy tắc đã xuất bản, đối chiếu phân quyền), không phải Tổng quan, không phải Người dùng & shop. 3. Sidebar sáng đúng mục, URL khớp trang.
+- **PASS/FAIL:** PASS khi cả hai đường vào đều đúng trang. FAIL nếu bất kỳ đường nào hiện Tổng quan.
+- **Hậu điều kiện:** Không đổi dữ liệu.
+
+### TRUST-02 — Audit ghi đủ: khoá API, nâng/hạ gói, chặn quota
+
+| Trường | Giá trị |
+|---|---|
+| **ID / Role / Module** | TRUST-02 / BUY / Nhật ký kiểm toán |
+| **Loại / Priority / Severity** | functional / P1 / major |
+| **Truy vết** | P3-A2 (audit thiếu hành động chính/lần bị chặn) |
+
+- **Tiền điều kiện:** Shop Pro, đăng nhập quản trị shop.
+- **Dữ liệu test:** Tạo + thu hồi một khoá API; nâng Pro→Enterprise rồi hạ về Miễn phí; một thao tác vượt hạn mức (nhân bản quy trình khi đã đủ 5 ở Free, hoặc tạo người dùng vượt 3).
+- **Bước thực hiện:** 1. Làm lần lượt các thao tác trên. 2. Mở Nhật ký quản trị, tìm "khoá API", "gói", "quota".
+- **Kết quả kỳ vọng:** Audit có đủ: Tạo khoá API, Thu hồi khoá API, Nâng gói, Hạ gói (ghi rõ chiều, không chỉ "Đổi gói"), Bị chặn hạn mức (quota) — kèm người làm + thời gian; nhãn tiếng Việt, không mã thô.
+- **PASS/FAIL:** PASS khi đủ 5 loại dòng. FAIL nếu thiếu bất kỳ loại nào hoặc nhãn là mã kỹ thuật.
+- **Hậu điều kiện:** Nâng lại gói cần cho seed nếu cần.
+
+### TRUST-03 — Bấm đúp tạo khoá API không tạo hai khoá
+
+| Trường | Giá trị |
+|---|---|
+| **ID / Role / Module** | TRUST-03 / TECH / Kết nối & khoá |
+| **Loại / Priority / Severity** | functional / P1 / major |
+| **Truy vết** | P3-A3 (bấm đúp tạo trùng khoá) |
+
+- **Tiền điều kiện:** Shop Pro, ở mục Kết nối & khoá.
+- **Dữ liệu test:** Tên khoá "Khoá bấm đúp"; bấm Tạo hai lần thật nhanh (hoặc gửi lại cùng yêu cầu).
+- **Bước thực hiện:** 1. Nhập tên, bấm đúp nút Tạo khoá API. 2. Đếm khoá trong danh sách. 3. Kiểm tra audit.
+- **Kết quả kỳ vọng:** Nút khoá + hiện "Đang tạo khoá…" ngay lần bấm đầu; chỉ đúng một khoá được tạo; audit chỉ một dòng Tạo khoá API; khoá đầy đủ hiện một lần.
+- **PASS/FAIL:** PASS khi đúng một khoá + một dòng audit. FAIL nếu hai khoá trùng tên xuất hiện.
+- **Hậu điều kiện:** Thu hồi khoá test.
+
+### TRUST-04 — Mở mẫu quy trình không ăn quota; cảnh báo trước khi tạo mới sắp hết
+
+| Trường | Giá trị |
+|---|---|
+| **ID / Role / Module** | TRUST-04 / SHOP / Quy trình + hạn mức |
+| **Loại / Priority / Severity** | functional / P1 / major |
+| **Truy vết** | P3-A4 (mở mẫu tự lưu ăn quota) |
+
+- **Tiền điều kiện:** Shop Free đã dùng 4/5 quy trình.
+- **Dữ liệu test:** Mẫu Tính giá; nút Lưu nháp.
+- **Bước thực hiện:** 1. Ghi số quy trình đã dùng ở trang Gói. 2. Mở mẫu Tính giá, sửa nhẹ, KHÔNG bấm lưu; quay lại trang Gói đếm lại. 3. Vào Quy trình bấm Lưu nháp.
+- **Kết quả kỳ vọng:** 2. Số đã dùng không đổi; trên canvas có ghi chú mẫu chưa lưu/chưa tính hạn mức. 3. Trước khi lưu hiện cảnh báo sắp hết hạn mức (4/5, suất cuối cùng) để xác nhận/huỷ.
+- **PASS/FAIL:** PASS khi mở mẫu không đổi số đã dùng và lưu mới có cảnh báo. FAIL nếu mở mẫu đã tăng số đã dùng.
+- **Hậu điều kiện:** Xoá quy trình test nếu đã lưu.
+
+### TRUST-05 — Hạ gói có hộp xác nhận nêu mất tính năng gì
+
+| Trường | Giá trị |
+|---|---|
+| **ID / Role / Module** | TRUST-05 / BUY / Gói & thanh toán |
+| **Loại / Priority / Severity** | usability / P1 / major |
+| **Truy vết** | P3-A5 (hạ gói lặng lẽ) |
+
+- **Tiền điều kiện:** Shop Pro (đang dùng trên hạn mức Free nếu được).
+- **Dữ liệu test:** Nút "Chuyển về gói Miễn phí".
+- **Bước thực hiện:** 1. Bấm chuyển về Miễn phí. 2. Đọc hộp xác nhận, bấm "Giữ gói hiện tại". 3. Bấm lại và xác nhận hạ.
+- **Kết quả kỳ vọng:** 1. Hộp xác nhận trong trang liệt kê tính năng mất (khoá kết nối, phòng ban…), hạn mức thu hẹp kèm số đang dùng, chính sách khoá cũ tạm ngưng. 2. Gói vẫn Pro. 3. Hạ thật, mọi nơi hiện Miễn phí.
+- **PASS/FAIL:** PASS khi huỷ giữ nguyên gói và hộp nêu đủ mất mát. FAIL nếu hạ ngay không xác nhận.
+- **Hậu điều kiện:** Nâng lại Pro nếu seed cần.
+
+### TRUST-06 — Free khoá form Pro; khoá cũ tạm ngưng nhất quán
+
+| Trường | Giá trị |
+|---|---|
+| **ID / Role / Module** | TRUST-06 / BUY / Kết nối & khoá + gating |
+| **Loại / Priority / Severity** | security/functional / P1 / major |
+| **Truy vết** | P3-A6 (form Pro vẫn mở ở Free; banner mâu thuẫn danh sách) |
+
+- **Tiền điều kiện:** Shop Pro đã có 1 khoá API + 1 khoá kết nối + 1 phòng ban; hạ về Miễn phí.
+- **Dữ liệu test:** Mục Kết nối & khoá sau khi hạ gói.
+- **Bước thực hiện:** 1. Mở Kết nối & khoá, đọc banner + danh sách. 2. Tìm form tạo khoá API/phòng ban/khoá kết nối. 3. Thử kiểm tra khoá kết nối cũ; thu hồi khoá API cũ; xoá phòng ban cũ.
+- **Kết quả kỳ vọng:** 1. Banner và danh sách cùng nói khoá cũ "Tạm ngưng (gói Miễn phí)", không nơi nào ghi "Đang dùng". 2. Không còn form tạo mới, có giải thích + nút nâng cấp. 3. Kiểm tra bị khoá/chặn 403 tiếng Việt; thu hồi/xoá vẫn được.
+- **PASS/FAIL:** PASS khi cả ba đúng. FAIL nếu form tạo mới còn bấm được hoặc trạng thái mâu thuẫn.
+- **Hậu điều kiện:** Nâng lại Pro nếu seed cần.
+
+### TRUST-07 — Không flash "Đăng nhập để xem…" khi đã đăng nhập
+
+| Trường | Giá trị |
+|---|---|
+| **ID / Role / Module** | TRUST-07 / SHOP / Phiên đăng nhập |
+| **Loại / Priority / Severity** | usability / P2 / minor |
+| **Truy vết** | P3-A7 (flash mời đăng nhập khi phiên còn hạn) |
+
+- **Tiền điều kiện:** Đã đăng nhập; mạng có thể làm chậm (throttling) để quan sát.
+- **Dữ liệu test:** Tải lại lần lượt Tổng quan, Gói & thanh toán, Kết nối & khoá, Quản trị.
+- **Bước thực hiện:** 1. Tải lại từng trang, quan sát khung đầu tiên. 2. Chờ tải xong.
+- **Kết quả kỳ vọng:** 1. Chỉ hiện "Đang tải…" (skeleton), không hiện "Đăng nhập để xem…". 2. Nội dung thật của shop hiện ra, không cần bấm thêm.
+- **PASS/FAIL:** PASS khi không trang nào flash mời đăng nhập. FAIL nếu thấy thông điệp đó dù chỉ thoáng qua khi đã đăng nhập.
+- **Hậu điều kiện:** Không đổi dữ liệu.
+
+### TRUST-08 — Tìm log đúng phạm vi hiển thị, tìm được mã shop
+
+| Trường | Giá trị |
+|---|---|
+| **ID / Role / Module** | TRUST-08 / OPS / Nhật ký hệ thống |
+| **Loại / Priority / Severity** | functional / P2 / minor |
+| **Truy vết** | P3-A8 (tìm log khớp trường ẩn, không tìm được mã shop) |
+
+- **Tiền điều kiện:** Đã có log của shop; biết mã shop hiển thị trong dòng log.
+- **Dữ liệu test:** Từ khoá: mã shop, `tenant`, tên property ẩn (vd `CorrelationId`), một mã truy vết hiển thị.
+- **Bước thực hiện:** 1. Đọc dòng ghi phạm vi tìm dưới ô tìm kiếm. 2. Tìm mã shop. 3. Tìm `tenant` và `CorrelationId`. 4. Tìm mã truy vết.
+- **Kết quả kỳ vọng:** 1. Phạm vi ghi rõ: nội dung/mức/nguồn/mã shop/mã truy vết/mã lượt chạy. 2. Ra đúng dòng của shop. 3. Không kéo về mọi dòng vì trường ẩn. 4. Ra dòng có mã truy vết đó.
+- **PASS/FAIL:** PASS khi cả bốn đúng. FAIL nếu mã shop không tìm được hoặc từ khoá trường ẩn khớp hàng loạt.
+- **Hậu điều kiện:** Xoá ô tìm kiếm.

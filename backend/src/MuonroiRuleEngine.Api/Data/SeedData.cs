@@ -161,7 +161,9 @@ public static class SeedData
             ("Shops", "DemoExpiresAt", $"{dt} NULL"),
             ("Shops", "DemoLastSeenAt", $"{dt} NULL"),
             ("Users", "IsGuest", $"{boolean} NOT NULL DEFAULT {falseValue}"),
-            ("Users", "OrgUnitId", "INTEGER NULL")
+            ("Users", "OrgUnitId", "INTEGER NULL"),
+            // P3-A: chống bấm đúp tạo khoá API (idempotency phía máy chủ).
+            ("TenantApiKeys", "IdempotencyKey", "TEXT NULL")
         ];
         if (postgres)
         {
@@ -186,6 +188,13 @@ public static class SeedData
                             $"ALTER TABLE \"{t}\" ADD COLUMN \"{name}\" {type}", ct);
             }
         }
+        // Unique partial index: một Idempotency-Key chỉ tạo đúng một khoá
+        // API trong một shop (NULL = hàng cũ, không bị ràng buộc).
+        await db.Database.ExecuteSqlRawAsync("""
+            CREATE UNIQUE INDEX IF NOT EXISTS "IX_TenantApiKeys_TenantId_IdempotencyKey"
+                ON "TenantApiKeys" ("TenantId", "IdempotencyKey")
+                WHERE "IdempotencyKey" IS NOT NULL;
+            """, ct);
 #pragma warning restore EF1002
     }
 

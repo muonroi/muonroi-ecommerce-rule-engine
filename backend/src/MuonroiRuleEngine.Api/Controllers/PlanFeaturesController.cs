@@ -61,21 +61,31 @@ public sealed class PlanFeaturesController(
     }
 
     // ── Tenant API keys ────────────────────────────────────────────────────
+    // Chính sách hạ gói (P3-A): khoá Pro tạo khi shop còn Pro/Enterprise
+    // KHÔNG bị xoá khi hạ về Miễn phí — chuyển sang "tạm ngưng" (suspended):
+    // vẫn xem + thu hồi được, không tạo thêm và không dùng được cho tới khi
+    // nâng lại Pro (tự hoạt động lại, không cần tạo khoá mới). Banner và
+    // danh sách cùng đọc status này nên không mâu thuẫn nhau.
+    private static string KeyStatus(TenantApiKey key, bool isFree) =>
+        key.RevokedAt is not null ? "revoked" : isFree ? "suspended" : "active";
+
     [HttpGet("api/api-keys")]
     public async Task<IActionResult> ListApiKeys(CancellationToken ct)
     {
         var (user, error) = await RequireUserAsync(ct);
         if (error is not null) return error;
-        var keys = await db.TenantApiKeys.AsNoTracking()
+        string plan = (await billing.CurrentPlanAsync(user!.TenantId, ct)).Key;
+        bool isFree = !BillingService.IsProOrAbove(plan);
+        var rows = await db.TenantApiKeys.AsNoTracking()
             .Where(k => k.TenantId == user!.TenantId)
-            .OrderByDescending(k => k.Id)
-            .Select(k => new
-            {
-                id = k.Id, name = k.Name, prefix = k.Prefix,
-                createdByEmail = k.CreatedByEmail, createdAt = k.CreatedAt,
-                revokedAt = k.RevokedAt
-            }).ToListAsync(ct);
-        return Ok(new { keys, plan = (await billing.CurrentPlanAsync(user!.TenantId, ct)).Key });
+            .OrderByDescending(k => k.Id).ToListAsync(ct);
+        var keys = rows.Select(k => new
+        {
+            id = k.Id, name = k.Name, prefix = k.Prefix,
+            createdByEmail = k.CreatedByEmail, createdAt = k.CreatedAt,
+            revokedAt = k.RevokedAt, status = KeyStatus(k, isFree)
+        });
+        return Ok(new { keys, plan });
     }
 
     [HttpPost("api/api-keys")]
@@ -85,26 +95,67 @@ public sealed class PlanFeaturesController(
         var (user, error) = await GateAsync("Khoá API / khoá kết nối", ct);
         if (error is not null) return error;
         string name = string.IsNullOrWhiteSpace(request.Name) ? "Khoá API" : request.Name.Trim();
+        // Chống bấm đúp/thử lại: giao diện gửi Idempotency-Key cho mỗi ý
+        // định tạo; cùng một key chỉ tạo đúng một khoá (unique index +
+        // tra cứu trước khi tạo). Replay trả lại đúng khoá đã tạo nhưng
+        // không kèm khoá gốc — máy chủ chỉ giữ hash, khoá đầy đủ hiện một
+        // lần ở phản hồi đầu tiên.
+        string? idempotencyKey = Request.Headers["Idempotency-Key"].FirstOrDefault()?.Trim();
+        if (idempotencyKey is { Length: > 128 })
+            return BadRequest(new { error = "Idempotency-Key quá dài (tối đa 128 ký tự)." });
+        if (string.IsNullOrEmpty(idempotencyKey)) idempotencyKey = null;
+        if (idempotencyKey is not null)
+        {
+            TenantApiKey? existing = await db.TenantApiKeys.AsNoTracking()
+                .FirstOrDefaultAsync(k => k.TenantId == user!.TenantId &&
+                    k.IdempotencyKey == idempotencyKey, ct);
+            if (existing is not null) return ReplayResult(existing);
+        }
         string rawKey = "muonroi_" + Convert.ToHexString(RandomNumberGenerator.GetBytes(24))
             .ToLowerInvariant();
         var key = new TenantApiKey
         {
             TenantId = user!.TenantId, Name = name, Prefix = rawKey[..16],
             KeyHash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(rawKey))),
-            CreatedByEmail = user.Email
+            CreatedByEmail = user.Email, IdempotencyKey = idempotencyKey
         };
         db.TenantApiKeys.Add(key);
-        await db.SaveChangesAsync(ct);
+        try
+        {
+            await db.SaveChangesAsync(ct);
+        }
+        catch (DbUpdateException) when (idempotencyKey is not null)
+        {
+            // Hai yêu cầu song song cùng key: unique index chặn bản thứ
+            // hai — trả lại khoá của yêu cầu thắng thay vì lỗi 500.
+            db.Entry(key).State = EntityState.Detached;
+            TenantApiKey? winner = await db.TenantApiKeys.AsNoTracking()
+                .FirstOrDefaultAsync(k => k.TenantId == user!.TenantId &&
+                    k.IdempotencyKey == idempotencyKey, ct);
+            if (winner is not null) return ReplayResult(winner);
+            throw;
+        }
         await audit.RecordAsync(user.TenantId, user.Email, "apikey.create",
             $"Tạo khoá API “{name}” ({key.Prefix}…).", actorUserId: user.Id, ct: ct);
         return Created($"/api/api-keys/{key.Id}", new
         {
             id = key.Id, name = key.Name, prefix = key.Prefix, createdAt = key.CreatedAt,
+            status = "active", replayed = false,
             // Shown exactly once; the server stores only the hash.
             apiKey = rawKey,
             note = "Hãy sao chép khoá ngay — vì lý do an toàn, khoá đầy đủ chỉ hiện một lần này."
         });
     }
+
+    private IActionResult ReplayResult(TenantApiKey existing) => Ok(new
+    {
+        id = existing.Id, name = existing.Name, prefix = existing.Prefix,
+        createdAt = existing.CreatedAt, replayed = true,
+        status = existing.RevokedAt is not null ? "revoked" : "active",
+        apiKey = (string?)null,
+        note = "Yêu cầu này đã được xử lý trước đó (chống bấm đúp) nên không tạo thêm khoá mới. " +
+               "Khoá đầy đủ chỉ hiện một lần ở lần tạo đầu tiên; nếu đã mất, hãy thu hồi khoá này và tạo khoá khác."
+    });
 
     [HttpDelete("api/api-keys/{id:int}")]
     public async Task<IActionResult> RevokeApiKey(int id, CancellationToken ct)
@@ -114,11 +165,15 @@ public sealed class PlanFeaturesController(
         TenantApiKey? key = await db.TenantApiKeys.FirstOrDefaultAsync(
             k => k.Id == id && k.TenantId == user!.TenantId, ct);
         if (key is null) return NotFound(new { error = "Không tìm thấy khoá API này trong shop của bạn." });
+        // Thu hồi vẫn được khi shop đã hạ về Miễn phí (khoá tạm ngưng).
+        // Bấm thu hồi lần hai không ghi thêm dòng kiểm toán trùng.
+        bool firstRevoke = key.RevokedAt is null;
         key.RevokedAt ??= DateTime.UtcNow;
         await db.SaveChangesAsync(ct);
-        await audit.RecordAsync(user!.TenantId, user.Email, "apikey.revoke",
-            $"Thu hồi khoá API “{key.Name}” ({key.Prefix}…).", actorUserId: user.Id, ct: ct);
-        return Ok(new { ok = true, id = key.Id, revokedAt = key.RevokedAt });
+        if (firstRevoke)
+            await audit.RecordAsync(user!.TenantId, user.Email, "apikey.revoke",
+                $"Thu hồi khoá API “{key.Name}” ({key.Prefix}…).", actorUserId: user.Id, ct: ct);
+        return Ok(new { ok = true, id = key.Id, revokedAt = key.RevokedAt, status = "revoked" });
     }
 
     // ── Org units (shop-facing, Pro-gated) ─────────────────────────────────

@@ -4,7 +4,7 @@
    trình / người dùng / lượt chạy mỗi tháng. Host admin xem tổng quan
    subscription + doanh thu giả lập. Chuỗi hiển thị tiếng Việt. */
 import { api } from './api.js';
-import { getCurrentUser, setCurrentUser } from './auth.js';
+import { getCurrentUser, isAuthReady, setCurrentUser } from './auth.js';
 import { notifyPlanChanged } from './embed.js';
 import { icon } from './icons.js';
 import { $, confirmDialog, esc, fmtDate, money, planLabel, planPriceText, planPriceVnd, toast } from './util.js';
@@ -12,6 +12,9 @@ import { $, confirmDialog, esc, fmtDate, money, planLabel, planPriceText, planPr
 let currentUser = null;
 window.addEventListener('muonroi-auth', (event) => {
   currentUser = event.detail?.user || null;
+  // Phiên khôi phục xong khi đang ở trang Gói: tải lại thay cho skeleton,
+  // không kẹt thông điệp mời đăng nhập.
+  if (document.querySelector('#tab-billing.active')) loadBilling();
 });
 
 const fmtLimit = (used, max) => max == null ? `${used} / không giới hạn` : `${used} / ${max}`;
@@ -98,6 +101,38 @@ async function renderTenantBilling(body) {
       : '<p class="muted">Chưa có hoá đơn nào. Nâng lên gói Pro/Enterprise (giả lập) sẽ tạo hoá đơn tại đây.</p>'}`;
   body.querySelectorAll('[data-checkout]').forEach(btn =>
     btn.addEventListener('click', async () => {
+      // Hạ gói: xác nhận trong trang, nêu rõ mất tính năng/hạn mức gì
+      // trước khi áp dụng — không hạ lặng lẽ.
+      const rank = key => ({Free: 0, Pro: 1, Enterprise: 2}[key] ?? 0);
+      const target = (catalog.plans || []).find(p => p.key === btn.dataset.checkout);
+      if (target && rank(target.key) < rank(plan.key)) {
+        const lost = (plan.featuresVi || [])
+          .filter(f => !(target.featuresVi || []).includes(f));
+        const shrink = [
+          ['quy trình', usage.workflows ?? 0, plan.maxWorkflows, target.maxWorkflows],
+          ['người dùng', usage.users ?? 0, plan.maxUsers, target.maxUsers],
+          ['lượt chạy/tháng', usage.runsThisMonth ?? 0, plan.maxRunsPerMonth, target.maxRunsPerMonth]
+        ].filter(([, , from, to]) => to != null && (from == null || to < from))
+          .map(([label, used, from, to]) =>
+            `• Hạn mức ${label}: ${from == null ? 'không giới hạn' : from} → ${to}` +
+            (used > to ? ` (đang dùng ${used} — dữ liệu hiện tại không bị xoá, nhưng không tạo thêm được cho tới khi dưới hạn mức)` : ''));
+        const ok = await confirmDialog({
+          title: `Hạ từ gói ${planLabel(plan.key)} xuống ${planLabel(target.key)}?`,
+          message: [
+            `Giá mới: ${priceText(target.key, target.monthlyPriceVnd)}/tháng (giả lập, chưa thu tiền thật). Áp dụng ngay.`,
+            lost.length ? `Tính năng sẽ mất:\n${lost.map(f => '• ' + f).join('\n')}` : '',
+            shrink.length ? shrink.join('\n') : '',
+            target.key === 'Free'
+              ? 'Khoá API/khoá kết nối/phòng ban cũ không bị xoá: khoá chuyển sang tạm ngưng ' +
+                '(vẫn xem/thu hồi/xoá được), nâng lại Pro thì dùng lại ngay.'
+              : 'Dữ liệu hiện tại không bị xoá.',
+            'Bạn vẫn nâng lại được bất cứ lúc nào.'
+          ].filter(Boolean).join('\n\n'),
+          confirmLabel: `Hạ xuống ${planLabel(target.key)}`,
+          cancelLabel: 'Giữ gói hiện tại',
+          danger: true});
+        if (!ok) return;
+      }
       btn.disabled = true;
       try {
         const result = await api('/api/billing/change-plan', {
@@ -164,6 +199,10 @@ async function renderHostBilling(body) {
 export async function loadBilling() {
   const body = $('billingBody');
   if (!body) return;
+  if (!currentUser && !isAuthReady()) {
+    body.innerHTML = '<p class="muted" aria-busy="true">Đang tải thông tin gói…</p>';
+    return;
+  }
   if (!currentUser) {
     body.innerHTML = `<div class="locked-panel">
       <strong>Đăng nhập để xem gói &amp; thanh toán</strong>

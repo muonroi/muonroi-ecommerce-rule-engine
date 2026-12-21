@@ -6,6 +6,7 @@
 import { defineMuComponents } from '@muonroi/ui-engine-components';
 import { loadAdminPanel } from './admin.js';
 import { client } from './api.js';
+import { isAuthReady } from './auth.js';
 import { $, esc, fmtDateTime, planLabel, toast } from './util.js';
 
 const TAB_TITLES = {
@@ -18,7 +19,8 @@ const TAB_TITLES = {
   outbox: 'Hộp thư đi',
   credentials: 'Kết nối & khoá',
   billing: 'Gói & thanh toán',
-  admin: 'Quản trị'
+  admin: 'Quản trị',
+  advanced: 'Ruleset động & phân quyền'
 };
 
 let currentUser = null;
@@ -49,6 +51,8 @@ function navItems() {
     items.push({id: 'credentials', label: 'Kết nối & khoá', icon: 'key'});
   if (hasPermission('users.manage') || currentUser?.isHostAdmin)
     items.push({id: 'admin', label: 'Quản trị', icon: 'users'});
+  if (hasPermission('users.manage') || currentUser?.isHostAdmin)
+    items.push({id: 'advanced', label: 'Ruleset động & phân quyền', icon: 'shield'});
   return items;
 }
 
@@ -132,6 +136,10 @@ const COUNT_CARDS = [
 export async function loadDashboard() {
   const body = $('dashboardBody');
   if (!body) return;
+  if (!currentUser && !isAuthReady()) {
+    body.innerHTML = '<p class="muted" aria-busy="true">Đang tải tổng quan của shop…</p>';
+    return;
+  }
   if (!currentUser) {
     body.innerHTML = loginPromptHtml('tổng quan của shop');
     wireLoginDemo(body);
@@ -189,6 +197,7 @@ export async function loadDashboard() {
 export function loadAdmin(tenantId) {
   return loadAdminPanel({
     currentUser,
+    authReady: isAuthReady(),
     hasPermission,
     loginPromptHtml,
     wireLoginDemo,

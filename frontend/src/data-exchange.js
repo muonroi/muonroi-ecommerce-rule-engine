@@ -6,6 +6,7 @@
    feature — the server returns a Vietnamese 403 for Free shops. */
 import { S } from './state.js';
 import { apiHeaders } from './api.js';
+import { isAuthReady } from './auth.js';
 import { $, esc, toast } from './util.js';
 
 const ENTITY_LABEL = {products: 'Sản phẩm', customers: 'Khách hàng', orders: 'Đơn hàng', promotions: 'Khuyến mãi'};
@@ -292,7 +293,11 @@ async function loadDeliveries() {
         <td>${esc(CHANNEL_LABEL[d.channel] || d.channel)}</td>
         <td>${esc(label[d.status] || d.status)}</td><td>${esc(d.message)}</td></tr>`).join('')}</table>`
       : '<p class="muted">Chưa có lần gửi nào qua các kênh này.</p>';
-  } catch { host.innerHTML = '<p class="muted">Đăng nhập để xem lịch sử gửi.</p>'; }
+  } catch {
+    host.innerHTML = isAuthReady()
+      ? '<p class="muted">Đăng nhập để xem lịch sử gửi.</p>'
+      : '<p class="muted" aria-busy="true">Đang tải lịch sử gửi…</p>';
+  }
 }
 
 /** Idempotent: safe to call on every Data-tab load; also refreshes labels. */

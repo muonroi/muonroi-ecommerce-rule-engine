@@ -15,7 +15,8 @@ namespace MuonroiRuleEngine.Api.Controllers;
 [ApiController]
 [Route("api/auth")]
 public sealed class AuthController(AppDbContext db, UserAuthService auth,
-    DemoSessionService demoSessions, BillingService billing) : ControllerBase
+    DemoSessionService demoSessions, BillingService billing,
+    AuditService audit) : ControllerBase
 {
     public sealed record RegisterRequest(string? Email, string? Password,
         string? DisplayName, string? TenantId);
@@ -103,7 +104,11 @@ public sealed class AuthController(AppDbContext db, UserAuthService auth,
         using IDisposable quotaLock = await QuotaGate.AcquireAsync(ct);
         BillingService.QuotaCheck quota = await billing.CheckAsync(tenantId, "user", ct);
         if (!quota.Allowed)
+        {
+            await audit.RecordAsync(tenantId, email, "quota.blocked",
+                quota.ErrorVi ?? "Vượt hạn mức người dùng.", ct: ct);
             return StatusCode(StatusCodes.Status403Forbidden, new { error = quota.ErrorVi });
+        }
         if (await db.Users.AnyAsync(u => u.Email == email, ct))
             return Conflict(new { error = "Email này đã có tài khoản. Hãy đăng nhập thay vì đăng ký." });
 
