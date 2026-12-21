@@ -27,12 +27,52 @@ public static class SeedData
     private static readonly string[] QaPayloadMarkers =
         ["<script", "onerror", "javascript:", "xss", "qa-", "\"qa"];
 
+    /// <summary>Legacy pre-fashion seed electronics (PROMO-05): the old
+    /// catalog seeded Laptop Pro 14 / SKU1 and Chuột không dây (Wireless
+    /// Mouse) / SKU7 into the shared demo tenant, and a live DB seeded
+    /// back then still carries them because the fashion seed only runs
+    /// on an empty DynamicRecords table. Matched by exact legacy
+    /// name/SKU so a shop owner's own electronics product survives.</summary>
+    private static readonly string[] LegacyElectronicsSkus = ["SKU1", "SKU7"];
+    private static readonly string[] LegacyElectronicsNames =
+        ["Laptop Pro 14", "Chuột không dây", "Wireless Mouse"];
+
+    private static bool IsLegacyElectronicsSeed(DynamicRecord record)
+    {
+        if (!string.Equals(record.Entity, "products", StringComparison.OrdinalIgnoreCase))
+            return false;
+        try
+        {
+            using JsonDocument doc = JsonDocument.Parse(record.DataJson);
+            JsonElement root = doc.RootElement;
+            if (root.ValueKind != JsonValueKind.Object) return false;
+            string? Get(string name) =>
+                root.TryGetProperty(name, out JsonElement value) &&
+                value.ValueKind == JsonValueKind.String
+                    ? value.GetString() : null;
+            string? category = Get("category");
+            if (!string.Equals(category, "electronics", StringComparison.OrdinalIgnoreCase))
+                return false;
+            string? sku = Get("sku");
+            string? name = Get("name");
+            return (sku is not null && LegacyElectronicsSkus.Contains(
+                        sku, StringComparer.OrdinalIgnoreCase)) ||
+                   (name is not null && LegacyElectronicsNames.Contains(
+                        name, StringComparer.OrdinalIgnoreCase));
+        }
+        catch (JsonException)
+        {
+            return false;
+        }
+    }
+
     /// <summary>
     /// The shared public demo tenants (default / fashion-shop) accumulate
     /// records from earlier QA sessions (XSS payload products and the
-    /// like). Sweep those payload records at startup so a fresh visitor
-    /// sees the clean fashion seed; guest workspaces are isolated per
-    /// session and real shops are never touched. Idempotent.
+    /// like) and still carry the legacy electronics seed on DBs created
+    /// before the fashion catalog. Sweep both at startup so a fresh
+    /// visitor sees the clean fashion seed; guest workspaces are
+    /// isolated per session and real shops are never touched. Idempotent.
     /// </summary>
     internal static async Task CleanupQaPayloadRecordsAsync(
         AppDbContext db, CancellationToken ct)
@@ -40,8 +80,10 @@ public static class SeedData
         var candidates = await db.DynamicRecords
             .Where(r => r.TenantId == "default" || r.TenantId == "fashion-shop")
             .ToListAsync(ct);
-        var payloads = candidates.Where(r => QaPayloadMarkers.Any(m =>
-            r.DataJson.Contains(m, StringComparison.OrdinalIgnoreCase))).ToList();
+        var payloads = candidates.Where(r =>
+            QaPayloadMarkers.Any(m =>
+                r.DataJson.Contains(m, StringComparison.OrdinalIgnoreCase)) ||
+            IsLegacyElectronicsSeed(r)).ToList();
         if (payloads.Count == 0) return;
         db.DynamicRecords.RemoveRange(payloads);
         await db.SaveChangesAsync(ct);

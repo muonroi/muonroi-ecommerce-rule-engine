@@ -75,8 +75,17 @@ public sealed class PromotionWizardController(
             BillingService.QuotaCheck quota =
                 await billing.CheckAsync(tenantId, "workflow", ct);
             if (!quota.Allowed)
+            {
+                // Same audit trail as the Studio save/duplicate paths.
+                UserAuthService.SessionUser? quotaActor = userAuth.Resolve(HttpContext);
+                await audit.RecordAsync(tenantId, quotaActor?.Email ?? "",
+                    "quota.blocked",
+                    (quota.ErrorVi ?? "Vượt hạn mức quy trình.") +
+                    $" (wizard khuyến mãi “{promo.Name}”)",
+                    actorUserId: quotaActor?.Id ?? 0, targetType: "Workflow", ct: ct);
                 return StatusCode(StatusCodes.Status403Forbidden,
                     new { error = quota.ErrorVi });
+            }
         }
 
         // Coupon mode: the discount is a real, versioned PromotionRule so

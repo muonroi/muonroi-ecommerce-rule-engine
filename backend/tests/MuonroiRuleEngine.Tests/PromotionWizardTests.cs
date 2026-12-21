@@ -2,6 +2,9 @@ using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using MuonroiRuleEngine.Api.Data;
 using MuonroiRuleEngine.Api.Services;
 using Xunit;
 
@@ -304,5 +307,94 @@ public sealed class PromotionWizardApiTests(ApiFactory factory) : IClassFixture<
         foreach (string banned in new[]
                  { "Laptop", "Chuột", "electronics", "XSS", "QA-", "<script", "onerror" })
             Assert.DoesNotContain(banned, all, StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>PROMO-05: a live DB seeded before the fashion catalog
+    /// still carries Laptop Pro 14/SKU1 + Chuột không dây (Wireless
+    /// Mouse)/SKU7 in the shared demo tenants. Startup cleanup must
+    /// sweep exactly those legacy electronics — never a real/guest
+    /// shop's products, never the owner's own electronics.</summary>
+    [Fact]
+    public async Task StartupCleanup_RemovesLegacyElectronicsSeed_OnlySharedDemo()
+    {
+        string marker = Guid.NewGuid().ToString("N")[..8];
+        using IServiceScope scope = factory.Services.CreateScope();
+        AppDbContext db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        void Add(string tenantId, string json) => db.DynamicRecords.Add(
+            new DynamicRecord { TenantId = tenantId, Entity = "products", DataJson = json });
+        // Legacy seed rows exactly as the old catalog wrote them.
+        Add("default",
+            """{"name":"Laptop Pro 14","sku":"SKU1","price":600,"stock":5,"category":"electronics"}""");
+        Add("default",
+            """{"name":"Wireless Mouse","sku":"SKU7","price":25,"stock":100,"category":"electronics"}""");
+        Add("fashion-shop",
+            """{"name":"Chuột không dây","sku":"SKU7","price":250000,"currency":"VND","stock":100,"category":"electronics"}""");
+        // Must survive: owner's own electronics in the shared demo,
+        // the fashion seed, and the same legacy rows in another shop.
+        Add("default",
+            $$"""{"name":"Điện thoại {{marker}}","sku":"DT-{{marker}}","price":5000000,"stock":3,"category":"electronics"}""");
+        Add("shop-that-" + marker,
+            """{"name":"Laptop Pro 14","sku":"SKU1","price":600,"stock":5,"category":"electronics"}""");
+        await db.SaveChangesAsync();
+
+        // Simulate a restart against the existing DB.
+        await SeedData.SeedAsync(db);
+
+        var shared = await db.DynamicRecords.AsNoTracking()
+            .Where(r => r.TenantId == "default" || r.TenantId == "fashion-shop")
+            .Select(r => r.DataJson).ToListAsync();
+        Assert.DoesNotContain(shared, j => j.Contains("Laptop Pro 14"));
+        Assert.DoesNotContain(shared, j => j.Contains("Wireless Mouse"));
+        Assert.DoesNotContain(shared, j => j.Contains("Chuột không dây"));
+        Assert.Contains(shared, j => j.Contains("Điện thoại " + marker));
+        Assert.Contains(shared, j => j.Contains("AO-KHOAC-DA"));
+        Assert.True(await db.DynamicRecords.AnyAsync(
+            r => r.TenantId == "shop-that-" + marker &&
+                 r.DataJson.Contains("Laptop Pro 14")));
+    }
+
+    /// <summary>Wizard save hitting the workflow quota must leave the
+    /// same quota.blocked audit entry as the Studio save path.</summary>
+    [Fact]
+    public async Task Save_QuotaBlocked_WritesQuotaBlockedAudit()
+    {
+        HttpResponseMessage guestRes = await _client.PostAsJsonAsync(
+            "/api/auth/guest", new { });
+        Assert.Equal(HttpStatusCode.Created, guestRes.StatusCode);
+        JsonElement guest = await guestRes.Content.ReadFromJsonAsync<JsonElement>();
+        string token = guest.GetProperty("token").GetString()!;
+        string tenantId = guest.GetProperty("user").GetProperty("tenantId").GetString()!;
+
+        async Task<HttpResponseMessage> SaveWizardAsync(string name)
+        {
+            using var req = new HttpRequestMessage(
+                HttpMethod.Post, "/api/studio/promotion-wizard/save");
+            req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+            req.Content = JsonContent.Create(new
+            {
+                tenantId, name, mode = "percent", value = 10,
+                minSubtotal = 500_000, status = "draft"
+            });
+            return await _client.SendAsync(req);
+        }
+
+        // Guest Free plan: seed has 2 workflows, quota is 5.
+        string suffix = Guid.NewGuid().ToString("N")[..8];
+        for (int i = 1; i <= 3; i++)
+            Assert.Equal(HttpStatusCode.Created,
+                (await SaveWizardAsync($"KM quota {suffix} {i}")).StatusCode);
+        HttpResponseMessage blocked = await SaveWizardAsync($"KM quota {suffix} 4");
+        Assert.Equal(HttpStatusCode.Forbidden, blocked.StatusCode);
+
+        using var auditReq = new HttpRequestMessage(HttpMethod.Get,
+            "/api/admin/audit?take=50&q=quota.blocked");
+        auditReq.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        HttpResponseMessage auditRes = await _client.SendAsync(auditReq);
+        Assert.Equal(HttpStatusCode.OK, auditRes.StatusCode);
+        JsonElement audit = await auditRes.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Contains(audit.EnumerateArray(), e =>
+            e.GetProperty("action").GetString() == "quota.blocked" &&
+            (e.GetProperty("details").GetString() ?? "")
+                .Contains($"wizard khuyến mãi “KM quota {suffix} 4”"));
     }
 }
