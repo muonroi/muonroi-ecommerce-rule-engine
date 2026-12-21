@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.ComponentModel.DataAnnotations;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using Muonroi.Governance.License;
@@ -614,7 +615,7 @@ public sealed class StudioController(
     // ── Outbox ──────────────────────────────────────────────────────────────
     [HttpGet("outbox")]
     public async Task<IActionResult> Outbox(
-        [FromQuery] string tenantId = "default", [FromQuery] int take = 50, CancellationToken ct = default)
+        [FromQuery] string tenantId = "default", [FromQuery][Range(1, 200)] int take = 50, CancellationToken ct = default)
     {
         TenantScope.Result scope = await tenantScope.ResolveAsync(db, HttpContext, tenantId, ct);
         if (!scope.Ok) return scope.Error!;

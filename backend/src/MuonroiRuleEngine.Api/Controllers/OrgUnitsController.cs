@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.ComponentModel.DataAnnotations;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using MuonroiRuleEngine.Api.Data;
@@ -19,8 +20,16 @@ public sealed class OrgUnitsController(
     AppDbContext db, UserAuthService auth,
     Muonroi.Logging.Abstractions.IMLog<OrgUnitsController> log) : ControllerBase
 {
-    public sealed record OrgUnitRequest(string? Name, int? ParentId,
-        string[]? Permissions, string? TenantId);
+    // Class (not record): validation metadata on a record property throws
+    // InvalidOperationException at runtime, on the constructor parameter
+    // it is invisible to the SecurityTesting anatomy scanner.
+    public sealed class OrgUnitRequest
+    {
+        [Required][StringLength(200)] public string? Name { get; set; }
+        public int? ParentId { get; set; }
+        public string[]? Permissions { get; set; }
+        public string? TenantId { get; set; }
+    }
 
     private async Task<(UserAuthService.SessionUser? User, string TenantId, IActionResult? Error)>
         RequireAsync(string? requestedTenantId, CancellationToken ct)

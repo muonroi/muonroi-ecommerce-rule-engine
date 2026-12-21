@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.ComponentModel.DataAnnotations;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using Muonroi.RuleEngine.DecisionTable;
@@ -29,8 +30,9 @@ public sealed class AdminController(AppDbContext db, TenantScope tenantScope) : 
     [HttpGet("executions")]
     public async Task<IActionResult> Executions(
         [FromQuery] string? tenantId, [FromQuery] string? customerId,
-        [FromQuery] int page = 1, [FromQuery] int pageSize = 20, CancellationToken ct = default)
+        [FromQuery][Range(1, 10000)] int page = 1, [FromQuery][Range(1, 100)] int pageSize = 20, CancellationToken ct = default)
     {
+        page = Math.Clamp(page, 1, 10000);
         pageSize = Math.Clamp(pageSize, 1, 100);
         TenantScope.Result scope = await tenantScope.ResolveAsync(
             db, HttpContext, tenantId ?? "default", ct);

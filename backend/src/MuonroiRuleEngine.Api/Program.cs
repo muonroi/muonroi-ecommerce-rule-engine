@@ -645,7 +645,8 @@ app.MapFallback("/app/{*path}", async context =>
     {
         context.Response.StatusCode = StatusCodes.Status404NotFound;
     }
-});
+}).WithMetadata(new Muonroi.Core.Abstractions.SecurityTesting.MPublicEndpointAttribute(
+    "Angular SPA shell + static assets; no tenant data, API calls authenticate separately."));
 
 await app.RunAsync();
 

@@ -2,6 +2,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using System.ComponentModel.DataAnnotations;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using MuonroiRuleEngine.Api.Data;
@@ -153,7 +154,7 @@ public sealed partial class AutomationController(
     [HttpGet("api/studio/runs")]
     public async Task<IActionResult> Runs(
         [FromQuery] string tenantId = "default", [FromQuery] int? workflowId = null,
-        [FromQuery] int take = 50, CancellationToken ct = default)
+        [FromQuery][Range(1, 200)] int take = 50, CancellationToken ct = default)
     {
         TenantScope.Result scope = await tenantScope.ResolveAsync(db, HttpContext, tenantId, ct);
         if (!scope.Ok) return scope.Error!;
@@ -314,7 +315,7 @@ public sealed class LogsController(
     [HttpGet]
     public async Task<IActionResult> Get(
         [FromQuery] string? level = null, [FromQuery] string? q = null,
-        [FromQuery] int take = 100, CancellationToken ct = default)
+        [FromQuery][Range(1, 500)] int take = 100, CancellationToken ct = default)
     {
         string? apiKey = configuration["ApiKey"];
         bool apiKeyOk = !string.IsNullOrWhiteSpace(apiKey) &&

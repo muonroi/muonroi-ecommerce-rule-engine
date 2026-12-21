@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using System.ComponentModel.DataAnnotations;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using Muonroi.Governance.License;
@@ -517,7 +518,7 @@ public sealed partial class AdminApiController(
     /// tenant admin only own tenant.</summary>
     [HttpGet("audit")]
     public async Task<IActionResult> AuditTrail(
-        [FromQuery] string? tenantId, [FromQuery] int take = 50, CancellationToken ct = default)
+        [FromQuery] string? tenantId, [FromQuery][Range(1, 200)] int take = 50, CancellationToken ct = default)
     {
         var (actor, error) = await RequireAsync(Permissions.UsersManage,
             "Bạn chưa có quyền xem nhật ký quản trị (users.manage).", ct);

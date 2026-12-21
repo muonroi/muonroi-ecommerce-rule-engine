@@ -74,7 +74,7 @@ public sealed class EnterpriseSecurityTests(
             $"IastProbes={report.Coverage.IastProbesExecuted} " +
             $"Findings={report.Findings.Count}");
         foreach (MSecurityFinding f in report.Findings)
-            output.WriteLine($"[{f.RuleId}] {f.EndpointId}: {f.Message}");
+            output.WriteLine($"[{f.RuleId}] {f.EndpointId}: {f.Message} | Evidence: {f.Evidence}");
 
         Assert.True(report.Coverage.PersonaProbesExecuted > 0);
         List<MSecurityFinding> unexpected = report.Findings

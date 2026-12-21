@@ -213,7 +213,13 @@ public sealed class PersonaAdapterHandler(IServiceProvider services) : Delegatin
 
         using IServiceScope scope = services.CreateScope();
         AppDbContext db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
-        await PersonaAdapter.SeedAsync(db, ct);
+        // Seed once only: re-seeding on every probe re-inserts the BOLA
+        // target workflow after a legitimate owner DELETE, and the
+        // Enterprise side-effect spy then attributes that INSERT to the
+        // next (403) probe as a leaked write (false MSEC102).
+        if (!await db.Users.AnyAsync(
+                u => u.Email == PersonaAdapter.AdminAEmail, ct))
+            await PersonaAdapter.SeedAsync(db, ct);
         AppUser user = await db.Users.AsNoTracking()
             .FirstAsync(u => u.Email == email, ct);
         UserAuthService auth = scope.ServiceProvider.GetRequiredService<UserAuthService>();

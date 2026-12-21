@@ -43,7 +43,7 @@ trong CI (fail-closed). Phân loại trung thực:
 
 ## Kết quả gate (Production posture, ApiKey+AgentApiKey bật)
 
-- **MSEC001 PASS** — 125 endpoint đều có khai báo. Gate phát hiện thật:
+- **MSEC001 PASS** — 126 endpoint đều có khai báo. Gate phát hiện thật:
   `AddControllers` tự quét controller của package tham chiếu
   (Runtime.Web/DecisionTable.Web FEEL evaluate anonymous, well-known…)
   dù licensed web đang tắt → đã lọc ApplicationPart chỉ giữ controller
@@ -51,11 +51,12 @@ trong CI (fail-closed). Phân loại trung thực:
   license). Swagger chỉ còn ở Development hoặc `Swagger:Enabled=true`
   (MSEC004).
 - **MSEC002 PASS** — không bind `MEntity` trực tiếp / lộ entity nhạy cảm.
-- **MSEC003 PASS có baseline** — 84 boundary mutation, 0 lỗi 5xx.
-  7 finding tĩnh được baseline trong
-  `backend/tests/.../Security/security-baseline.json` (pagination đã
-  `Math.Clamp` trong code; OrgUnit Name validate trong action, DTO dùng
-  chung POST/PATCH). MSEC001/MSEC101–107 không baseline được (upstream chặn).
+- **MSEC003 PASS không cần baseline** — 85 boundary mutation, 0 lỗi 5xx.
+  7 finding tĩnh trước đây (pagination thiếu bounds, OrgUnit Name thiếu
+  [Required]) đã sửa tại nguồn 2026-12-21 — [Range] trên tham số
+  pagination, OrgUnitRequest thành class với [Required] Name — nên
+  `security-baseline.json` nay rỗng. MSEC001/MSEC101–107 không baseline
+  được (upstream chặn).
 - **MSEC004 PASS** — không public Swagger ở Production, không deep-trace,
   tenant claim bắt buộc.
 
@@ -70,8 +71,9 @@ state thật; feature OSS/unknown vẫn permissive như cũ.
 
 Local/CI không có license material → Enterprise plugin **throw
 `SecurityTestingLicenseException`** (test khẳng định, không fake
-LicenseState, không skip lặng). Trên demo đã deploy (license Enterprise
-wildcard qua env) cùng code path sẽ chạy full 7-persona audit; hai lớp
+LicenseState, không skip lặng). Đã chạy full audit thật in-process với
+license Enterprise qua env (2026-12-21): 126 endpoint, 410 persona
+probes, 220 IAST probes, 22 finding đều thuộc hai lớp
 finding lệch mô hình đã được ghi rõ trong `EnterpriseSecurityTests`
 (tenant-header mismatch: demo bỏ qua `X-Tenant-Id`, session tenant thắng;
 endpoint session-only khai `dashboard.view` nhưng không enforce feature

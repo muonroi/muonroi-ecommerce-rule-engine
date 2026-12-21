@@ -51,7 +51,7 @@ public sealed class ApiIntegrationTests(ApiFactory factory) : IClassFixture<ApiF
         Assert.Equal(HttpStatusCode.OK, res.StatusCode);
         Assert.Equal("text/html", res.Content.Headers.ContentType?.MediaType);
         string html = await res.Content.ReadAsStringAsync();
-        Assert.Contains("Muonroi E-commerce Pricing Rule Engine", html);
+        Assert.Contains("Muonroi Studio — Quy tắc tính giá", html);
     }
 
     [Fact]
