@@ -156,8 +156,14 @@ public sealed class UiContractController(
             var credentials = await db.TenantCredentials.AsNoTracking()
                 .Where(c => c.TenantId == credentialTenant)
                 .OrderBy(c => c.Name).ToListAsync(ct);
+            string? edition = await db.Shops.AsNoTracking()
+                .Where(s => s.TenantId == credentialTenant)
+                .Select(s => s.Edition).FirstOrDefaultAsync(ct);
+            bool suspended = !BillingService.IsProOrAbove(edition);
             credentialOptions = credentials
-                .Select(c => (c.Id.ToString(), $"{c.Name} (••••{c.Last4})", c.Type))
+                .Select(c => (c.Id.ToString(),
+                    $"{c.Name} (••••{c.Last4})" +
+                    (suspended ? " — tạm ngưng (gói Miễn phí)" : ""), c.Type))
                 .ToList();
         }
         // Published sub-workflow choices: signed-in users only, own tenant

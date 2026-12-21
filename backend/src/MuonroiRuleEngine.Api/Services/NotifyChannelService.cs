@@ -47,7 +47,8 @@ public sealed class NotifyChannelService(
         string Channel, bool Configured, string? SecretHint, string? TargetId,
         DateTime? UpdatedAt, string Guide,
         bool HasRefreshToken = false, string? RefreshHint = null,
-        string? AppId = null, DateTime? AccessTokenExpiresAt = null);
+        string? AppId = null, DateTime? AccessTokenExpiresAt = null,
+        bool Suspended = false);
     public sealed record SendResult(
         string Channel, string Status, string Message, string? Detail);
 
@@ -83,18 +84,20 @@ public sealed class NotifyChannelService(
     public async Task<IReadOnlyList<ChannelStatus>> StatusAsync(string tenantId, CancellationToken ct)
     {
         await EnsureTablesAsync(ct);
+        bool suspended = await vault.IsSuspendedByPlanAsync(tenantId, ct);
         var result = new List<ChannelStatus>();
         foreach (string ch in Channels)
         {
             TenantCredential? c = await vault.FirstOfTypeAsync(tenantId, VaultType(ch), ct);
             Dictionary<string, string>? values = c is null ? null : vault.TryGetValues(c);
-            result.Add(ToStatus(ch, c, values));
+            result.Add(ToStatus(ch, c, values, suspended && c is not null));
         }
         return result;
     }
 
     private static ChannelStatus ToStatus(
-        string channel, TenantCredential? c, Dictionary<string, string>? values)
+        string channel, TenantCredential? c, Dictionary<string, string>? values,
+        bool suspended = false)
     {
         string? refresh = values?.GetValueOrDefault("refreshToken");
         DateTime? expires = null;
@@ -109,7 +112,7 @@ public sealed class NotifyChannelService(
             c?.CreatedAt, Guide(channel),
             !string.IsNullOrEmpty(refresh),
             string.IsNullOrEmpty(refresh) ? null : "••••" + refresh[^Math.Min(4, refresh.Length)..],
-            values?.GetValueOrDefault("appId"), expires);
+            values?.GetValueOrDefault("appId"), expires, suspended);
     }
 
     /// <summary>Save (or update) the vault entry for one channel. Blank
@@ -177,7 +180,8 @@ public sealed class NotifyChannelService(
             saved = await vault.FirstOfTypeAsync(tenantId, type, ct) ?? saved;
             values = vault.TryGetValues(saved) ?? values;
         }
-        return ToStatus(channel, saved, values);
+        return ToStatus(channel, saved, values,
+            await vault.IsSuspendedByPlanAsync(tenantId, ct));
     }
 
     private static void Validate(string channel, string secret, string targetId,
@@ -302,12 +306,24 @@ public sealed class NotifyChannelService(
         if (channel == "slack" && target.Length == 0) target = "Slack";
 
         SendResult result;
+        // Downgraded to Free after saving the key: the key is suspended, so
+        // runtime must not send with it — outbox only, said plainly.
+        bool suspended = cred is not null &&
+            await vault.IsSuspendedByPlanAsync(tenantId, ct);
         string? secret = values?.GetValueOrDefault(SecretKey(channel));
         bool canZaloRefresh = channel == "zalo" && values is not null &&
             values.GetValueOrDefault("refreshToken") is { Length: > 0 } &&
             values.GetValueOrDefault("appSecret") is { Length: > 0 } &&
             values.GetValueOrDefault("appId") is { Length: > 0 };
-        if (cred is null || values is null ||
+        if (suspended)
+        {
+            result = new SendResult(channel, "outbox",
+                $"Khoá {label} đang tạm ngưng do gói Miễn phí nên thông báo chỉ " +
+                "được ghi vào hộp thư đi, chưa gửi thật. Khoá vẫn còn nguyên — " +
+                "nâng Pro ở mục Gói & thanh toán là khoá tự dùng lại, không cần tạo mới.",
+                null);
+        }
+        else if (cred is null || values is null ||
             (string.IsNullOrEmpty(secret) && !canZaloRefresh) || target.Length == 0)
         {
             string why = cred is null

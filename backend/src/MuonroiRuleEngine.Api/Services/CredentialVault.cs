@@ -134,6 +134,17 @@ public sealed class CredentialVaultService(AppDbContext db, VaultCrypto crypto)
 
     public bool KeyConfigured => crypto.KeyConfigured;
 
+    /// <summary>True when the shop is on Free: existing connection keys are
+    /// suspended (kept, viewable/deletable, auto-reactivate on Pro) and the
+    /// runtime must not use them — callers fall back to the honest outbox.</summary>
+    public async Task<bool> IsSuspendedByPlanAsync(string tenantId, CancellationToken ct)
+    {
+        string? edition = await db.Shops.AsNoTracking()
+            .Where(s => s.TenantId == tenantId)
+            .Select(s => s.Edition).FirstOrDefaultAsync(ct);
+        return !BillingService.IsProOrAbove(edition);
+    }
+
     public static string TypeLabelVi(string type) => type switch
     {
         TypeHttpHeader => "Khoá API (header HTTP)",
@@ -378,6 +389,9 @@ public sealed class CredentialVaultService(AppDbContext db, VaultCrypto crypto)
             return new Dictionary<string, string>();
         TenantCredential? credential = await FindAsync(tenantId, id, ct);
         if (credential is null) return new Dictionary<string, string>();
+        // Suspended by plan (Free): connectors get nothing, like no key.
+        if (await IsSuspendedByPlanAsync(tenantId, ct))
+            return new Dictionary<string, string>();
         return TryGetValues(credential) ?? new Dictionary<string, string>();
     }
 

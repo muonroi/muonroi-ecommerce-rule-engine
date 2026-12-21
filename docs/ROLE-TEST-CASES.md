@@ -2109,9 +2109,9 @@ log. Tính điểm regression riêng như SYNC (major = 3, minor = 1). Test tự
 
 - **Tiền điều kiện:** Shop Pro đã có 1 khoá API + 1 khoá kết nối + 1 phòng ban; hạ về Miễn phí.
 - **Dữ liệu test:** Mục Kết nối & khoá sau khi hạ gói.
-- **Bước thực hiện:** 1. Mở Kết nối & khoá, đọc banner + danh sách. 2. Tìm form tạo khoá API/phòng ban/khoá kết nối. 3. Thử kiểm tra khoá kết nối cũ; thu hồi khoá API cũ; xoá phòng ban cũ.
-- **Kết quả kỳ vọng:** 1. Banner và danh sách cùng nói khoá cũ "Tạm ngưng (gói Miễn phí)", không nơi nào ghi "Đang dùng". 2. Không còn form tạo mới, có giải thích + nút nâng cấp. 3. Kiểm tra bị khoá/chặn 403 tiếng Việt; thu hồi/xoá vẫn được.
-- **PASS/FAIL:** PASS khi cả ba đúng. FAIL nếu form tạo mới còn bấm được hoặc trạng thái mâu thuẫn.
+- **Bước thực hiện:** 1. Mở Kết nối & khoá, đọc banner + danh sách + thẻ kênh. 2. Tìm form tạo khoá API/phòng ban/khoá kết nối. 3. Thử kiểm tra/gửi thử khoá kết nối cũ; thu hồi khoá API cũ; xoá phòng ban cũ. 4. Chạy quy trình có bước Gửi thông báo qua kênh có khoá cũ.
+- **Kết quả kỳ vọng:** 1. Banner, danh sách và thẻ kênh cùng nói khoá cũ "Tạm ngưng (gói Miễn phí)", không nơi nào ghi "Đang dùng/đã kết nối". 2. Không còn form tạo mới, có giải thích + nút nâng cấp. 3. Kiểm tra/gửi thử bị khoá hoặc chặn tiếng Việt; thu hồi/xoá vẫn được. 4. Runtime không dùng khoá đã tạm ngưng: thông báo chỉ ghi hộp thư đi, kết quả nói rõ "khoá tạm ngưng do gói Miễn phí, chưa gửi thật".
+- **PASS/FAIL:** PASS khi cả bốn đúng. FAIL nếu form tạo mới còn bấm được, trạng thái mâu thuẫn, hoặc quy trình vẫn gửi thật bằng khoá cũ khi đang Free.
 - **Hậu điều kiện:** Nâng lại Pro nếu seed cần.
 
 ### TRUST-07 — Không flash "Đăng nhập để xem…" khi đã đăng nhập

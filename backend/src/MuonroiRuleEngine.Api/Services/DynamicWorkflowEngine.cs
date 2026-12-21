@@ -171,6 +171,10 @@ public sealed partial class DynamicWorkflowEngine(AppDbContext db, HttpNodeExecu
                             credentialError = "Không dùng được khoá kết nối đã chọn (khoá đã bị xoá, " +
                                 "thuộc shop khác, hoặc không giải mã được). Hãy chọn lại khoá " +
                                 "trong bước gọi API, hoặc tạo khoá mới ở mục Kết nối & khoá.";
+                        else if (await vault.IsSuspendedByPlanAsync(ctx.TenantId, ct))
+                            credentialError = "Khoá kết nối đã chọn đang tạm ngưng do gói " +
+                                "Miễn phí nên bước gọi API chưa chạy (không gắn khoá). " +
+                                "Nâng Pro ở mục Gói & thanh toán là khoá tự dùng lại.";
                         else
                             (httpCredential, httpCredentialValues) = resolved.Value;
                     }
@@ -592,6 +596,13 @@ public sealed partial class DynamicWorkflowEngine(AppDbContext db, HttpNodeExecu
             // Real send via the tenant vault key (telegram-bot/zalo-oa);
             // NotifyChannelService records delivery + outbox itself and
             // falls back honestly to outbox when no key is configured.
+            if (ctx.DryRun && vault is not null &&
+                await vault.FirstOfTypeAsync(ctx.TenantId,
+                    NotifyChannelService.VaultType(channel), ct) is not null &&
+                await vault.IsSuspendedByPlanAsync(ctx.TenantId, ct))
+                return ($"Sẽ ghi hộp thư đi {channelLabel}: {body} (khoá đang tạm ngưng " +
+                        "do gói Miễn phí nên chưa gửi thật; nâng Pro là khoá tự dùng lại).",
+                    true, null);
             if (ctx.DryRun)
                 return ($"Sẽ gửi {channelLabel}: {body} (gửi thật nếu shop đã cấu hình khoá " +
                         "ở mục Kết nối & khoá, chưa có khoá thì ghi hộp thư đi và nói rõ chưa gửi thật; " +
@@ -665,6 +676,16 @@ public sealed partial class DynamicWorkflowEngine(AppDbContext db, HttpNodeExecu
             }
         }
 
+        bool suspendedByPlan = credential is not null && vault is not null &&
+            await vault.IsSuspendedByPlanAsync(ctx.TenantId, ct);
+        if (suspendedByPlan)
+        {
+            credentialProblem = $"khoá “{credential!.Name}” đang tạm ngưng do gói " +
+                "Miễn phí (nâng Pro là khoá tự dùng lại, không cần tạo mới)";
+            credential = null;
+            values = null;
+        }
+
         if (credential is null || values is null || notificationSender is null)
         {
             string reason = credentialProblem is not null
@@ -682,7 +703,8 @@ public sealed partial class DynamicWorkflowEngine(AppDbContext db, HttpNodeExecu
             return (ctx.DryRun
                 ? $"Sẽ ghi hộp thư đi {channelLabel}{toPart}: {body} (chưa gửi thật {reason})."
                 : $"Đã ghi hộp thư đi {channelLabel}{toPart}: {body} (chưa gửi thật {reason}).",
-                credentialProblem is null, credentialProblem);
+                credentialProblem is null || suspendedByPlan,
+                suspendedByPlan ? null : credentialProblem);
         }
 
         if (channel == "email" && !recipient.Contains('@'))

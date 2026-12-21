@@ -777,4 +777,48 @@ public sealed class DataExchangeNotifyTests(DataExchangeNotifyTests.Factory fact
         Assert.True(TabularData.TryParseNumber("199,5", out decimal d) && d == 199.5m);
         Assert.False(TabularData.TryParseNumber("abc", out _));
     }
+
+    [Fact]
+    public async Task DowngradeToFree_RuntimeDoesNotUseSuspendedKey_OutboxHonest()
+    {
+        // P3 tích hợp: khoá tạo khi Pro, hạ về Miễn phí thì runtime không
+        // được gửi bằng khoá đã tạm ngưng — chỉ ghi hộp thư đi và nói rõ.
+        await UpgradeToProAsync();
+        using HttpRequestMessage save = await AuthedAsync(
+            HttpMethod.Put, "/api/notify-channels/telegram");
+        save.Content = JsonContent.Create(new
+            { secret = "123456789:AAE-suspended-test", targetId = "424242" });
+        Assert.Equal(HttpStatusCode.OK, (await _client.SendAsync(save)).StatusCode);
+
+        using HttpRequestMessage downgrade = await AuthedAsync(
+            HttpMethod.Post, "/api/billing/change-plan");
+        downgrade.Content = JsonContent.Create(new { plan = "Free" });
+        Assert.Equal(HttpStatusCode.OK, (await _client.SendAsync(downgrade)).StatusCode);
+        try
+        {
+            using HttpRequestMessage status = await AuthedAsync(
+                HttpMethod.Get, "/api/notify-channels");
+            JsonElement channels = (await (await _client.SendAsync(status))
+                .Content.ReadFromJsonAsync<JsonElement>()).GetProperty("channels");
+            JsonElement telegram = channels.EnumerateArray()
+                .First(c => c.GetProperty("channel").GetString() == "telegram");
+            Assert.True(telegram.GetProperty("configured").GetBoolean());
+            Assert.True(telegram.GetProperty("suspended").GetBoolean());
+
+            int callsBefore = factory.Provider.Calls.Count;
+            using HttpRequestMessage send = await AuthedAsync(
+                HttpMethod.Post, "/api/notify-channels/telegram/send");
+            send.Content = JsonContent.Create(new { message = "Đơn mới khi Free" });
+            JsonElement r = await (await _client.SendAsync(send))
+                .Content.ReadFromJsonAsync<JsonElement>();
+            Assert.Equal("outbox", r.GetProperty("status").GetString());
+            Assert.Contains("tạm ngưng do gói", r.GetProperty("message").GetString());
+            Assert.Contains("chưa gửi thật", r.GetProperty("message").GetString());
+            Assert.Equal(callsBefore, factory.Provider.Calls.Count);
+        }
+        finally
+        {
+            await UpgradeToProAsync();
+        }
+    }
 }

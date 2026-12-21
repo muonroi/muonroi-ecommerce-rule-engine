@@ -141,7 +141,7 @@ function guideWithLinks(text) {
     return `<a href="${clean}" target="_blank" rel="noopener noreferrer">${clean}</a>${url.slice(clean.length)}`;
   });
 }
-function channelStatusHtml() {
+function channelStatusHtml(isFree) {
   if (!channelStatus.length) return '';
   const cards = CHANNEL_META.map(ch => {
     const s = channelStatus.find(c => c.channel === ch.id) || {};
@@ -155,7 +155,9 @@ function channelStatusHtml() {
       : '';
     const result = channelResults[ch.id];
     return `<div class="card" style="margin:10px 0">
-      <h4 style="margin-top:0">${esc(ch.label)} — ${s.configured
+      <h4 style="margin-top:0">${esc(ch.label)} — ${s.configured && (isFree || s.suspended)
+        ? `khoá đang tạm ngưng do gói Miễn phí (khoá ${esc(s.secretHint || '')}) — thông báo chỉ ghi hộp thư đi, chưa gửi thật; nâng Pro là khoá tự dùng lại`
+        : s.configured
         ? `đã kết nối (khoá ${esc(s.secretHint || '')}${s.targetId ? `, ${esc(s.targetId)}` : ''})${zaloExtra}`
         : 'chưa kết nối — thông báo qua kênh này chỉ ghi vào hộp thư đi, chưa gửi thật'}</h4>
       <details ${s.configured ? '' : 'open'}><summary>Hướng dẫn lấy khoá ${esc(ch.label)} từng bước</summary>
@@ -168,7 +170,8 @@ function channelStatusHtml() {
           <input id="credTestMsg-${ch.id}" type="text" style="min-width:300px"
             value="Xin chào! Đây là tin nhắn thử từ Muonroi Studio."
             aria-label="Nội dung gửi thử ${esc(ch.label)}"/></label>
-        <button class="btn secondary" type="button" data-channel-send="${ch.id}">
+        <button class="btn secondary" type="button" data-channel-send="${ch.id}"
+          ${isFree && s.configured ? 'disabled title="Khoá đang tạm ngưng vì shop ở gói Miễn phí — nâng Pro để gửi thử/dùng lại"' : ''}>
           ${icon('send', 14)} Gửi thử qua ${esc(ch.label)}</button>
       </div>
       ${result ? `<p role="status"><strong>${esc(result.message)}</strong>${
@@ -178,13 +181,16 @@ function channelStatusHtml() {
   return `<h3>Kênh thông báo của shop</h3>
     <p class="muted">Bước “Gửi thông báo” trong quy trình chọn kênh Gmail (SMTP), Slack, Telegram
       hoặc Zalo OA sẽ <b>gửi thật</b> khi kênh đã kết nối; chưa có khoá thì chỉ ghi vào hộp thư đi
-      và hệ thống nói rõ, không giả vờ đã gửi. Lưu khoá bằng form bên dưới — đây là nơi duy nhất
-      lưu khoá; Hộp thư đi chỉ hiển thị trạng thái và lịch sử gửi.</p>${cards}`;
+      và hệ thống nói rõ, không giả vờ đã gửi. ${isFree
+        ? 'Shop đang ở gói Miễn phí: khoá cũ tạm ngưng, form tạo khoá mới đã khoá — nâng Pro để dùng lại.'
+        : 'Lưu khoá bằng form bên dưới — đây là nơi duy nhất lưu khoá;'} Hộp thư đi chỉ hiển thị trạng thái và lịch sử gửi.</p>${cards}`;
 }
 
-function listHtml() {
+function listHtml(isFree) {
   if (!items.length)
-    return `<p class="muted">Shop chưa có khoá kết nối nào. Tạo khoá đầu tiên bằng form bên dưới —
+    return `<p class="muted">Shop chưa có khoá kết nối nào. ${isFree
+      ? 'Khoá kết nối thuộc gói Pro — nâng cấp ở mục Gói & thanh toán rồi tạo khoá tại đây.'
+      : 'Tạo khoá đầu tiên bằng form bên dưới —'}
       sau đó bước Gọi API / Gửi thông báo trong quy trình sẽ chọn được khoá này,
       và campaign gửi email thật khi đã có khoá SMTP.</p>`;
   const rows = items.map(c => {
@@ -222,7 +228,7 @@ function render() {
       <p>Khoá kết nối đang được mã hoá bằng khoá phát triển mặc định. Quản trị máy chủ nên đặt
       biến môi trường <code>Vault__Key</code> (base64 của 32 byte ngẫu nhiên) trước khi lưu khoá thật.</p>
     </div>`}
-    ${channelStatusHtml()}
+    ${channelStatusHtml(isFree)}
     <h3>Khoá kết nối của shop</h3>
     ${isFree ? `<div class="locked-panel"><strong>Khoá kết nối thuộc gói Pro — shop đang ở gói Miễn phí</strong>
       <p class="muted">Form tạo khoá mới đã khoá theo bảng giá. Nâng cấp giả lập là dùng ngay, chưa thu tiền thật.</p>
@@ -230,7 +236,7 @@ function render() {
         không kiểm tra/gửi thử được, vẫn xem và xoá được tại đây. Nâng lại Pro thì khoá tự dùng lại,
         không cần tạo mới.</p>` : ''}
       <button class="btn primary" data-goto-billing type="button">Xem gói &amp; nâng cấp Pro (giả lập)</button></div>` : ''}
-    ${listHtml()}
+    ${listHtml(isFree)}
     ${isFree ? '' : `<form id="credCreateForm" class="admin-form" autocomplete="off">
       <h4>${icon('plus', 15)} Tạo khoá kết nối mới</h4>
       <div class="admin-form-grid">

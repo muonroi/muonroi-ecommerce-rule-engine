@@ -176,7 +176,9 @@ export async function loadNotifyChannels() {
             : ' · chưa có refresh token, access token hết hạn sẽ phải dán lại ở Kết nối & khoá')
         : '';
       return `<tr><td><strong>${esc(CHANNEL_LABEL[s.channel] || s.channel)}</strong></td>
-        <td>${s.configured
+        <td>${s.configured && s.suspended
+          ? `Khoá đang tạm ngưng do gói Miễn phí (khoá ${esc(s.secretHint || '')}) — thông báo chỉ ghi hộp thư đi, chưa gửi thật; nâng Pro là khoá tự dùng lại`
+          : s.configured
           ? `Đã kết nối (khoá ${esc(s.secretHint || '')})${esc(zaloExtra)}`
           : 'Chưa kết nối — thông báo chỉ ghi hộp thư đi, chưa gửi thật'}</td>
         <td>${esc(s.targetId || '—')}</td></tr>`;
