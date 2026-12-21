@@ -278,7 +278,18 @@ if (!string.IsNullOrWhiteSpace(apiKey) || requireUserForMutations)
 app.UseAuthentication();
 app.UseAuthorization();
 app.UseDefaultFiles();
-app.UseStaticFiles();
+// Studio assets are unversioned ES modules; force revalidation so a new
+// deploy never mixes new HTML with stale cached JS (Cloudflare/browser
+// otherwise cache .js/.css for hours and init breaks on missing ids).
+app.UseStaticFiles(new StaticFileOptions
+{
+    OnPrepareResponse = ctx =>
+    {
+        var ext = Path.GetExtension(ctx.File.Name).ToLowerInvariant();
+        if (ext is ".html" or ".js" or ".css")
+            ctx.Context.Response.Headers.CacheControl = "no-cache";
+    }
+});
 if (licensedWebEnabled)
     app.MapRuleEngineRuntimeWeb(); // maps controllers + tracing + SignalR hub
 else

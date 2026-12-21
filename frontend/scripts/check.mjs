@@ -28,4 +28,15 @@ for (const file of files.sort()) {
     console.log(`ok ${file} (${lines} lines)`);
   }
 }
+// Regression: every $('id') wired in main.js init must exist in studio.html
+// (a missing id throws "Cannot read properties of null (addEventListener)"
+// and kills the whole Studio init).
+const html = readFileSync(join(frontendDir, 'src', 'studio.html'), 'utf8');
+const main = readFileSync(join(frontendDir, 'src', 'main.js'), 'utf8');
+for (const m of main.matchAll(/\$\('([A-Za-z0-9]+)'\)(?!\?)/g)) {
+  if (!html.includes(`id="${m[1]}"`)) {
+    failed = true;
+    console.error(`MISSING ID #${m[1]} used in main.js but absent from studio.html`);
+  }
+}
 process.exit(failed ? 1 : 0);

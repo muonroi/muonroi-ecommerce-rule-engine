@@ -9,7 +9,8 @@
  * Usage: node scripts/build.mjs [--out <dir>]
  * Default out: ../backend/src/MuonroiRuleEngine.Api/wwwroot
  */
-import { cpSync, existsSync, mkdirSync, readdirSync, rmSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -60,4 +61,33 @@ for (const [pkg, folder] of vendorPackages) {
   }
 }
 
-console.log(`Frontend built -> ${outDir} (${vendorFiles} vendor files from ${vendorPackages.length} packages)`);
+// Cache-bust every asset reference with a build hash so browsers/CDN can
+// never serve a mix of old and new modules after a deploy.
+const hash = createHash('sha256');
+for (const file of readdirSync(outDir)) {
+  if (file.endsWith('.js') || file.endsWith('.html') || file.endsWith('.css'))
+    hash.update(readFileSync(join(outDir, file)));
+}
+const v = hash.digest('hex').slice(0, 10);
+for (const file of readdirSync(outDir)) {
+  const path = join(outDir, file);
+  if (file.endsWith('.html')) {
+    writeFileSync(path, readFileSync(path, 'utf8')
+      .replace(/(src|href)="\/(main\.js|studio\.css)(\?v=[^"]*)?"/g, `$1="/$2?v=${v}"`)
+      .replace(/\/vendor\/([a-z-]+)\/index\.js/g, `/vendor/$1/index.js?v=${v}`));
+  } else if (file.endsWith('.js')) {
+    writeFileSync(path, readFileSync(path, 'utf8')
+      .replace(/(from\s+['"]\.\/[a-z-]+\.js)(['"])/g, `$1?v=${v}$2`));
+  }
+}
+for (const folder of readdirSync(join(outDir, 'vendor'))) {
+  for (const file of readdirSync(join(outDir, 'vendor', folder))) {
+    if (!file.endsWith('.js')) continue;
+    const path = join(outDir, 'vendor', folder, file);
+    writeFileSync(path, readFileSync(path, 'utf8')
+      .replace(/(from\s+['"]\.\/[a-z-]+\.js)(['"])/g, `$1?v=${v}$2`)
+      .replace(/(from\s+['"]@muonroi\/[a-z-]+)(['"])/g,
+        (m, spec, q) => `${spec}?v=${v}${q}`));
+  }
+}
+console.log(`Frontend built -> ${outDir} (${vendorFiles} vendor files, build ${v})`);
