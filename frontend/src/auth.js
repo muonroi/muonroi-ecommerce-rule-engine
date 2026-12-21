@@ -31,7 +31,9 @@ function renderSessionBanner() {
     $('stopImpersonateBtn').addEventListener('click', stopImpersonation);
     return;
   }
-  if (currentUser?.isGuest || currentUser?.isDemoSession) {
+  // Trong shell Angular, banner dùng thử do shell hiện đúng một lần;
+  // island không hiện bản thứ hai (phút còn lại lệch nhau gây rối).
+  if (!isEmbed && (currentUser?.isGuest || currentUser?.isDemoSession)) {
     const expires = currentUser.demoExpiresAt
       ? new Date(currentUser.demoExpiresAt) : null;
     const mins = expires
@@ -180,22 +182,56 @@ export async function initAuth() {
     }
   });
 
-  // Khôi phục phiên cũ (nếu token còn hạn) qua /api/auth/me.
-  const savedUser = sessionStorage.getItem('muonroi-auth-user');
-  if (sessionStorage.getItem('muonroi-auth-token')) {
-    try {
-      const me = await client().auth.me();
-      currentUser = me.user;
-      setAuthSession(sessionStorage.getItem('muonroi-auth-token'), me.user);
-    } catch {
+  // Đồng bộ phiên shell -> island: shell gửi token/user cùng origin khi
+  // island sẵn sàng và sau mỗi lần shell đăng nhập/làm mới phiên. Token
+  // khác token island đang giữ thì áp dụng ngay, không cần bấm lại.
+  if (isEmbed) {
+    window.addEventListener('message', async (event) => {
+      if (event.origin !== location.origin) return;
+      const data = event.data;
+      if (!data || data.type !== 'muonroi:session') return;
+      const incoming = data.token || null;
+      if (incoming === sessionStorage.getItem('muonroi-auth-token')
+        && (currentUser?.tenantId || null) === (data.user?.tenantId || null)) return;
+      if (!incoming && !data.user) {
+        setAuthSession(null, null);
+        currentUser = null;
+        renderAuthState();
+        return;
+      }
+      setAuthSession(incoming, data.user);
+      try {
+        const me = await client().auth.me();
+        currentUser = me.user;
+        if (incoming) setAuthSession(incoming, me.user);
+        else sessionStorage.setItem('muonroi-auth-user', JSON.stringify(me.user || {}));
+      } catch {
+        currentUser = data.user || null;
+      }
+      renderAuthState();
+    });
+  }
+
+  // Khôi phục phiên qua /api/auth/me. Luôn thử kể cả khi island không
+  // thấy token trong sessionStorage của nó: cookie HttpOnly dùng chung
+  // với shell nên phiên shell vừa tạo vẫn nhận diện được ngay lần đầu.
+  const hadToken = !!sessionStorage.getItem('muonroi-auth-token');
+  try {
+    const me = await client().auth.me();
+    currentUser = me.user;
+    const token = sessionStorage.getItem('muonroi-auth-token');
+    if (token) setAuthSession(token, me.user);
+    else sessionStorage.setItem('muonroi-auth-user', JSON.stringify(me.user || {}));
+  } catch {
+    if (hadToken) {
       setAuthSession(null, null);
-      currentUser = null;
       // Token còn mà /api/auth/me từ chối = phiên hết hạn thật: island
       // báo shell đưa về đăng nhập (giữ returnUrl), không tự đăng xuất.
       if (isEmbed) notifyAuthExpired();
+    } else {
+      sessionStorage.removeItem('muonroi-auth-user');
     }
-  } else if (savedUser) {
-    sessionStorage.removeItem('muonroi-auth-user');
+    currentUser = null;
   }
   renderAuthState();
   // Không tự mở hộp đăng nhập: người dùng xem giới thiệu và chạy thử
