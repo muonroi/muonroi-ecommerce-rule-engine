@@ -3,7 +3,7 @@
    HttpOnly do máy chủ đặt. Chưa đăng nhập vẫn xem/chạy thử được; lưu,
    xuất bản, chạy thật và kích hoạt giao diện cần đăng nhập (hoặc ApiKey). */
 import { api, client, loadUiActivation, setAuthSession } from './api.js';
-import { $, toast } from './util.js';
+import { $, confirmDialog, toast } from './util.js';
 import { isEmbed, notifyAuthExpired } from './embed.js';
 
 const DEMO_EMAIL = 'demo@muonroi.com';
@@ -135,6 +135,17 @@ async function submitAuth(email, password, displayName) {
 }
 
 async function logout() {
+  // Hộp xác nhận trong trang, không native confirm (trình duyệt có thể tự đóng).
+  if (currentUser?.isGuest || currentUser?.isDemoSession) {
+    const ok = await confirmDialog({
+      title: 'Đăng xuất khỏi phiên dùng thử?',
+      message: 'Bạn đang ở phiên dùng thử. Đăng xuất sẽ xoá shop tạm và toàn bộ ' +
+        'dữ liệu bạn đã tạo trong phiên này, không khôi phục được. ' +
+        'Muốn giữ lại dữ liệu, hãy ở lại và đăng ký tài khoản thật trước.',
+      confirmLabel: 'Đăng xuất và xoá dữ liệu dùng thử',
+      cancelLabel: 'Ở lại', danger: true});
+    if (!ok) return;
+  }
   try { await client().auth.logout(); } catch { /* vẫn xoá phiên phía trình duyệt */ }
   setAuthSession(null, null);
   currentUser = null;

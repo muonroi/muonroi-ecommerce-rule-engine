@@ -88,7 +88,10 @@ mu-workflow-canvas{height:640px}
 .trace li.ok{border-left-color:var(--ok)}.trace li.bad{border-left-color:var(--bad)}
 table{width:100%;border-collapse:collapse;font-size:14px}
 th,td{border-bottom:1px solid #e3eaea;padding:9px 7px;text-align:left;vertical-align:top}
-.num{text-align:right}
+.num{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
+.wf-row{grid-template-columns:130px 1fr minmax(105px,max-content)}
+.price-breakdown td.num{white-space:nowrap}
+.guide-steps{line-height:1.55;margin:8px 0}
 .data-grid{display:grid;grid-template-columns:minmax(0,1.35fr) minmax(300px,1fr);gap:20px;align-items:start}
 .band{border:2px dashed #b9cccc;border-radius:12px;padding:10px;margin-bottom:12px;background:#fbfdfd;min-height:74px}
 .band.drag-over{border-color:var(--brand);background:var(--soft)}
@@ -122,7 +125,7 @@ th,td{border-bottom:1px solid #e3eaea;padding:9px 7px;text-align:left;vertical-a
 @media(max-width:900px){
   .hero{grid-template-columns:1fr 1fr}.help-grid{grid-template-columns:1fr 1fr}
 }
-@media(max-width:560px){.hero,.help-grid{grid-template-columns:1fr}.tab{flex:1}.wf-row{grid-template-columns:105px 1fr 90px}}
+@media(max-width:560px){.hero,.help-grid{grid-template-columns:1fr}.tab{flex:1}.wf-row{grid-template-columns:105px 1fr minmax(90px,max-content)}}
 
 .field-item,.wizard-step,.control{cursor:grab}
 .field-item:active,.wizard-step:active,.control:active{cursor:grabbing}

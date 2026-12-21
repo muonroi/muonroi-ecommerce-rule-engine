@@ -7,6 +7,7 @@
    tạo/xoá, dropdown khoá trong panel bước workflow được tải lại.
    Chuỗi hiển thị tiếng Việt, icon SVG (icons.js), không emoji. */
 import { api, authToken, loadUiOptions } from './api.js';
+import { getCurrentUser } from './auth.js';
 import { icon } from './icons.js';
 import { $, confirmDialog, esc, fmtDateTime, toast } from './util.js';
 
@@ -87,6 +88,29 @@ function formFieldsHtml() {
       'Ai có địa chỉ này đều gửi được vào kênh, nên hãy giữ như mật khẩu.')}`;
 }
 
+/* Hướng dẫn lấy khoá từng bước ngay tại form — người dùng không phải
+   sang mục khác mới biết lấy Gmail/Zalo/Telegram ở đâu. */
+function guideHtml() {
+  if (formType === 'smtp') return `<div class="hint guide-steps">
+    <strong>Lấy mật khẩu ứng dụng Gmail:</strong>
+    1) Bật xác minh 2 bước cho tài khoản Google.
+    2) Vào myaccount.google.com/apppasswords, tạo mật khẩu ứng dụng “Muonroi”.
+    3) Dán mã 16 ký tự vào ô Mật khẩu SMTP; máy chủ smtp.gmail.com, cổng 587.
+    Không dùng mật khẩu đăng nhập chính.</div>`;
+  if (formType === 'zalo-oa') return `<div class="hint guide-steps">
+    <strong>Lấy khoá Zalo OA:</strong>
+    1) Vào developers.zalo.me, tạo ứng dụng và liên kết Official Account của shop.
+    2) Lấy Access Token (và Refresh Token + Secret Key nếu có) rồi dán vào đây.
+    3) Người nhận phải từng nhắn tin hoặc bấm Quan tâm OA thì mới gửi được.
+    Access token hết hạn sau khoảng 1 giờ; có refresh token thì hệ thống tự gia hạn.</div>`;
+  if (formType === 'telegram-bot') return `<div class="hint guide-steps">
+    <strong>Tạo bot Telegram:</strong>
+    1) Nhắn @BotFather, gõ /newbot, đặt tên bot và sao chép Bot token.
+    2) Thêm bot vào nhóm nhận thông báo, hoặc người nhận nhắn /start cho bot.
+    3) Lấy Chat ID (nhắn @userinfobot, hoặc xem trong nhóm) rồi dán vào ô Chat ID.</div>`;
+  return '';
+}
+
 function listHtml() {
   if (!items.length)
     return `<p class="muted">Shop chưa có khoá kết nối nào. Tạo khoá đầu tiên bằng form bên dưới —
@@ -140,6 +164,7 @@ function render() {
           <div class="hint">Tên này hiện trong danh sách chọn khoá của bước quy trình.</div></div>
         ${formFieldsHtml()}
       </div>
+      ${guideHtml()}
       <button class="btn primary" type="submit">${icon('lock', 15)} Lưu khoá (mã hoá)</button>
       <span class="muted">Sau khi lưu chỉ hiện 4 ký tự cuối; muốn đổi giá trị hãy xoá và tạo lại.</span>
     </form>`;
@@ -247,7 +272,9 @@ async function deleteCredential(id, name) {
 export async function loadCredentials() {
   const body = $('credentialsBody');
   if (!body) return;
-  if (!authToken()) {
+  // Đồng bộ session như trang Gói: phiên do shell tạo có thể chỉ có
+  // cookie HttpOnly + user (island không giữ token) — vẫn là đã đăng nhập.
+  if (!getCurrentUser() && !authToken()) {
     body.innerHTML = `<div class="locked-panel">
       <strong>Đăng nhập để quản lý khoá kết nối</strong>
       <p class="muted">Khoá API/SMTP/Slack thuộc về shop của bạn và chỉ quản trị shop xem được

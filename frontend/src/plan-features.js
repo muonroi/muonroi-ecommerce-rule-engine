@@ -3,6 +3,7 @@
    bằng lỗi 403 tiếng Việt (kèm nhật ký kiểm toán) — giao diện hiện rõ
    lối nâng cấp giả lập thay vì để người dùng đoán. */
 import { api, authToken } from './api.js';
+import { getCurrentUser } from './auth.js';
 import { $, confirmDialog, esc, fmtDateTime, toast } from './util.js';
 
 function sessionUser() {
@@ -20,7 +21,7 @@ function gateHtml() {
 export async function loadPlanFeatures() {
   const body = $('planFeaturesBody');
   if (!body) return;
-  if (!authToken()) {
+  if (!getCurrentUser() && !authToken()) {
     body.innerHTML = `<hr/><h3>Khoá API &amp; phòng ban (gói Pro)</h3>
       <p class="muted">Đăng nhập để xem khoá API và phòng ban của shop.</p>`;
     return;
