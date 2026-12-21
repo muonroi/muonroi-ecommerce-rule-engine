@@ -497,11 +497,22 @@ public sealed partial class RuleDepthService(
             name, shadowContext, facts, ct);
         Dictionary<string, object?> shadowFacts = CleanFacts(shadow.Facts);
 
+        // Demo-engine bookkeeping facts for skipped/side-effect nodes are not
+        // part of the compiled ruleset output; excluding them keeps "match"
+        // about business facts (skipped nodes are reported separately).
+        var metaKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            "cepCount", "cepFlagged", "cepThreshold", "cepWindowMinutes",
+            "decisionTableMatched", "decisionTableRow", "decisionTableRows",
+            "decisionTablePolicy", "notificationChannel", "notificationSent",
+            "notificationOutbox"
+        };
         var diffs = new List<object>();
         foreach (string key in demoRecord.Keys.Union(shadowFacts.Keys)
                      .OrderBy(k => k, StringComparer.OrdinalIgnoreCase))
         {
             if (key.StartsWith("__", StringComparison.Ordinal)) continue;
+            if (metaKeys.Contains(key)) continue;
             demoRecord.TryGetValue(key, out object? demoValue);
             shadowFacts.TryGetValue(key, out object? shadowValue);
             string demoText = NormalizeText(demoValue);
