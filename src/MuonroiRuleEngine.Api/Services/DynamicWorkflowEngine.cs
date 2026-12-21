@@ -271,9 +271,10 @@ public sealed class DynamicWorkflowEngine(AppDbContext db, HttpNodeExecutor? htt
                     string body = RenderTemplate(template, record);
                     string recipient = record.TryGetValue("email", out object? em) && em is not null
                         ? em.ToString()! : (record.TryGetValue("name", out object? nm) ? nm?.ToString() ?? "" : "");
+                    string toPart = string.IsNullOrWhiteSpace(recipient) ? "" : $" tới {recipient}";
                     effect = ctx.DryRun
-                        ? $"Sẽ gửi {channel} tới {recipient}: {body} (outbox, không gửi thật)."
-                        : $"Đã ghi outbox {channel} tới {recipient}: {body} (không gửi thật).";
+                        ? $"Sẽ gửi {channel}{toPart}: {body} (outbox, không gửi thật)."
+                        : $"Đã ghi outbox {channel}{toPart}: {body} (không gửi thật).";
                     if (!ctx.DryRun)
                         await AddOutboxAsync(ctx, "notification", recipient, $"[{channel}] Thông báo", body, ct);
                     result.Actions.Add(effect);

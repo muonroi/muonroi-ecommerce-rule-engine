@@ -5,9 +5,9 @@ const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt
 const money = v => Number(v || 0).toLocaleString('en-US', {minimumFractionDigits:2, maximumFractionDigits:2});
 const debounce = (fn, ms) => { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); }; };
 let toastTimer;
-function toast(msg) {
+function toast(msg, ms = 3600) {
   const el = $('toast'); el.textContent = msg; el.classList.add('show');
-  clearTimeout(toastTimer); toastTimer = setTimeout(() => el.classList.remove('show'), 3600);
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => el.classList.remove('show'), ms);
 }
 // ApiKey field: applies immediately, kept only for this browser session.
 (function initApiKeyField() {
@@ -21,7 +21,32 @@ function toast(msg) {
     if (v) sessionStorage.setItem('muonroi-api-key', v); else sessionStorage.removeItem('muonroi-api-key');
     if (status) status.textContent = v ? 'Đã áp dụng khoá cho phiên này — không cần lưu.' : '';
   });
+  // Proactive check: /api/studio/logs is ApiKey-protected when the server
+  // has ApiKey configured, so it doubles as a lightweight key probe.
+  input.addEventListener('blur', async () => {
+    const v = input.value.trim();
+    if (!v || !status) return;
+    status.textContent = 'Đang kiểm tra khoá…';
+    try {
+      const res = await fetch('/api/studio/logs?take=1', {headers: {'X-Api-Key': v}});
+      status.textContent = res.ok
+        ? 'Khoá hợp lệ (hoặc máy chủ chưa bật bảo vệ ApiKey).'
+        : 'Khoá chưa đúng: dán giá trị ApiKey trong Render → Environment (không phải AgentApiKey).';
+    } catch { status.textContent = 'Chưa kiểm tra được khoá (mạng/máy chủ). Khoá vẫn áp dụng cho phiên này.'; }
+  });
 })();
+// 401 guidance: open + highlight the ApiKey field instead of a bare English error.
+function handleApiKeyError(e, action) {
+  if (e?.status !== 401) { toast(action + ': ' + e.message); return; }
+  toast(action + ': khoá ApiKey chưa đúng. Mở mục “Nâng cao: khoá API” ở cột trái, ' +
+    'dán giá trị ApiKey trong Render → Environment (không phải AgentApiKey), rồi thử lại.', 8000);
+  const details = $('apiKeyDetails'), input = $('apiKey'), status = $('apiKeyStatus');
+  if (details) { details.open = true; details.classList.add('api-key-highlight');
+    setTimeout(() => details.classList.remove('api-key-highlight'), 4000);
+    details.scrollIntoView({behavior:'smooth', block:'center'}); }
+  if (status) status.textContent = 'Khoá chưa đúng: dán giá trị ApiKey trong Render → Environment (không phải AgentApiKey).';
+  input?.focus(); input?.select();
+}
 function apiHeaders() {
   const key = $('apiKey')?.value.trim();
   return key ? {'Content-Type':'application/json', 'X-Api-Key': key} : {'Content-Type':'application/json'};
@@ -83,6 +108,7 @@ const TRIGGER_TYPES = new Set(['trigger', 'webhook-trigger', 'schedule-trigger',
 const BRANCH_TYPES = new Set(['condition', 'segment']);
 const NO_OUTPUT_TYPES = new Set(['end', 'pdfOutput']);
 let zoom = 0.72, panX = 0, panY = 0;
+const NODE_W = 190; // must match .node width in studio.css (border-box)
 let undoStack = [];
 let simResult = null, genericResult = null, campaignResult = null;
 let schemas = [];
@@ -269,8 +295,8 @@ function validateClient() {
   document.querySelectorAll('[data-issue-node]').forEach(el =>
     el.addEventListener('click', () => selectNode(el.dataset.issueNode)));
   const empty = $('canvasEmpty');
-  if (empty) empty.hidden = !(graph.nodes.length === 0 ||
-    (graph.nodes.length === 1 && ['trigger','webhook-trigger','schedule-trigger'].includes(graph.nodes[0].type)));
+  if (empty) empty.hidden = !(graph.edges.length === 0 && (graph.nodes.length === 0 ||
+    (graph.nodes.length === 1 && ['trigger','webhook-trigger','schedule-trigger'].includes(graph.nodes[0].type))));
   return issues;
 }
 
@@ -441,13 +467,33 @@ function renderCanvas() {
     }));
 }
 
+// Fit all nodes into the visible canvas (load/template/deep-link + button).
+function fitToView() {
+  if (!graph?.nodes?.length) { zoom = 0.72; panX = 0; panY = 0; renderCanvas(); return; }
+  requestAnimationFrame(() => {
+    const wrap = $('canvasWrap');
+    const w = wrap?.clientWidth || 0, h = wrap?.clientHeight || 0;
+    if (!w || !h) return; // canvas hidden (wizard view); user can press Vừa khung
+    const pad = 36;
+    const minX = Math.min(...graph.nodes.map(n => n.x)) - 16; // input port
+    const minY = Math.min(...graph.nodes.map(n => n.y));
+    const maxX = Math.max(...graph.nodes.map(n => n.x + NODE_W)) + 30; // output port + label
+    const maxY = Math.max(...graph.nodes.map(n => n.y + nodeHeight(n)));
+    const bw = Math.max(1, maxX - minX), bh = Math.max(1, maxY - minY);
+    zoom = Math.min(1, Math.max(0.4, Math.min((w - pad * 2) / bw, (h - pad * 2) / bh)));
+    panX = (w - bw * zoom) / 2 - minX * zoom;
+    panY = Math.max(pad - minY * zoom, (h - bh * zoom) / 2 - minY * zoom);
+    $('canvas').style.transform = `translate(${panX}px,${panY}px) scale(${zoom})`;
+    $('zoomLabel').textContent = Math.round(zoom * 100) + '%';
+  });
+}
 function nodeHeight(n) {
   return document.querySelector(`.node[data-node="${n.id}"]`)?.offsetHeight || 90;
 }
 function outAnchor(n, kind) {
   const h = nodeHeight(n);
   const frac = kind === 'true' ? 0.32 : kind === 'false' ? 0.68 : 0.5;
-  return [n.x + 190, n.y + h * frac];
+  return [n.x + NODE_W, n.y + h * frac];
 }
 function inAnchor(n) { return [n.x, n.y + nodeHeight(n) / 2]; }
 function renderEdges() {
@@ -1287,6 +1333,7 @@ async function loadTemplate(key, name) {
   $('aiBanner').hidden = true;
   renderSimPanel();
   refreshWorkflow();
+  fitToView();
 }
 async function loadSavedWorkflows() {
   try {
@@ -1308,7 +1355,7 @@ async function saveWorkflow(status) {
     renderPublishInfo(saved, status);
     loadSavedWorkflows();
     loadMyWorkflows();
-  } catch (e) { toast('Không lưu được: ' + e.message); }
+  } catch (e) { handleApiKeyError(e, 'Không lưu được'); }
 }
 function renderPublishInfo(saved, status) {
   const box = $('publishInfo');
@@ -1419,6 +1466,7 @@ async function openSavedWorkflow(id) {
   refreshWorkflow();
   renderPublishInfo(saved, saved.status);
   switchTab('workflow');
+  fitToView();
   toast(`Đã mở “${saved.name}” phiên bản ${saved.version} (${saved.status === 'published' ? 'đã xuất bản' : 'nháp'}).`);
 }
 
@@ -1881,7 +1929,7 @@ async function savePdfTemplate(status) {
       ? `Đã xuất bản mẫu “${saved.name}” (phiên bản ${saved.version}).`
       : `Đã lưu nháp mẫu “${saved.name}” (phiên bản ${saved.version}).`);
     loadSavedPdfTemplates();
-  } catch (e) { toast('Không lưu được mẫu: ' + e.message); }
+  } catch (e) { handleApiKeyError(e, 'Không lưu được mẫu'); }
 }
 
 
@@ -1974,6 +2022,7 @@ async function finishWizard() {
     $('wfName').value = w.name.trim() || 'Workflow mới của tôi';
     renderSimPanel();
     refreshWorkflow();
+    fitToView();
   }
   currentDescription = w.description.trim();
   lastSavedWorkflow = null;
@@ -2053,6 +2102,7 @@ async function buildWithAi() {
     banner.hidden = false;
     renderSimPanel();
     refreshWorkflow();
+    fitToView();
     toast('AI dựng xong bản nháp. Kiểm tra từng bước rồi bấm Lưu nháp hoặc Xuất bản.');
     document.querySelector('.studio-grid')?.scrollIntoView({behavior:'smooth', block:'start'});
   } catch (e) {
@@ -2144,6 +2194,7 @@ async function init() {
   });
   $('zoomIn').addEventListener('click', () => { zoom = Math.min(1.6, zoom + 0.1); renderCanvas(); });
   $('zoomOut').addEventListener('click', () => { zoom = Math.max(0.35, zoom - 0.1); renderCanvas(); });
+  $('zoomFit')?.addEventListener('click', fitToView);
   $('wfUndo').addEventListener('click', () => {
     const prev = undoStack.pop();
     if (!prev) { toast('Chưa có thay đổi nào để hoàn tác.'); return; }

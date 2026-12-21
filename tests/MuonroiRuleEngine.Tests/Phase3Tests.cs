@@ -400,6 +400,21 @@ public sealed class Phase3IntegrationTests(Phase3Factory factory) : IClassFixtur
     }
 
     [Fact]
+    public async Task ForwardedHeaders_ManifestBaseUrlIsHttpsBehindProxy()
+    {
+        // Render terminates TLS at its proxy: X-Forwarded-Proto/Host must
+        // flow into generated URLs (webhookUrl/baseUrl), not plain http.
+        HttpRequestMessage req = AgentRequest(HttpMethod.Get, "/api/agent/manifest");
+        req.Headers.Add("X-Forwarded-Proto", "https");
+        req.Headers.Add("X-Forwarded-Host", "muonroi-ecommerce-rule-engine.onrender.com");
+        HttpResponseMessage res = await _client.SendAsync(req);
+        Assert.Equal(HttpStatusCode.OK, res.StatusCode);
+        JsonElement manifest = await res.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal("https://muonroi-ecommerce-rule-engine.onrender.com",
+            manifest.GetProperty("baseUrl").GetString());
+    }
+
+    [Fact]
     public async Task AgentApi_ManifestValidateCreateSimulateRun()
     {
         // No key -> 401.
@@ -504,8 +519,9 @@ public sealed class Phase3IntegrationTests(Phase3Factory factory) : IClassFixtur
         Assert.Contains("Tạo workflow mới", html);
         Assert.Contains("Lịch sử chạy", html);
         Assert.Contains("Mô tả bằng lời", html);
-        Assert.Contains("studio.js?v=5", html);
-        string js = await _client.GetStringAsync("/studio.js?v=5");
+        Assert.Contains("studio.js?v=7", html);
+        Assert.Contains("Vừa khung", html);
+        string js = await _client.GetStringAsync("/studio.js?v=7");
         Assert.Contains("webhook-trigger", js);
         Assert.Contains("http-request", js);
         // n8n-style port model: visible input ports, Đúng/Sai branch ports,

@@ -1,4 +1,5 @@
 using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.EntityFrameworkCore;
 using Muonroi.Governance.License;
 using Muonroi.Pdf.Extensions;
@@ -20,6 +21,16 @@ using MuonroiRuleEngine.Api.Rules;
 using MuonroiRuleEngine.Api.Services;
 
 WebApplicationBuilder builder = WebApplication.CreateBuilder(args);
+
+// Behind Render/Fly proxy TLS terminates at the edge; honour X-Forwarded-*
+// so Request.Scheme/Host (webhook + studio URLs) are https in production.
+builder.Services.Configure<ForwardedHeadersOptions>(options =>
+{
+    options.ForwardedHeaders = ForwardedHeaders.XForwardedFor |
+        ForwardedHeaders.XForwardedProto | ForwardedHeaders.XForwardedHost;
+    options.KnownNetworks.Clear();
+    options.KnownProxies.Clear();
+});
 
 // Muonroi structured logging (IMLog<T>): async queue + masking + ECS JSON
 // console lines for Render/host logs. Default providers cleared so output is
@@ -161,6 +172,7 @@ using (IServiceScope scope = app.Services.CreateScope())
         db.Database.ProviderName ?? "unknown");
 }
 
+app.UseForwardedHeaders();
 app.UseMiddleware<CorrelationMiddleware>();
 app.UseCors();
 app.UseSwagger();
@@ -207,7 +219,7 @@ if (!string.IsNullOrWhiteSpace(apiKey))
             !string.Equals(context.Request.Headers["X-Api-Key"], apiKey, StringComparison.Ordinal))
         {
             context.Response.StatusCode = StatusCodes.Status401Unauthorized;
-            await context.Response.WriteAsJsonAsync(new { error = "Missing or invalid X-Api-Key." });
+            await context.Response.WriteAsJsonAsync(new { error = "Khoá ApiKey chưa đúng hoặc chưa được gửi (header X-Api-Key)." });
             return;
         }
         await next();

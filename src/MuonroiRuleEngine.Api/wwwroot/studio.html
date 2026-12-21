@@ -4,7 +4,7 @@
 <meta charset="utf-8"/>
 <meta name="viewport" content="width=device-width, initial-scale=1"/>
 <title>Muonroi Studio — Quy trình &amp; PDF kéo thả</title>
-<link rel="stylesheet" href="/studio.css?v=6"/>
+<link rel="stylesheet" href="/studio.css?v=7"/>
 </head>
 <body>
 <header>
@@ -141,7 +141,7 @@
           <textarea id="wfJson" rows="10" aria-label="JSON quy trình"></textarea>
           <button class="btn secondary" id="wfJsonApply">Áp dụng JSON</button>
         </details>
-        <details class="advanced">
+        <details class="advanced" id="apiKeyDetails">
           <summary>Nâng cao: khoá API (ApiKey)</summary>
           <p class="muted">Chỉ cần khi máy chủ bật bảo vệ. Lấy giá trị <b>ApiKey</b> trong Render → Environment dán vào đây (đây không phải AgentApiKey). Không cần bấm lưu: gõ xong là áp dụng ngay cho phiên làm việc này.</p>
           <input id="apiKey" type="password" placeholder="X-Api-Key (nếu có)" autocomplete="off"/>
@@ -154,6 +154,7 @@
           <button class="btn secondary small" id="zoomOut" aria-label="Thu nhỏ">−</button>
           <span id="zoomLabel">100%</span>
           <button class="btn secondary small" id="zoomIn" aria-label="Phóng to">+</button>
+          <button class="btn secondary small" id="zoomFit" title="Thu/phóng để thấy toàn bộ quy trình">Vừa khung</button>
           <span class="muted">Kéo nền để di chuyển · kéo từ cổng tròn cạnh phải của một bước tới cổng cạnh trái của bước tiếp theo để nối (kéo ngược từ cổng trái cũng được; bước điều kiện có hai cổng Đúng/Sai) · Esc để huỷ</span>
         </div>
         <div id="canvasWrap">
@@ -391,7 +392,7 @@
 </div>
 
 <div id="toast" role="status" aria-live="polite"></div>
-<script src="/icons.js?v=6"></script>
-<script src="/studio.js?v=6"></script>
+<script src="/icons.js?v=7"></script>
+<script src="/studio.js?v=7"></script>
 </body>
 </html>
