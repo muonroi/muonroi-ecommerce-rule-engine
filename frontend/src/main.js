@@ -68,6 +68,11 @@ export async function runDemo(demo) {
     switchTab('workflow');
     await loadTemplate('automation', 'Automation: webhook → gọi API');
     toast('Đây là mẫu automation. Bấm Xuất bản để nhận địa chỉ webhook, rồi Gửi thử dữ liệu mẫu.');
+  } else if (demo === 'advanced') {
+    switchTab('workflow');
+    await loadTemplate('advanced');
+    toast('Đang chạy thử luồng nâng cao với items = [100, 200, 300]…');
+    setTimeout(() => $('genericRun')?.click(), 350);
   }
   document.querySelector('main')?.scrollIntoView({behavior:'smooth'});
 }

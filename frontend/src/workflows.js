@@ -17,6 +17,16 @@ export async function loadTemplate(key, name) {
   S.templateType = key;
   S.selectedNodeId = null; S.selectedEdgeIdx = -1; S.simResult = null;
   S.genericResult = null; S.campaignResult = null; S.undoStack = [];
+  if (key === 'advanced') {
+    // The advanced template loops over items and branches on total; make
+    // sure its sample facts are present even if the user edited/deleted
+    // the default rows earlier.
+    for (const [factKey, factValue] of [['items', '[100,200,300]'], ['total', '600']]) {
+      const row = S.sampleFacts.find(r => r.key.trim() === factKey);
+      if (row) row.value = factValue;
+      else S.sampleFacts.push({key: factKey, value: factValue});
+    }
+  }
   $('wfName').value = name || tpl.title;
   S.currentDescription = '';
   S.lastSavedWorkflow = null;

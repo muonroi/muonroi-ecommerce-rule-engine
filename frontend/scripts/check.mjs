@@ -70,4 +70,12 @@ for (const needle of ['clamp(340px,27vw,430px)', '.table-wrap{overflow-x:auto', 
     failed = true;
     console.error(`CSS missing layout guard: ${needle}`);
   }
+// Regression: every backend workflow template key must be reachable from
+// the Studio template row (the advanced loop/merge/sub-workflow template
+// shipped in the API but had no button, so end users could not open it).
+for (const key of ['pricing', 'crud', 'campaign', 'automation', 'schedule', 'advanced', 'blank'])
+  if (!html.includes(`data-template="${key}"`)) {
+    failed = true;
+    console.error(`TEMPLATE BUTTON missing data-template="${key}" in studio.html`);
+  }
 process.exit(failed ? 1 : 0);
