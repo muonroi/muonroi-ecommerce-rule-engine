@@ -15,6 +15,8 @@ import { $, debounce, toast } from './util.js';
 import { buildWithAi, closeWizard, finishWizard, openAiModal, openWizard, renderWizardStep } from './wizard-ai.js';
 import { loadMyWorkflows, loadSavedWorkflows, loadTemplate, openSavedWorkflow, saveWorkflow } from './workflows.js';
 import { loadBilling } from './billing.js';
+import { initRealtime, setPresenceContext } from './realtime.js';
+import { icon } from './icons.js';
 
 /* ───────────────────────── Navigation / demo / init ───────────────────────── */
 let workflowFitted = false;
@@ -23,6 +25,7 @@ export function switchTab(name) {
   document.querySelectorAll('.tab-panel').forEach(p =>
     p.classList.toggle('active', p.id === 'tab-' + name));
   setShellTitle(name);
+  setPresenceContext(name);
   // The initial template load fits while the workflow tab is hidden; refit
   // once with the real canvas size when the user first opens the tab.
   if (name === 'workflow' && !workflowFitted) { workflowFitted = true; fitToView(); }
@@ -79,6 +82,48 @@ export async function runDemo(demo) {
   document.querySelector('main')?.scrollIntoView({behavior:'smooth'});
 }
 
+/* Focus mode: mu-app-shell hides sidebar/topbar, body.focus-mode hides
+   Studio chrome; graph/selection/zoom live in the canvas element and are
+   untouched. Esc exits (shell key handler + fullscreenchange sync). */
+let focusTab = 'workflow';
+function syncFocusUi(focus) {
+  document.body.classList.toggle('focus-mode', focus);
+  for (const id of ['wfFocus', 'pdfFocus']) {
+    const btn = $(id);
+    if (btn) btn.innerHTML = focus
+      ? `${icon('minimize', 15)} Thoát tập trung (Esc)`
+      : `${icon('maximize', 15)} Toàn màn hình / Tập trung`;
+  }
+  if (focus && focusTab === 'workflow') fitToView();
+}
+async function toggleFocusMode(tab) {
+  focusTab = tab;
+  const shell = $('appShell');
+  if (!shell) return;
+  if (shell.focusMode) {
+    shell.focusMode = false;
+    if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+  } else {
+    shell.focusMode = true;
+    // Real fullscreen when the browser allows it; focus layout works either way.
+    document.documentElement.requestFullscreen?.().catch(() => {});
+  }
+}
+function initFocusMode() {
+  const shell = $('appShell');
+  $('wfFocus').addEventListener('click', () => toggleFocusMode('workflow'));
+  shell?.addEventListener('focus-change', e => {
+    syncFocusUi(e.detail.focus);
+    if (!e.detail.focus && document.fullscreenElement)
+      document.exitFullscreen().catch(() => {});
+  });
+  document.addEventListener('fullscreenchange', () => {
+    // Esc in browser fullscreen exits fullscreen without a keydown we can
+    // rely on; keep the shell focus state in sync.
+    if (!document.fullscreenElement && shell?.focusMode) shell.focusMode = false;
+  });
+}
+
 export async function init() {
   await loadUiContract(); // merged contract for the Web Components; silent fallback
   initWorkflowEditor(); // palette/canvas/panel from @muonroi/ui-engine-components
@@ -121,6 +166,7 @@ export async function init() {
   $('wfReset').addEventListener('click', () => loadTemplate(S.templateType));
   $('wfSaveDraft').addEventListener('click', () => saveWorkflow('draft'));
   $('wfPublish').addEventListener('click', () => saveWorkflow('published'));
+  initFocusMode();
   $('wfSaved').addEventListener('change', e => {
     if (e.target.value) openSavedWorkflow(Number(e.target.value));
   });
@@ -149,6 +195,7 @@ export async function init() {
   $('pdfPreviewBtn').addEventListener('click', renderPdfPreview);
   $('pdfSaveDraft').addEventListener('click', () => savePdfTemplate('draft'));
   $('pdfPublish').addEventListener('click', () => savePdfTemplate('published'));
+  $('pdfFocus').addEventListener('click', () => toggleFocusMode('pdf'));
   $('pdfDownload').addEventListener('click', async () => {
     await renderPdfPreview();
     if (!S.pdfBlobUrl) return;
@@ -217,6 +264,7 @@ export async function init() {
   initCredentials();
   // User login (demo account one-click) + license badge/activation token.
   await initAuth();
+  initRealtime(); // presence + run progress (no-op when logged out)
   loadDashboard();
   await loadUiActivation();
 

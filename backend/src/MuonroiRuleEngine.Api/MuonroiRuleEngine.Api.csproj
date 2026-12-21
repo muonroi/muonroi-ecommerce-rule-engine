@@ -43,6 +43,11 @@
     <PackageReference Include="Muonroi.Quota.Abstractions" Version="3.0.0" />
     <PackageReference Include="Muonroi.BackgroundJobs.Abstractions" Version="3.0.0" />
     <PackageReference Include="Muonroi.BackgroundJobs.Quartz" Version="3.0.0" />
+    <!-- Realtime Studio presence/run progress: Muonroi.SignalR registration
+         (AddSignalRWithTenant + TenantHubFilter). Adapters in
+         Services/StudioRealtime.cs bridge the filter to this app's session
+         auth; see docs/REALTIME-FOCUS-BARCODE.md for the friction notes. -->
+    <PackageReference Include="Muonroi.SignalR" Version="3.0.0" />
   </ItemGroup>
   <!-- Muonroi.RuleEngine.DecisionTable.Web 3.0.0 declares a static web asset
        (css/decision-table-editor.css) that is missing from the nupkg; without

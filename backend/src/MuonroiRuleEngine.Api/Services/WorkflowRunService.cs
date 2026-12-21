@@ -13,7 +13,8 @@ namespace MuonroiRuleEngine.Api.Services;
 /// Retention: last 200 runs per workflow (older runs + steps pruned).
 /// </summary>
 public sealed class WorkflowRunService(AppDbContext db, DynamicWorkflowEngine engine,
-    Muonroi.Logging.Abstractions.IMLog<WorkflowRunService> log)
+    Muonroi.Logging.Abstractions.IMLog<WorkflowRunService> log,
+    StudioRealtimeNotifier? notifier = null)
 {
     public const int RetentionPerWorkflow = 200;
 
@@ -30,12 +31,24 @@ public sealed class WorkflowRunService(AppDbContext db, DynamicWorkflowEngine en
         string inputJson = MaskedJson(input);
         GenericRunResult result;
         string? error = null;
+        if (notifier is not null)
+            await notifier.RunStartedAsync(tenantId, workflowName, triggerType);
+        // Chain progress broadcasts so steps arrive in execution order.
+        Task progressTail = Task.CompletedTask;
+        void OnStep(WorkflowStepTrace step)
+        {
+            if (notifier is null) return;
+            progressTail = progressTail.ContinueWith(
+                _ => notifier.RunProgressAsync(tenantId, workflowName, step),
+                TaskScheduler.Default).Unwrap();
+        }
         try
         {
             result = await engine.RunGraphAsync(graph, input,
                 new DynamicWorkflowEngine.Context
                 {
-                    TenantId = tenantId, Entity = entity, Operation = operation, DryRun = false
+                    TenantId = tenantId, Entity = entity, Operation = operation,
+                    DryRun = false, OnStep = OnStep
                 }, ct);
             error = result.ErrorMessage ?? result.RejectMessage;
         }
@@ -61,8 +74,12 @@ public sealed class WorkflowRunService(AppDbContext db, DynamicWorkflowEngine en
                         workflowName, step.Label, step.Type, step.Status, step.DurationMs);
             }
         }
+        await progressTail;
         WorkflowRun run = await PersistAsync(definition, tenantId, workflowName, triggerType,
             result, inputJson, startedAt, stopwatch.Elapsed.TotalMilliseconds, error, ct, createdBy);
+        if (notifier is not null)
+            await notifier.RunCompletedAsync(tenantId, run.Id, run.WorkflowName,
+                triggerType, run.Status, run.DurationMs, run.Error);
         return (run, result);
     }
 
@@ -73,9 +90,13 @@ public sealed class WorkflowRunService(AppDbContext db, DynamicWorkflowEngine en
         string createdBy = "user")
     {
         double duration = result.Trace.Sum(t => t.DurationMs);
-        return await PersistAsync(definition, tenantId, workflowName, triggerType, result,
+        WorkflowRun run = await PersistAsync(definition, tenantId, workflowName, triggerType, result,
             MaskedJson(input), DateTime.UtcNow.AddMilliseconds(-duration), duration,
             result.ErrorMessage ?? result.RejectMessage, ct, createdBy);
+        if (notifier is not null)
+            await notifier.RunCompletedAsync(tenantId, run.Id, run.WorkflowName,
+                triggerType, run.Status, run.DurationMs, run.Error);
+        return run;
     }
 
     private async Task<WorkflowRun> PersistAsync(

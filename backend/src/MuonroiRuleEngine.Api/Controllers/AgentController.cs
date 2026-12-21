@@ -256,6 +256,8 @@ public sealed class AgentController(
         public string? Description { get; set; }
         public bool Publish { get; set; }
         public WorkflowGraph Graph { get; set; } = new();
+        /// <summary>Optimistic-concurrency guard (409 on mismatch), same as Studio save.</summary>
+        public int? ExpectedVersion { get; set; }
     }
 
     [HttpPost("workflows")]
@@ -271,6 +273,19 @@ public sealed class AgentController(
                 error = "Graph chưa hợp lệ — sửa các lỗi rồi gửi lại.",
                 validation = ReportDto(report)
             });
+        if (input.ExpectedVersion is { } expected)
+        {
+            int current = await saveService.CurrentVersionAsync(input.TenantId, input.Name, ct);
+            if (current != expected)
+                return Conflict(new
+                {
+                    error = $"Workflow already at version {current}; expected {expected}. " +
+                            "Reload the latest version before saving.",
+                    code = "version-conflict",
+                    currentVersion = current,
+                    expectedVersion = expected
+                });
+        }
         WorkflowDefinition def = await saveService.SaveAsync(
             input.TenantId, input.Name, input.Description,
             input.Publish ? "published" : "draft", input.Graph,

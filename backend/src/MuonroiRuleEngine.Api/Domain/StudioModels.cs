@@ -71,6 +71,10 @@ public sealed class SaveWorkflowRequest
     public string Status { get; set; } = "draft";
     public string? Description { get; set; }
     public WorkflowGraph Graph { get; set; } = new();
+    /// <summary>Optimistic-concurrency guard: version the editor loaded.
+    /// When set and the stored latest version differs, save returns 409
+    /// instead of silently overwriting someone else's newer version.</summary>
+    public int? ExpectedVersion { get; set; }
 }
 
 /// <summary>Manual "Chạy thật ngay" run of a generic/automation graph.</summary>

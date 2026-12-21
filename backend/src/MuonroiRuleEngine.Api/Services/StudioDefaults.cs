@@ -118,6 +118,7 @@ public static class StudioDefaults
                 condition: "couponApplied"),
             Block("thanks", "note", "Cảm ơn {{customer.name}} đã mua hàng tại {{shop.name}}!"),
             Block("qr", "qrPlaceholder", "Quét mã để thanh toán {{order.total}}"),
+            Block("barcode", "barcode", "{{customer.id}}"),
             Block("signature", "signature", "Người bán ký tên"),
             Block("terms", "terms", "Điều khoản: hàng đã bán được đổi trả trong 7 ngày nếu còn nguyên vẹn.")
         ]

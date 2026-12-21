@@ -11,11 +11,18 @@ namespace MuonroiRuleEngine.Api.Services;
 /// stable webhook key per workflow name, schedule next-run computation on
 /// publish, and createdBy audit (user | agent).
 /// </summary>
-public sealed class WorkflowSaveService(AppDbContext db)
+public sealed class WorkflowSaveService(AppDbContext db, StudioRealtimeNotifier? notifier = null)
 {
+    /// <summary>Latest stored version for a workflow name (0 = does not exist yet).</summary>
+    public async Task<int> CurrentVersionAsync(string tenantId, string name, CancellationToken ct) =>
+        await db.Workflows
+            .Where(w => w.TenantId == tenantId && w.Name == name.Trim())
+            .MaxAsync(w => (int?)w.Version, ct) ?? 0;
+
     public async Task<WorkflowDefinition> SaveAsync(
         string tenantId, string name, string? description, string status,
-        WorkflowGraph graph, string createdBy, string? agentName, CancellationToken ct)
+        WorkflowGraph graph, string createdBy, string? agentName, CancellationToken ct,
+        string? savedByName = null)
     {
         name = name.Trim();
         int version = (await db.Workflows
@@ -59,6 +66,9 @@ public sealed class WorkflowSaveService(AppDbContext db)
         };
         db.Workflows.Add(def);
         await db.SaveChangesAsync(ct);
+        if (notifier is not null)
+            await notifier.WorkflowSavedAsync(def.TenantId, def.Id, def.Name,
+                def.Version, def.Status, createdBy, savedByName ?? agentName);
         return def;
     }
 

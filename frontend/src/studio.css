@@ -302,3 +302,20 @@ th,td{overflow-wrap:anywhere}
 .usage-bar.warn span{background:#d97706}
 .usage-bar.full span{background:#c0392b}
 .org-tree{list-style:none;padding-left:6px;line-height:2}
+
+/* Focus mode (mu-app-shell[focus] hides sidebar/topbar; body.focus-mode
+   hides Studio chrome so only editor + palette + properties + run remain). */
+body.focus-mode header,body.focus-mode .hero,body.focus-mode .tabs,
+body.focus-mode #guidePanel,body.focus-mode #sessionBanner{display:none}
+body.focus-mode main{padding-top:8px}
+body.focus-mode #tab-workflow .toolbar .toolbar-group:first-child,
+body.focus-mode #myWorkflowsBox,body.focus-mode #wfSentence,
+body.focus-mode #aiBanner,body.focus-mode #publishInfo{display:none}
+body.focus-mode mu-workflow-canvas{height:calc(100dvh - 230px);min-height:420px}
+body.focus-mode .pdf-grid{grid-template-columns:clamp(240px,16vw,280px) minmax(0,1fr) clamp(340px,27vw,430px)}
+body.focus-mode #pdfPreview{height:calc(100dvh - 300px)!important;min-height:360px}
+.presence-card{padding:10px 14px;margin-bottom:12px}
+.run-live{margin-top:8px;font-size:13.5px}
+.run-live-steps{margin:6px 0 0;padding-left:18px;line-height:1.7}
+.rt-banner{background:#fef3c7;border:1px solid #f59e0b;color:#78350f;border-radius:12px;
+  padding:12px 14px;margin-bottom:12px;line-height:1.55}

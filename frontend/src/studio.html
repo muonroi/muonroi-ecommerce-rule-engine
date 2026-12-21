@@ -168,6 +168,7 @@
         <button class="btn secondary" id="wfReset" title="Đặt lại theo mẫu"><span data-icon="refresh" data-icon-size="15"></span> Đặt lại</button>
         <button class="btn" id="wfSaveDraft">Lưu nháp</button>
         <button class="btn primary" id="wfPublish">Xuất bản</button>
+        <button class="btn secondary" id="wfFocus" title="Ẩn thanh bên và menu, chỉ giữ canvas + các bước + cấu hình + chạy thử. Nhấn Esc để thoát."><span data-icon="maximize" data-icon-size="15"></span> Toàn màn hình / Tập trung</button>
       </div>
       <div class="toolbar-group">
         <label class="inline">Đã lưu
@@ -179,6 +180,11 @@
       </div>
     </div>
 
+    <div class="card presence-card">
+      <mu-presence id="presenceBar" lang="vi"></mu-presence>
+      <div id="runLive" class="run-live" hidden aria-live="polite"></div>
+    </div>
+    <div id="rtBanner" class="rt-banner" hidden role="alert"></div>
     <p id="wfSentence" class="sentence card" aria-live="polite"></p>
     <div id="wfValidation" class="validation" aria-live="polite"></div>
     <div id="aiBanner" class="ai-banner" hidden></div>
@@ -271,6 +277,7 @@
         <button class="btn" id="pdfSaveDraft">Lưu nháp</button>
         <button class="btn primary" id="pdfPublish">Xuất bản mẫu</button>
         <button class="btn secondary" id="pdfDownload"><span data-icon="download" data-icon-size="15"></span> Tải PDF</button>
+        <button class="btn secondary" id="pdfFocus" title="Ẩn thanh bên và menu, chỉ giữ bề mặt thiết kế PDF. Nhấn Esc để thoát."><span data-icon="maximize" data-icon-size="15"></span> Toàn màn hình / Tập trung</button>
         <label class="inline">Đã lưu
           <select id="pdfSaved"><option value="">— chọn để mở —</option></select></label>
       </div>
@@ -492,7 +499,8 @@
 {"imports": {
   "@muonroi/ui-engine-contract": "/vendor/ui-engine-contract/index.js",
   "@muonroi/ui-engine-client": "/vendor/ui-engine-client/index.js",
-  "@muonroi/ui-engine-components": "/vendor/ui-engine-components/index.js"
+  "@muonroi/ui-engine-components": "/vendor/ui-engine-components/index.js",
+  "@microsoft/signalr": "/vendor/signalr/index.js"
 }}
 </script>
 <script type="module" src="/main.js"></script>

@@ -25,7 +25,7 @@ public sealed partial class StudioPdfRenderer(IMPdfService pdf,
     [
         "brandHeader", "shopInfo", "customerInfo", "heading", "label", "field", "text",
         "itemsTable", "table", "discountLines", "totals", "conditionalBadge", "note",
-        "terms", "qrPlaceholder", "signature", "imagePlaceholder", "line", "divider",
+        "terms", "qrPlaceholder", "qrCode", "barcode", "signature", "imagePlaceholder", "line", "divider",
         "spacer", "pageInfo"
     ];
 
@@ -334,7 +334,8 @@ public sealed partial class StudioPdfRenderer(IMPdfService pdf,
             "discountLines" => DiscountLines(res),
             "totals" => TotalsTable(res),
             "conditionalBadge" => $"<div class=\"badge\" style=\"{css}\">{text}</div>",
-            "qrPlaceholder" => $"<div class=\"qr\" style=\"{css}\">[ QR ]<br/>{text}</div>",
+            "qrPlaceholder" or "qrCode" => QrBlock(block, vars, css),
+            "barcode" => BarcodeBlock(block, vars, css),
             "imagePlaceholder" => $"<div class=\"logo\" style=\"{css}\">{(text.Length > 0 ? text : Esc(shop.ShopName))}</div>",
             "signature" => $"<div class=\"sig\" style=\"{css}\"><div class=\"sig-line\">{text}</div></div>",
             "line" or "divider" => "<hr style=\"border:none;border-top:1px solid #bbb;margin:10px 0;\"/>",
@@ -344,6 +345,43 @@ public sealed partial class StudioPdfRenderer(IMPdfService pdf,
             "brandHeader" => $"<div style=\"{css}\">{text}</div>",
             _ => $"<p style=\"{css};margin:4px 0;\">{text}</p>"
         };
+    }
+
+
+    /// <summary>Substitute {{variables}} into the raw payload (no HTML
+    /// escaping: the value is encoded into modules, captions are escaped
+    /// by the SVG builder). Unknown variables stay visible, like Substitute.</summary>
+    public static string SubstituteRaw(string? text, IReadOnlyDictionary<string, string> variables) =>
+        VariableRegex().Replace(text ?? string.Empty, m =>
+            variables.TryGetValue(m.Groups[1].Value.Trim(), out string? value) ? value : m.Value);
+
+    private static string QrBlock(PdfBlock block, Dictionary<string, string> vars, string css)
+    {
+        string payload = SubstituteRaw(block.Text, vars).Trim();
+        if (payload.Length == 0) payload = "Muonroi";
+        try
+        {
+            return $"<div style=\"{css};margin:10px 0;\">{BarcodeSvg.QrSvg(payload, moduleSize: 4, showCaption: true)}</div>";
+        }
+        catch (ArgumentException ex)
+        {
+            return $"<div class=\"qr\" style=\"{css}\">Mã QR không tạo được: {Esc(ex.Message)}</div>";
+        }
+    }
+
+    private static string BarcodeBlock(PdfBlock block, Dictionary<string, string> vars, string css)
+    {
+        string payload = SubstituteRaw(block.Text, vars).Trim();
+        if (payload.Length == 0) payload = "MUONROI";
+        try
+        {
+            return $"<div style=\"{css};margin:10px 0;\">{BarcodeSvg.Code128Svg(payload)}</div>";
+        }
+        catch (ArgumentException)
+        {
+            return $"<div class=\"qr\" style=\"{css}\">Mã vạch không tạo được: nội dung \"{Esc(payload)}\" " +
+                   "chứa ký tự ngoài ASCII in được (Code 128-B). Hãy dùng mã đơn/mã khách dạng chữ-số.</div>";
+        }
     }
 
     private static string ItemsTable(PricingRequest req, PricingResponse res, string brand)

@@ -22,6 +22,10 @@ using MuonroiRuleEngine.Api.Services;
 using Muonroi.Billing.Abstractions;
 using Muonroi.Quota.Abstractions;
 using Muonroi.BackgroundJobs.Abstractions;
+using Microsoft.AspNetCore.SignalR;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using Muonroi.SignalR.SignalR;
+using MuonroiRuleEngine.Api.Hubs;
 
 WebApplicationBuilder builder = WebApplication.CreateBuilder(args);
 
@@ -154,6 +158,28 @@ builder.Services.AddHttpClient(HttpNodeExecutor.ClientName)
 builder.Services.AddScoped<HttpNodeExecutor>();
 builder.Services.AddScoped<WorkflowRunService>();
 builder.Services.AddScoped<WorkflowSaveService>();
+// Realtime Studio (presence + run progress + workflow-saved) via
+// Muonroi.SignalR: AddSignalRWithTenant registers ASP.NET SignalR plus the
+// building-block TenantHubFilter (MultiTenantConfigs:Enabled defaults true).
+// The filter needs ITenantIdResolver + MTokenInfo + ILicenseGuard; adapters
+// bridge it to this app's session auth. MultiTenantEnabled stays false so
+// the premium MultiTenant feature gate does not block demo presence —
+// tenant isolation is enforced by session-derived hub groups instead.
+// See docs/REALTIME-FOCUS-BARCODE.md.
+builder.Services.AddSingleton<StudioPresenceRegistry>();
+builder.Services.AddSingleton<StudioRealtimeNotifier>();
+builder.Services.AddSingleton<Muonroi.Tenancy.Abstractions.Interfaces.ITenantIdResolver,
+    SessionTenantIdResolver>();
+builder.Services.AddSingleton(new Muonroi.Core.Abstractions.Models.Common.MTokenInfo
+{
+    MultiTenantEnabled = false
+});
+builder.Services.TryAddSingleton<Muonroi.Governance.License.ILicenseGuard>(
+    _ => new FreeModeLicenseGuard(preVerifiedLicense));
+builder.Services.AddSignalRWithTenant(builder.Configuration);
+builder.Services.Configure<JsonHubProtocolOptions>(options =>
+    options.PayloadSerializerOptions.PropertyNamingPolicy =
+        System.Text.Json.JsonNamingPolicy.CamelCase);
 builder.Services.AddHttpClient(AiWorkflowBuilder.ClientName);
 builder.Services.AddScoped<AiWorkflowBuilder>();
 // Phase 0/3 UI contract + activation: contract payload is cached per process
@@ -391,6 +417,7 @@ if (licensedWebEnabled)
     app.MapRuleEngineRuntimeWeb(); // maps controllers + tracing + SignalR hub
 else
     app.MapControllers();
+app.MapHub<StudioHub>("/hubs/studio");
 app.MapGet("/health", () => Results.Ok(new { status = "Healthy", service = "muonroi-rule-engine" }));
 app.MapGet("/api/info", () => Results.Ok(new
 {

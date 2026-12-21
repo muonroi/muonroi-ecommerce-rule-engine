@@ -304,12 +304,26 @@ public sealed class StudioController(
                 return StatusCode(StatusCodes.Status403Forbidden,
                     new { error = quota.ErrorVi });
         }
-        int version = (await db.Workflows
-            .Where(w => w.TenantId == input.TenantId && w.Name == input.Name)
-            .MaxAsync(w => (int?)w.Version, ct) ?? 0) + 1;
+        // Optimistic concurrency: refuse to silently overwrite a newer
+        // version saved by someone else since this editor loaded.
+        if (input.ExpectedVersion is { } expected)
+        {
+            int current = await saveService.CurrentVersionAsync(input.TenantId, input.Name, ct);
+            if (current != expected)
+                return Conflict(new
+                {
+                    error = $"Quy trình này đã được lưu thành phiên bản {current} bởi người khác " +
+                            $"(bạn đang sửa từ phiên bản {expected}). Hãy tải lại bản mới nhất " +
+                            "rồi áp dụng lại thay đổi của bạn để tránh ghi đè.",
+                    code = "version-conflict",
+                    currentVersion = current,
+                    expectedVersion = expected
+                });
+        }
         WorkflowDefinition def = await saveService.SaveAsync(
             input.TenantId, input.Name, input.Description, input.Status, input.Graph,
-            createdBy: "user", agentName: null, ct);
+            createdBy: "user", agentName: null, ct,
+            savedByName: userAuth.Resolve(HttpContext)?.DisplayName);
         log.Audit(input.Status == "published" ? "studio.workflow.publish" : "studio.workflow.save",
             "Workflow", def.Id.ToString(), isSuccess: true, newStatus: def.Status,
             extraData: new { name = def.Name, version = def.Version, tenant = def.TenantId });

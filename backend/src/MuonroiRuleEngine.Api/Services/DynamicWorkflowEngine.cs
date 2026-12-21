@@ -87,6 +87,9 @@ public sealed partial class DynamicWorkflowEngine(AppDbContext db, HttpNodeExecu
         public IReadOnlyList<string> CallStack { get; init; } = [];
         /// <summary>Trace label prefix for nested runs (sub-workflow / loop).</summary>
         public string TracePrefix { get; init; } = "";
+        /// <summary>Live per-step callback (realtime run progress). Invoked
+        /// synchronously as each step finishes; must not throw.</summary>
+        public Action<WorkflowStepTrace>? OnStep { get; init; }
     }
 
     /// <summary>Outcome of executing one node (see Flow partial for traversal).</summary>
@@ -107,7 +110,7 @@ public sealed partial class DynamicWorkflowEngine(AppDbContext db, HttpNodeExecu
         if (start is not null)
             await RunSegmentAsync(state, start.Id, record, stopAt: null,
                 new HashSet<string>(StringComparer.OrdinalIgnoreCase));
-        AppendSkipped(result, state.Nodes, state.Visited);
+        AppendSkipped(result, state.Nodes, state.Visited, ctx);
         return result;
     }
 
@@ -739,13 +742,18 @@ public sealed partial class DynamicWorkflowEngine(AppDbContext db, HttpNodeExecu
     }
 
     private static void AppendSkipped(
-        GenericRunResult result, List<WorkflowNode> nodes, HashSet<string> visited)
+        GenericRunResult result, List<WorkflowNode> nodes, HashSet<string> visited,
+        Context ctx)
     {
         foreach (WorkflowNode node in nodes.Where(n => !visited.Contains(n.Id))
                      .OrderBy(n => n.Order))
-            result.Trace.Add(new(node.Id, node.Type, node.Label,
+        {
+            var step = new WorkflowStepTrace(node.Id, node.Type, node.Label,
                 "Bỏ qua — quy trình không đi qua nhánh này, hoặc đã dừng trước đó.",
-                true, "skipped", 0, null, null));
+                true, "skipped", 0, null, null);
+            result.Trace.Add(step);
+            ctx.OnStep?.Invoke(step);
+        }
     }
 
     /// <summary>Fact snapshot after a step, long values truncated for history storage.</summary>

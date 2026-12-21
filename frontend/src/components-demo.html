@@ -37,9 +37,14 @@
     <p>
       <button class="btn" id="simulateBackendNode" type="button">
         Giả lập backend thêm loại bước mới</button>
+      <button class="btn" id="focusToggle" type="button">
+        Toàn màn hình / Tập trung (Esc để thoát)</button>
       <span class="muted" id="simulateStatus">Bấm để chèn một node definition mới vào
         contract object — palette/form sẽ tự hiện bước “Gửi Zalo OA”.</span>
     </p>
+    <div class="card" style="margin-bottom:14px">
+      <mu-presence id="presence" lang="vi"></mu-presence>
+    </div>
     <div class="grid">
       <section class="card">
         <h2>Các bước</h2>
@@ -87,6 +92,16 @@
   shell.user = { displayName: "Tài khoản demo", email: "demo@muonroi.com",
     role: "Admin", tenantId: "default" };
   shell.addEventListener("navigate", (e) => { shell.active = e.detail.id; });
+  document.querySelector("#focusToggle").addEventListener("click", () => {
+    shell.toggleFocus();
+    if (shell.focusMode) canvas.fitToView?.();
+  });
+  const presence = document.querySelector("#presence");
+  presence.currentWorkflow = "Quy trình mẫu";
+  presence.users = [
+    { userId: 1, displayName: "Tài khoản demo", workflowName: "Quy trình mẫu", mode: "editing" },
+    { userId: 2, displayName: "Đồng nghiệp", workflowName: "Quy trình mẫu", mode: "viewing" }
+  ];
 
   canvas.graph = { nodes: [], edges: [] };
   canvas.lockedTypes = ["cart", "stock", "generatedDiscount", "final"];

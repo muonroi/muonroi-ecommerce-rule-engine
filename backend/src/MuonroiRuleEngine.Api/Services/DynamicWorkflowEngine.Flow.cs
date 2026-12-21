@@ -60,10 +60,14 @@ public sealed partial class DynamicWorkflowEngine
 
         public void Trace(WorkflowNode node, string effect, bool ok, string status,
             double durationMs, string? error, Dictionary<string, object?> record,
-            string? labelPrefix = null) =>
-            result.Trace.Add(new(node.Id, node.Type,
+            string? labelPrefix = null)
+        {
+            var step = new WorkflowStepTrace(node.Id, node.Type,
                 (labelPrefix ?? ctx.TracePrefix) + node.Label, effect, ok, status,
-                Math.Round(durationMs, 2), error, Snapshot(record)));
+                Math.Round(durationMs, 2), error, Snapshot(record));
+            result.Trace.Add(step);
+            ctx.OnStep?.Invoke(step);
+        }
     }
 
     /// <summary>How a segment ended: reached a stop node (join/loop-back),
@@ -573,7 +577,8 @@ public sealed partial class DynamicWorkflowEngine
             DryRun = ctx.DryRun,
             SubDepth = ctx.SubDepth + 1,
             CallStack = [.. ctx.CallStack, childKey],
-            TracePrefix = $"{ctx.TracePrefix}↳ {child.Name} · "
+            TracePrefix = $"{ctx.TracePrefix}↳ {child.Name} · ",
+            OnStep = ctx.OnStep
         };
         GenericRunResult childResult = await RunGraphAsync(childGraph, childRecord, childCtx, state.Ct);
         // Nested trace: child steps appear inline, prefixed with child name.

@@ -30,6 +30,7 @@ export async function loadTemplate(key, name) {
   $('wfName').value = name || tpl.title;
   S.currentDescription = '';
   S.lastSavedWorkflow = null;
+  S.loadedWorkflowVersion = null;
   $('publishInfo').hidden = true;
   $('aiBanner').hidden = true;
   renderSimPanel();
@@ -47,8 +48,10 @@ export async function saveWorkflow(status) {
   try {
     const saved = await client().workflows.save({
       tenantId: currentTenantId(), name: $('wfName').value.trim() || 'Quy trình của tôi',
-      description: S.currentDescription || null, status, graph: S.graph});
+      description: S.currentDescription || null, status, graph: S.graph,
+      expectedVersion: S.loadedWorkflowVersion ?? undefined});
     S.lastSavedWorkflow = saved;
+    S.loadedWorkflowVersion = saved.version;
     toast(status === 'published'
       ? `Đã xuất bản “${saved.name}” (phiên bản ${saved.version}). Quy tắc bắt đầu áp dụng thật.`
       : `Đã lưu nháp “${saved.name}” (phiên bản ${saved.version}).`);
@@ -56,7 +59,17 @@ export async function saveWorkflow(status) {
     renderPublishInfo(saved, status);
     loadSavedWorkflows();
     loadMyWorkflows();
-  } catch (e) { handleApiKeyError(e, 'Không lưu được'); }
+  } catch (e) {
+    if (e?.status === 409) {
+      toast('Không lưu được: ' + e.message, 10000);
+      const banner = $('rtBanner');
+      if (banner) {
+        banner.innerHTML = '<strong>Đã có phiên bản mới hơn trên máy chủ.</strong> ' +
+          'Hãy mở lại workflow từ danh sách “Đã lưu” để lấy bản mới nhất, rồi áp dụng lại thay đổi của bạn.';
+        banner.hidden = false;
+      }
+    } else handleApiKeyError(e, 'Không lưu được');
+  }
 }
 export function renderPublishInfo(saved, status) {
   const box = $('publishInfo');
@@ -158,6 +171,7 @@ export async function openSavedWorkflow(id) {
   S.templateType = S.graph.metadata?.templateType || 'blank';
   S.currentDescription = saved.description || '';
   S.lastSavedWorkflow = saved;
+  S.loadedWorkflowVersion = saved.version;
   S.selectedNodeId = null; S.selectedEdgeIdx = -1;
   S.simResult = null; S.genericResult = null; S.campaignResult = null; S.undoStack = [];
   $('wfName').value = saved.name;

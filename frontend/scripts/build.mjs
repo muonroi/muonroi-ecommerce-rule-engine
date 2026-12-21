@@ -29,10 +29,12 @@ if (!outDir.endsWith('wwwroot')) {
 const vendorPackages = [
   ['@muonroi/ui-engine-contract', 'ui-engine-contract'],
   ['@muonroi/ui-engine-client', 'ui-engine-client'],
-  ['@muonroi/ui-engine-components', 'ui-engine-components']
+  ['@muonroi/ui-engine-components', 'ui-engine-components'],
+  // SignalR browser client (ESM build) for realtime presence/run progress.
+  ['@microsoft/signalr', 'signalr', 'dist/esm']
 ];
-for (const [pkg] of vendorPackages) {
-  const dist = join(frontendDir, 'node_modules', ...pkg.split('/'), 'dist');
+for (const [pkg, , sub] of vendorPackages) {
+  const dist = join(frontendDir, 'node_modules', ...pkg.split('/'), sub || 'dist');
   if (!existsSync(join(dist, 'index.js'))) {
     console.error(`Missing ${pkg} dist at ${dist}. Run "npm install" in frontend/ first` +
       ' (see frontend/README.md for the pre-publish local override).');
@@ -50,8 +52,8 @@ for (const file of readdirSync(join(frontendDir, 'src'))) {
 
 // SDK vendor files: dist/*.js only (types/maps are not needed at runtime).
 let vendorFiles = 0;
-for (const [pkg, folder] of vendorPackages) {
-  const dist = join(frontendDir, 'node_modules', ...pkg.split('/'), 'dist');
+for (const [pkg, folder, sub] of vendorPackages) {
+  const dist = join(frontendDir, 'node_modules', ...pkg.split('/'), sub || 'dist');
   const target = join(outDir, 'vendor', folder);
   mkdirSync(target, { recursive: true });
   for (const file of readdirSync(dist)) {
@@ -80,7 +82,8 @@ for (const file of readdirSync(outDir)) {
       .replace(/\/vendor\/([a-z-]+)\/index\.js/g, `/vendor/$1/index.js?v=${v}`));
   } else if (file.endsWith('.js')) {
     writeFileSync(path, readFileSync(path, 'utf8')
-      .replace(/(from\s+['"]\.\/[A-Za-z0-9._-]+\.js)(['"])/g, `$1?v=${v}$2`));
+      .replace(/(from\s+['"]\.\/[A-Za-z0-9._-]+\.js)(['"])/g, `$1?v=${v}$2`)
+      .replace(/(import\s*\(\s*['"]\.\/[A-Za-z0-9._-]+\.js)(['"])/g, `$1?v=${v}$2`));
   }
 }
 for (const folder of readdirSync(join(outDir, 'vendor'))) {
@@ -89,14 +92,18 @@ for (const folder of readdirSync(join(outDir, 'vendor'))) {
     const path = join(outDir, 'vendor', folder, file);
     writeFileSync(path, readFileSync(path, 'utf8')
       .replace(/(from\s+['"]\.\/[A-Za-z0-9._-]+\.js)(['"])/g, `$1?v=${v}$2`)
-);
+      // @microsoft/signalr ESM uses extensionless relative imports
+      // (from "./Errors") which browsers cannot resolve; add .js + version.
+      .replace(/(from\s+['"]\.\/[A-Za-z0-9._-]+?)(?<!\.js)(['"])/g, `$1.js?v=${v}$2`)
+      .replace(/(import\s+['"]\.\/[A-Za-z0-9._-]+?)(?<!\.js)(['"])/g, `$1.js?v=${v}$2`));
   }
 }
 for (const dir of [outDir, ...readdirSync(join(outDir, 'vendor')).map(f => join(outDir, 'vendor', f))]) {
   for (const file of readdirSync(dir)) {
     if (!file.endsWith('.js')) continue;
     const text = readFileSync(join(dir, file), 'utf8');
-    const bad = text.match(/(?:from\s+|import\s*\(\s*)['"]\.\/[A-Za-z0-9._-]+\.js['"]/g);
+    const bad = text.match(/(?:from\s+|import\s*\(?\s*)['"]\.\/[A-Za-z0-9._-]+(\.js)?['"]/g)
+      ?.filter(m => !m.includes('.js?v='));
     if (bad) { console.error(`Unversioned relative import in ${file}: ${bad.join(', ')}`); process.exit(1); }
   }
 }

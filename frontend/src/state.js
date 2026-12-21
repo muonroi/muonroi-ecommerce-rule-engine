@@ -32,5 +32,10 @@ export const S = {
   // GET ui-options cache (decision tables, PDF templates, editions,
   // permissions) shared by the editor panel and the admin tab.
   uiOptions: null,
-  uiOptionsTenantId: null
+  uiOptionsTenantId: null,
+  // Realtime/focus batch: version of the workflow currently loaded in the
+  // editor (optimistic-concurrency guard on save), presence snapshot.
+  loadedWorkflowVersion: null,
+  presenceUsers: [],
+  realtimeConnected: false
 };

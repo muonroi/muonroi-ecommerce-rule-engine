@@ -27,7 +27,9 @@ export const TOOLBOX = [
   ['conditionalBadge','star','Nhãn điều kiện','Chỉ hiện khi VIP/cần duyệt/có coupon'],
   ['note','note','Ghi chú','Lời cảm ơn, lưu ý'],
   ['terms','text','Điều khoản','Điều khoản đổi trả…'],
-  ['qrPlaceholder','image','Khung QR','Khung QR thanh toán'],
+  ['qrPlaceholder','qrCode','Mã QR thanh toán','QR thật, quét được, gắn dữ liệu đơn'],
+  ['qrCode','qrCode','Mã QR','QR thật từ nội dung/biến bạn nhập'],
+  ['barcode','barcode','Mã vạch Code 128','Mã vạch thật từ mã khách/mã đơn'], 
   ['signature','note','Chữ ký','Dòng ký tên'],
   ['line','minus','Đường kẻ','Đường phân cách'],
   ['spacer','minus','Giãn cách','Giãn cách dọc'],
@@ -67,7 +69,9 @@ export function defaultControlText(type) {
   return {label:'Nhãn mới', field:'{{order.total}}', heading:'TIÊU ĐỀ', brandHeader:'{{shop.name}}',
     imagePlaceholder:'{{shop.name}}', conditionalBadge:'Ưu đãi dành cho khách VIP',
     note:'Cảm ơn {{customer.name}} đã mua hàng!', terms:'Điều khoản: đổi trả trong 7 ngày.',
-    qrPlaceholder:'Quét mã để thanh toán {{order.total}}', signature:'Người bán ký tên',
+    qrPlaceholder:'Quét mã để thanh toán {{order.total}}',
+    qrCode:'https://demo.muonroi.com/order/{{customer.id}}',
+    barcode:'{{customer.id}}', signature:'Người bán ký tên',
     pageInfo:'Trang counter(page)/counter(pages)'}[type] || '';
 }
 export function addPdfControl(type, bandType, text) {
@@ -175,7 +179,11 @@ export function renderPdfProps() {
     <p><strong>${esc(c.type)}</strong> <span class="muted">trong vùng ${esc(BAND_LABELS[found.band.type] || found.band.type)}</span></p>
     ${fieldHtml('Nội dung / biểu thức',
       `<textarea id="propText" rows="3">${esc(c.text || '')}</textarea>`,
-      'Chèn biến bằng các chip bên dưới, ví dụ {{customer.name}} hoặc {{order.total}}.')}
+      c.type === 'barcode'
+        ? 'Nội dung mã vạch (Code 128): chữ-số ASCII, ví dụ {{customer.id}}. Chèn biến bằng các chip bên dưới.'
+        : (c.type === 'qrCode' || c.type === 'qrPlaceholder')
+          ? 'Nội dung mã QR thật: chữ, link hoặc biến như {{order.total}}. Quét bằng điện thoại sẽ ra đúng nội dung này.'
+          : 'Chèn biến bằng các chip bên dưới, ví dụ {{customer.name}} hoặc {{order.total}}.')}
     <div class="var-chips">${FIELD_GROUPS.flatMap(([, f]) => f).map(([name, label]) =>
       `<button class="var-chip" data-var="${name}" title="Chèn {{${name}}}">${esc(label)}</button>`).join('')}</div>
     ${fieldHtml('Chỉ hiện khi', selectInput('__condition', c.condition || 'always',
