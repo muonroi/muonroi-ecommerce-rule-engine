@@ -115,14 +115,6 @@ function setStudioFocus(focus) {
   if (!focus && document.fullscreenElement)
     document.exitFullscreen().catch(() => {});
 }
-function setStudioFocus(focus) {
-  const shell = $('appShell');
-  // Embed: shell luôn ẩn sidebar/topbar; focus chỉ ẩn thêm chrome Studio.
-  if (shell) shell.focusMode = isEmbed ? true : focus;
-  syncFocusUi(focus);
-  if (!focus && document.fullscreenElement)
-    document.exitFullscreen().catch(() => {});
-}
 async function toggleFocusMode(tab) {
   focusTab = tab;
   if (studioFocus) setStudioFocus(false);
