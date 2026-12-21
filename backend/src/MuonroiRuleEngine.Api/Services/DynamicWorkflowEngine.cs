@@ -514,6 +514,8 @@ public sealed class DynamicWorkflowEngine(AppDbContext db, HttpNodeExecutor? htt
             string sizeKb = (bytes.Length / 1024.0).ToString("0.#", CultureInfo.InvariantCulture);
             string fallbackNote = usedFallback
                 ? " (không tìm thấy mẫu đã chọn nên dùng mẫu mặc định)" : "";
+            record["pdfBytes"] = bytes.Length;
+            record["pdfTemplateName"] = templateName;
             if (ctx.DryRun)
                 return ($"Sẽ tạo PDF {PdfTypeLabel(docType)} theo mẫu '{templateName}'" +
                         $"{fallbackNote}, dung lượng khoảng {sizeKb} KB. " +
