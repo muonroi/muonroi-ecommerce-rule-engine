@@ -14,11 +14,11 @@ import { icon } from './icons.js';
 import { factsFromRows, genericResultHtml, renderSimPanel, scheduleSimulate } from './simulation.js';
 import { $, esc, toast } from './util.js';
 import {
-  LOCKED_TYPES, NODE_DEFS, OPERATORS, WEEKDAYS_VI, availableFactsForNode,
+  LOCKED_TYPES, NODE_DEFS, OPERATORS, SECRET_MASK, WEEKDAYS_VI, availableFactsForNode,
   credentialOptions, cronFromChoices, decisionTables, defaultConfig, fieldOptionList,
-  mergedContract, pdfTemplateOptions, publishedWorkflowOptions,
+  maskGraphSecrets, mergedContract, pdfTemplateOptions, publishedWorkflowOptions,
   nextRunPreview, nodeById, sentenceFor, snapshot, topoOrder,
-  validateClient, visibleTypes
+  validateClient, visibleTypes, webhookAuthHeaders
 } from './workflow-utils.js';
 
 let paletteEl = null, canvasEl = null, panelEl = null;
@@ -98,8 +98,67 @@ export function refreshWorkflow() {
   scheduleSimulate();
 }
 
-export function fitToView() {
-  requestAnimationFrame(() => canvasEl?.fitToView());
+/* Đọc được quan trọng hơn thấy hết: fit vừa khung nhưng sàn zoom 70%.
+   Graph lớn hơn khung ở 70% thì neo góc trên-trái và cho kéo (pan) xem
+   phần còn lại, thay vì thu chữ li ti 35-53%. Component chưa có API
+   zoom/pan công khai nên host đặt qua thuộc tính runtime của nó, có
+   kiểm tra tồn tại và đường lui fitToView + nút phóng to của component. */
+export const MIN_READABLE_ZOOM = 0.7;
+const NODE_W = 190, NODE_H_EST = 124, FIT_PAD = 36;
+function canvasViewport() {
+  return canvasEl?.shadowRoot?.querySelector('.viewport') || null;
+}
+function applyView(zoom, panX, panY) {
+  if (typeof canvasEl.applyTransform === 'function'
+      && 'zoom' in canvasEl && 'panX' in canvasEl && 'panY' in canvasEl) {
+    canvasEl.zoom = zoom; canvasEl.panX = panX; canvasEl.panY = panY;
+    canvasEl.applyTransform();
+    return true;
+  }
+  return false;
+}
+export function fitToView(attempt = 0) {
+  requestAnimationFrame(() => {
+    if (!canvasEl || !S.graph?.nodes?.length) { canvasEl?.fitToView(); return; }
+    const viewport = canvasViewport();
+    const w = viewport?.clientWidth || 0, h = viewport?.clientHeight || 0;
+    if ((w < 50 || h < 50) && attempt < 12) { fitToView(attempt + 1); return; }
+    if (w < 50 || h < 50) { canvasEl.fitToView(); return; }
+    const minX = Math.min(...S.graph.nodes.map(n => n.x || 0));
+    const minY = Math.min(...S.graph.nodes.map(n => n.y || 0));
+    const maxX = Math.max(...S.graph.nodes.map(n => (n.x || 0) + NODE_W));
+    const maxY = Math.max(...S.graph.nodes.map(n => (n.y || 0) + NODE_H_EST));
+    const bw = Math.max(1, maxX - minX), bh = Math.max(1, maxY - minY);
+    const fitZoom = Math.min((w - FIT_PAD * 2) / bw, (h - FIT_PAD * 2) / bh);
+    const zoom = Math.min(1, Math.max(MIN_READABLE_ZOOM, fitZoom));
+    // Vừa khung thì căn giữa; tràn khung ở sàn zoom thì neo đầu graph
+    // vào khung để người dùng kéo xem tiếp, không mất node đầu tiên.
+    const panX = bw * zoom <= w - FIT_PAD * 2
+      ? (w - bw * zoom) / 2 - minX * zoom : FIT_PAD - minX * zoom;
+    const panY = bh * zoom <= h - FIT_PAD * 2
+      ? (h - bh * zoom) / 2 - minY * zoom : FIT_PAD - minY * zoom;
+    if (applyView(zoom, panX, panY)) return;
+    canvasEl.fitToView();
+    const zoomIn = canvasEl.shadowRoot?.querySelector('[data-act="zoom-in"]');
+    const label = canvasEl.shadowRoot?.querySelector('.zoom-label');
+    for (let i = 0; i < 8 && zoomIn && label
+        && parseInt(label.textContent, 10) < MIN_READABLE_ZOOM * 100; i++)
+      zoomIn.click();
+  });
+}
+/* Sau chạy thử/lưu: giữ nguyên zoom/pan của người dùng, trừ khi không
+   còn node nào trong khung (canvas trống) thì fit lại cho đọc được. */
+export function ensureNodesVisible() {
+  if (!canvasEl || !S.graph?.nodes?.length) return;
+  const viewport = canvasViewport();
+  const w = viewport?.clientWidth || 0, h = viewport?.clientHeight || 0;
+  if (w < 50 || h < 50 || !('zoom' in canvasEl)) return;
+  const {zoom, panX, panY} = canvasEl;
+  const anyVisible = S.graph.nodes.some(n => {
+    const x = (n.x || 0) * zoom + panX, y = (n.y || 0) * zoom + panY;
+    return x + NODE_W * zoom > 0 && x < w && y + NODE_H_EST * zoom > 0 && y < h;
+  });
+  if (!anyVisible) fitToView();
 }
 export function selectNode(id) {
   if (!canvasEl) return;
@@ -169,7 +228,7 @@ function onPanelChange(e) {
   const cfg = {...config};
   if (node.type === 'schedule-trigger') {
     cfg.cron = cronFromChoices(cfg);
-    cfg.timezone = 'Asia/Bangkok';
+    cfg.timezone = 'Asia/Ho_Chi_Minh';
   }
   canvasEl.updateNode(nodeId, {config: cfg});
   syncPanelProps(nodeById(nodeId));
@@ -209,12 +268,21 @@ async function onPanelAction(e) {
   } else if (actionId === 'send-webhook-test') {
     if (!hook.published) { toast('Chưa xuất bản nên chưa gửi thử được — hãy bấm Xuất bản trước.'); return; }
     const secret = String(node?.config?.secret || '');
+    if (secret === SECRET_MASK) {
+      // The stored secret is never sent back to the browser, so this
+      // browser cannot sign a test call. Say so instead of failing 401.
+      toast('Khoá bí mật đã lưu không hiện lại trong trình duyệt nên không gửi thử từ đây được. ' +
+        'Hãy gửi thử từ hệ thống của bạn (ký HMAC hoặc header X-Webhook-Secret), ' +
+        'hoặc bấm “Tạo khoá ngẫu nhiên” rồi Xuất bản lại để có khoá mới tại đây.', 10000);
+      return;
+    }
     toast('Đang gửi thử dữ liệu mẫu tới webhook…');
     try {
+      const bodyText = JSON.stringify(factsFromRows());
       const res = await fetch(hook.path, {method: 'POST',
         headers: {'Content-Type': 'application/json',
-          ...(secret ? {'X-Webhook-Secret': secret} : {})},
-        body: JSON.stringify(factsFromRows())});
+          ...(await webhookAuthHeaders(secret, bodyText))},
+        body: bodyText});
       const data = await res.json().catch(() => ({}));
       if (!res.ok)
         throw new Error(res.status === 401 || res.status === 403
@@ -227,11 +295,11 @@ async function onPanelAction(e) {
       else renderSimPanel();
       toast(`Gửi thử xong: ${data.status === 'success' ? 'chạy thành công'
         : data.status === 'partial' ? 'chạy xong nhưng có bước lỗi'
-        : data.status || 'đã nhận dữ liệu'}${data.runId ? ` (lần chạy #${data.runId})` : ''}. ` +
+        : data.status || 'đã nhận dữ liệu'}${data.runId ? ` (lượt chạy #${data.runId})` : ''}. ` +
         'Xem từng bước ở tab Lịch sử chạy.', 8000);
     } catch (err) {
       toast('Gửi thử không được: ' + err.message + '. Kiểm tra lại URL/khoá rồi thử tiếp; ' +
-        'lần chạy (nếu có) nằm ở tab Lịch sử chạy.', 8000);
+        'lượt chạy (nếu có) nằm ở tab Lịch sử chạy.', 8000);
     }
   }
 }
@@ -312,7 +380,7 @@ function panelProps(node) {
       props.factFormats = {collectFact: 'fact'};
       props.infoText = 'Nối cổng “Mỗi mục” tới các bước xử lý từng mục (dùng dữ liệu item và index, ' +
         'kéo đường nối từ bước cuối trong vòng quay lại bước lặp để kết thúc vòng), ' +
-        'cổng “Xong vòng lặp” tới bước tiếp theo. Danh sách mẫu: items = [100,200,300]. ' +
+        'cổng “Xong vòng lặp” tới bước tiếp theo. Danh sách mẫu: items = [100000,200000,300000]. ' +
         'Kết quả gom vào loopResults, số vòng đã chạy là loopCount.';
       break;
     case 'merge':
@@ -426,10 +494,16 @@ function panelProps(node) {
       const secretWarning = !secret
         ? 'Cảnh báo: khoá bí mật đang trống — ai có URL cũng gửi dữ liệu vào được. ' +
           'Hãy bấm “Tạo khoá ngẫu nhiên” bên dưới rồi xuất bản lại.'
-        : secret.length < 16 || ['secret', 'password', 'changeme', '123456', 'test', 'webhook-secret'].includes(secret.toLowerCase())
+        : secret !== SECRET_MASK && (secret.length < 16 || ['secret', 'password', 'changeme', '123456', 'test', 'webhook-secret'].includes(secret.toLowerCase()))
           ? 'Cảnh báo: khoá bí mật đang yếu/ngắn (dưới 16 ký tự hoặc là giá trị mẫu dễ đoán). ' +
             'Hãy bấm “Tạo khoá ngẫu nhiên” bên dưới rồi xuất bản lại.'
-          : 'Khoá bí mật đã đặt. Chỉ chia sẻ khoá cho hệ thống gửi dữ liệu, không đăng công khai.';
+          : secret === SECRET_MASK
+            ? 'Khoá bí mật đã đặt và được máy chủ giữ kín: sau khi lưu, khoá không hiện lại nữa ' +
+              '(ô phía trên chỉ hiện dấu ••••). Lưu/Xuất bản mà không sửa ô này thì khoá cũ vẫn giữ nguyên. ' +
+              'Muốn đổi khoá: bấm “Tạo khoá ngẫu nhiên” (khoá mới hiện một lần để bạn sao chép) rồi xuất bản lại. ' +
+              'Xoá trắng ô khoá rồi xuất bản lại sẽ bỏ bảo vệ bằng khoá.'
+            : 'Khoá bí mật đã đặt. Chỉ chia sẻ khoá cho hệ thống gửi dữ liệu, không đăng công khai. ' +
+              'Sau khi lưu/xuất bản, khoá sẽ không hiện lại nữa — hãy sao chép khoá ngay bây giờ nếu chưa lưu ở nơi an toàn.';
       props.infoText = [
         hook.published
           ? `Đã xuất bản. Địa chỉ webhook riêng của workflow này:\n${hook.url}\n` +
@@ -437,7 +511,13 @@ function panelProps(node) {
           : 'Chưa xuất bản nên chưa có địa chỉ webhook. Bấm “Xuất bản” ở thanh công cụ phía trên ' +
             'để nhận URL riêng của workflow này, rồi quay lại đây để sao chép URL và gửi thử.',
         secretWarning,
-        'Bên gửi kèm khoá trong header:\nX-Webhook-Secret: <khoá bí mật ở ô phía trên>',
+        'Cách gửi an toàn (khuyên dùng) — ký HMAC để chống giả mạo và gửi lại (replay):\n' +
+          'X-Muonroi-Timestamp: <thời gian gửi, unix giây>\n' +
+          'X-Muonroi-Signature: sha256=<HMAC-SHA256(khoá bí mật, "<timestamp>.<nội dung JSON gốc>") dạng hex>\n' +
+          'Máy chủ chỉ nhận timestamp lệch tối đa 5 phút và mỗi chữ ký chỉ dùng được một lần, ' +
+          'nên mỗi lần gửi (kể cả gửi lại khi lỗi) hãy ký lại với timestamp mới.\n' +
+          'Cách cũ vẫn dùng được nếu hệ thống gửi chưa ký được: header X-Webhook-Secret: <khoá bí mật>. ' +
+          'Cách này không chứng thực nội dung và không chống gửi lại.',
         `Ví dụ gửi bằng curl:\ncurl -X POST ${hook.published ? hook.url : '<URL webhook sau khi xuất bản>'} \\\n` +
           '  -H "Content-Type: application/json" \\\n  -H "X-Webhook-Secret: <khoá bí mật>" \\\n' +
           `  -d '${JSON.stringify(sample)}'`,
@@ -466,9 +546,8 @@ function panelProps(node) {
         everyMinutes: c.scheduleKind === 'everyMinutes',
         weekday: c.scheduleKind === 'weekly',
         time: c.scheduleKind !== 'everyMinutes'};
-      props.infoText = `Lần chạy tới dự kiến: ${nextRunPreview(c)} (giờ Việt Nam). ` +
-        'Bấm Xuất bản để kích hoạt lịch. Lưu ý: bản demo miễn phí chỉ chạy lịch khi máy chủ đang thức — ' +
-        'muốn chạy đều 24/7 cần gói máy chủ trả phí hoặc dịch vụ ping bên ngoài.';
+      props.infoText = `Lượt chạy tới dự kiến: ${nextRunPreview(c)} (giờ Việt Nam). ` +
+        'Bấm Xuất bản để kích hoạt lịch; lịch chạy theo giờ Việt Nam khi máy chủ đang hoạt động.';
       break;
     case 'http-request': {
       const httpOptions = [{value:'', label:'Không dùng khoá (API công khai)'},
@@ -548,7 +627,9 @@ export function renderSentence() {
   const ordered = topoOrder(S.graph);
   $('wfSentence').innerHTML = '<strong>Quy trình đọc như sau:</strong> ' +
     ordered.map((n, i) => `${i + 1}. ${esc(sentenceFor(n))}`).join(' → ') + '.';
-  $('wfJson').value = JSON.stringify(S.graph, null, 2);
+  // JSON view/export never shows a secret value, even one just typed in
+  // this session: it is masked, and applying the JSON back keeps it.
+  $('wfJson').value = JSON.stringify(maskGraphSecrets(S.graph), null, 2);
 }
 export function renderValidation() {
   const issues = validateClient();

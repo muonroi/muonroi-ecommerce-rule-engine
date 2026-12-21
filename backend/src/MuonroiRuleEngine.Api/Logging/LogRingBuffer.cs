@@ -6,12 +6,14 @@ namespace MuonroiRuleEngine.Api.Logging;
 /// <summary>One captured structured log entry for the in-Studio log viewer.</summary>
 public sealed record LogEntry(
     DateTime TimeUtc, string Level, string Category, string Message,
-    IReadOnlyDictionary<string, string> Properties);
+    IReadOnlyDictionary<string, string> Properties, string? TenantId = null);
 
 /// <summary>
 /// In-memory ring buffer of the last ~500 log entries so the user can see
-/// production log value inside Studio without the Render dashboard.
-/// Resets on spin-down/redeploy (documented limitation); the ECS console
+/// production log value inside Studio. Every entry is tagged with the
+/// tenant that produced it (ambient ITenantContext / log scope) so the
+/// viewer can isolate tenants; untagged system entries are host-only.
+/// Resets on restart/redeploy (documented limitation); the ECS console
 /// stream remains the durable-ish source on the host.
 /// </summary>
 public sealed class LogRingBuffer(int capacity = 500)
@@ -29,9 +31,17 @@ public sealed class LogRingBuffer(int capacity = 500)
         }
     }
 
-    public IReadOnlyList<LogEntry> Query(string? level, string? search, int take)
+    /// <summary>Tenant-isolated query: unless <paramref name="allTenants"/>
+    /// (host admin / ApiKey), only entries tagged with
+    /// <paramref name="tenantId"/> are returned — untagged system entries
+    /// and other tenants' entries never leak to a tenant session.</summary>
+    public IReadOnlyList<LogEntry> Query(string? level, string? search, int take,
+        string? tenantId = null, bool allTenants = false)
     {
         IEnumerable<LogEntry> query = _entries.Reverse();
+        if (!allTenants)
+            query = query.Where(e => tenantId is not null &&
+                string.Equals(e.TenantId, tenantId, StringComparison.Ordinal));
         if (!string.IsNullOrWhiteSpace(level))
             query = query.Where(e => string.Equals(e.Level, level, StringComparison.OrdinalIgnoreCase));
         if (!string.IsNullOrWhiteSpace(search))
@@ -87,9 +97,18 @@ public sealed class RingBufferLogProvider(LogRingBuffer buffer, MLogMasker maske
             string message = formatter(state, exception);
             if (exception is not null)
                 message += $" | {exception.GetType().Name}: {exception.Message}";
+            // Tag the tenant at write time: explicit log scope/property
+            // wins, else the ambient tenant the session middleware
+            // published (Muonroi.Tenancy.Core). Host/system work has no
+            // tenant and stays host-only in the viewer.
+            string? tenantId =
+                properties.TryGetValue("TenantId", out string? scoped) &&
+                !string.IsNullOrWhiteSpace(scoped)
+                    ? scoped
+                    : Muonroi.Tenancy.Core.TenantContext.CurrentTenantId;
             buffer.Add(new LogEntry(
                 DateTime.UtcNow, logLevel.ToString(), category,
-                masker.MaskText(message), properties));
+                masker.MaskText(message), properties, tenantId));
         }
     }
 }

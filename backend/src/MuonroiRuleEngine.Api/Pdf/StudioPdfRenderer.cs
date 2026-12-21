@@ -77,16 +77,17 @@ public sealed partial class StudioPdfRenderer(IMPdfService pdf,
         decimal subtotal = Num(["subtotal", "orderSubtotal"]) ??
             Num(["total", "grandTotal", "orderTotal", "amount"]) ??
             (Num(["price", "unitPrice"]) ?? 0m) * quantity;
-        decimal discount = Num(["discountAmount", "discount"]) ??
+        subtotal = VndMoney.Round(subtotal);
+        decimal discount = VndMoney.Round(Num(["discountAmount", "discount"]) ??
             subtotal * (Num(["extraDiscountRate"]) ??
-                        (Num(["discountPercent"]) ?? 0m) / 100m);
-        decimal coupon = Num(["couponDiscountAmount", "couponAmount"]) ?? 0m;
-        decimal shipping = Num(["shippingFee", "shipping"]) ?? 0m;
+                        (Num(["discountPercent"]) ?? 0m) / 100m));
+        decimal coupon = VndMoney.Round(Num(["couponDiscountAmount", "couponAmount"]) ?? 0m);
+        decimal shipping = VndMoney.Round(Num(["shippingFee", "shipping"]) ?? 0m);
         decimal taxRate = Num(["taxRate"]) ?? 0m;
-        decimal tax = Num(["taxAmount", "tax"]) ??
-            Math.Max(0m, subtotal - discount - coupon) * taxRate;
-        decimal grandTotal = Num(["total", "grandTotal", "orderTotal", "amount"]) ??
-            Math.Max(0m, subtotal - discount - coupon + shipping + tax);
+        decimal tax = VndMoney.Round(Num(["taxAmount", "tax"]) ??
+            Math.Max(0m, subtotal - discount - coupon) * taxRate);
+        decimal grandTotal = VndMoney.Round(Num(["total", "grandTotal", "orderTotal", "amount"]) ??
+            Math.Max(0m, subtotal - discount - coupon + shipping + tax));
         string decision = Fact(["decision", "status"], "approve");
 
         var req = new PricingRequest
@@ -104,7 +105,7 @@ public sealed partial class StudioPdfRenderer(IMPdfService pdf,
                 {
                     Sku = Fact(["sku"], ""),
                     Name = Fact(["productName", "itemName", "name"], "Sản phẩm / dịch vụ"),
-                    UnitPrice = quantity == 0 ? subtotal : subtotal / quantity,
+                    UnitPrice = quantity == 0 ? subtotal : VndMoney.Round(subtotal / quantity),
                     Quantity = (int)quantity
                 }
             ],
@@ -404,7 +405,7 @@ public sealed partial class StudioPdfRenderer(IMPdfService pdf,
     private static string DiscountLines(PricingResponse res)
     {
         var sb = new StringBuilder("<table class=\"totals\">");
-        sb.Append($"<tr><td>Giảm giá ({res.TotalDiscountRate:P0})</td><td class=\"num\">-{Money(res.DiscountAmount, res.Currency)}</td></tr>");
+        sb.Append($"<tr><td>Giảm giá ({VndMoney.Percent(res.TotalDiscountRate)})</td><td class=\"num\">-{Money(res.DiscountAmount, res.Currency)}</td></tr>");
         sb.Append($"<tr><td>Coupon</td><td class=\"num\">-{Money(res.CouponDiscountAmount, res.Currency)}</td></tr>");
         sb.Append("</table><div style=\"clear: both;\"></div>");
         return sb.ToString();
@@ -413,10 +414,10 @@ public sealed partial class StudioPdfRenderer(IMPdfService pdf,
     private static string TotalsTable(PricingResponse res) => $"""
         <table class="totals">
           <tr><td>Tạm tính</td><td class="num">{Money(res.Subtotal, res.Currency)}</td></tr>
-          <tr><td>Giảm giá ({res.TotalDiscountRate:P0})</td><td class="num">-{Money(res.DiscountAmount, res.Currency)}</td></tr>
+          <tr><td>Giảm giá ({VndMoney.Percent(res.TotalDiscountRate)})</td><td class="num">-{Money(res.DiscountAmount, res.Currency)}</td></tr>
           <tr><td>Coupon</td><td class="num">-{Money(res.CouponDiscountAmount, res.Currency)}</td></tr>
           <tr><td>Vận chuyển</td><td class="num">{Money(res.ShippingFee, res.Currency)}</td></tr>
-          <tr><td>Thuế ({res.TaxRate:P0})</td><td class="num">{Money(res.TaxAmount, res.Currency)}</td></tr>
+          <tr><td>Thuế ({VndMoney.Percent(res.TaxRate)})</td><td class="num">{Money(res.TaxAmount, res.Currency)}</td></tr>
           <tr class="grand"><td>Tổng cộng</td><td class="num">{Money(res.GrandTotal, res.Currency)}</td></tr>
         </table><div style="clear: both;"></div>
         """;
@@ -424,7 +425,7 @@ public sealed partial class StudioPdfRenderer(IMPdfService pdf,
     public static string Esc(string? s) => WebUtility.HtmlEncode(s ?? string.Empty);
 
     private static string Money(decimal v, string currency) =>
-        v.ToString("N2", CultureInfo.InvariantCulture) + " " + currency;
+        VndMoney.Format(v, currency);
 
     private static string SafeColor(string? color, string fallback) =>
         color is not null && ColorRegex().IsMatch(color) ? color : fallback;

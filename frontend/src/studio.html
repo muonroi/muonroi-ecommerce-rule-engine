@@ -5,26 +5,21 @@
 <meta name="viewport" content="width=device-width, initial-scale=1"/>
 <title>Muonroi Studio — Quy trình &amp; PDF kéo thả</title>
 <link rel="stylesheet" href="/studio.css?v=10"/>
+<script>if (['1','true','yes'].includes(
+    (new URLSearchParams(location.search).get('embed') || '').toLowerCase()))
+  document.documentElement.classList.add('embed-mode');</script>
 </head>
 <body>
 <mu-app-shell id="appShell" app-name="Muonroi Studio"
   app-subtitle="Quy trình, campaign và PDF kéo thả — không cần biết lập trình"
-  tenant-name="Chưa đăng nhập" edition="Enterprise" active="dashboard" lang="vi">
+  tenant-name="Chưa đăng nhập" edition="Free" active="dashboard" lang="vi">
   <span slot="title" id="shellTitle">Tổng quan</span>
-  <span slot="actions" class="shell-actions">
-    <a href="/components-demo.html">Nhúng thử component</a>
-    <a href="/swagger">Swagger</a>
-  </span>
-<header>
-  <div>
-    <h1>Muonroi Studio</h1>
-    <p class="subtitle">Tạo quy tắc, automation webhook/lịch, campaign và thiết kế PDF bằng kéo thả — không cần biết lập trình.</p>
-  </div>
+  <span slot="actions" class="shell-actions"></span>
+<header class="studio-bar">
+  <p class="studio-bar-text">Tạo quy tắc, tự động hoá và thiết kế PDF bằng kéo thả — không cần biết lập trình.</p>
   <nav>
-    <span id="licenseBadge" class="badge" title="Trạng thái license Muonroi">Đang kiểm tra license…</span>
+    <span id="licenseBadge" class="badge" title="Bản quyền hệ thống Muonroi (khác với gói đăng ký của shop)">Đang kiểm tra bản quyền…</span>
     <span id="authArea" class="auth-area"><span class="badge">Đang kiểm tra đăng nhập…</span></span>
-    <a href="/">Trang chủ</a>
-    <a href="/swagger">Swagger</a>
     <button id="helpBtn" class="icon-btn" aria-label="Mở hướng dẫn" title="Hướng dẫn nhanh">?</button>
   </nav>
 </header>
@@ -38,11 +33,16 @@
     <li><b>Kéo thả các bước</b> từ cột bên trái vào giữa, hoặc bấm vào bước để thêm. Nối các bước bằng nút tròn ● trên mỗi bước.</li>
     <li><b>Bấm vào một bước</b> để sửa bằng tiếng Việt ở cột bên phải — ví dụ “giảm 10%” hay “giá phải lớn hơn 0”.</li>
     <li><b>Xem kết quả ngay</b>: hệ thống tự chạy thử và giải thích bằng câu chữ. Bấm “Chạy thử” để xem từng bước sáng lên.</li>
-    <li><b>Lưu nháp</b> để sửa tiếp, hoặc <b>Xuất bản</b> để quy tắc bắt đầu áp dụng thật. Xem lại từng lần chạy ở tab <b>Lịch sử chạy</b>.</li>
+    <li><b>Lưu nháp</b> để sửa tiếp, hoặc <b>Xuất bản</b> để quy tắc bắt đầu áp dụng thật. Xem lại từng lượt chạy ở mục <b>Lịch sử chạy</b>.</li>
   </ol>
   <p class="muted">Mẹo: bấm các nút “Thử ngay” bên dưới để xem ví dụ chạy sẵn trong chưa đầy 1 phút.</p>
 </section>
 
+<section class="landing" aria-label="Giới thiệu">
+  <h1>Muonroi Studio</h1>
+  <p>Chọn việc bạn muốn làm bên dưới để xem và chạy thử ngay — chưa cần đăng nhập.
+    Khi muốn lưu, xuất bản hoặc giữ dữ liệu riêng, bấm <b>Dùng thử ngay</b> ở góc trên.</p>
+</section>
 <section class="hero" aria-label="Bắt đầu nhanh">
   <button class="hero-card" data-start="crud">
     <span class="hero-icon"><span data-icon="puzzle" data-icon-size="30"></span></span>
@@ -91,7 +91,7 @@
   <button class="chip" data-demo="advanced"><span data-icon="repeat" data-icon-size="15"></span> Lặp + gộp nhánh + quy trình con</button>
 </section>
 
-<nav class="tabs" aria-label="Khu vực làm việc">
+<nav class="tabs" aria-label="Khu vực làm việc" hidden>
   <button class="tab active" data-tab="dashboard"><span data-icon="home" data-icon-size="16"></span> Tổng quan</button>
   <button class="tab" data-tab="workflow"><span data-icon="workflow" data-icon-size="16"></span> Quy trình</button>
   <button class="tab" data-tab="data"><span data-icon="database" data-icon-size="16"></span> Dữ liệu của tôi</button>
@@ -99,8 +99,8 @@
   <button class="tab" data-tab="runs"><span data-icon="history" data-icon-size="16"></span> Lịch sử chạy</button>
   <button class="tab" data-tab="logs"><span data-icon="list" data-icon-size="16"></span> Nhật ký hệ thống</button>
   <button class="tab" data-tab="outbox"><span data-icon="inbox" data-icon-size="16"></span> Hộp thư đi</button>
-  <button class="tab" data-tab="credentials"><span data-icon="key" data-icon-size="16"></span> Kết nối &amp; khoá</button>
   <button class="tab" data-tab="billing"><span data-icon="receipt" data-icon-size="16"></span> Gói &amp; thanh toán</button>
+  <button class="tab" data-tab="credentials"><span data-icon="key" data-icon-size="16"></span> Kết nối &amp; khoá</button>
   <button class="tab" data-tab="admin"><span data-icon="users" data-icon-size="16"></span> Quản trị</button>
 </nav>
 
@@ -112,8 +112,8 @@
         <h2>Tổng quan shop của bạn</h2>
         <button class="btn secondary small" id="dashRefresh" type="button">Tải lại số liệu</button>
       </div>
-      <p class="muted">Số liệu thật từ máy chủ: quy trình, mẫu PDF, người dùng, lần chạy gần đây
-        và gói (edition/license) của shop. Bấm vào một thẻ số liệu để tới đúng khu vực làm việc.</p>
+      <p class="muted">Số liệu thật của shop: quy trình, mẫu PDF, người dùng, lượt chạy gần đây
+        và gói đăng ký hiện tại. Bấm vào một thẻ số liệu để tới đúng khu vực làm việc.</p>
       <div id="dashboardBody"><p class="muted">Đang kiểm tra đăng nhập…</p></div>
     </div>
   </section>
@@ -125,8 +125,9 @@
         <h2>Gói &amp; thanh toán</h2>
         <button class="btn secondary small" id="billingRefresh" type="button">Tải lại</button>
       </div>
-      <p class="muted">Chọn gói Free / Pro / Enterprise, xem hạn mức quy trình, người dùng và
-        lần chạy mỗi tháng. Thanh toán hiện ở <strong>chế độ giả lập</strong> để dùng thử —
+      <p class="muted">Ba gói: <strong>Miễn phí 0 ₫</strong>, <strong>Pro 449.000 ₫/tháng</strong>,
+        <strong>Enterprise 2.490.000 ₫/tháng</strong> — xem hạn mức quy trình, người dùng và
+        lượt chạy mỗi tháng bên dưới. Thanh toán hiện ở <strong>chế độ giả lập</strong> để dùng thử —
         chưa thu tiền thật, không cần thẻ.</p>
       <div id="billingBody"><p class="muted">Đang kiểm tra đăng nhập…</p></div>
     </div>
@@ -140,11 +141,29 @@
         <button class="btn secondary small" id="adminRefresh" type="button">Tải lại</button>
       </div>
       <p class="muted">Quản trị shop tạo/mời người dùng, đổi vai trò, cấp quyền theo tính năng,
-        tạm khoá tài khoản và đặt lại mật khẩu trong shop của mình; quản trị hệ thống (host)
+        tạm khoá tài khoản và đặt lại mật khẩu trong shop của mình; quản trị toàn hệ thống
         còn tạo shop mới, đổi gói và tạm khoá shop. Mật khẩu tạm chỉ hiện một lần sau khi tạo/đặt lại.
-        Mục nào bạn không có quyền, hệ thống sẽ nói rõ bằng tiếng Việt — dữ liệu luôn được máy chủ kiểm tra lại.</p>
+        Mục nào bạn không có quyền, hệ thống sẽ nói rõ bằng tiếng Việt.</p>
       <div id="adminBody"><p class="muted">Đang kiểm tra đăng nhập…</p></div>
     </div>
+    <details class="card advanced-card" id="ruleDepthCard">
+      <summary><strong>Nâng cao: kiểm soát phát hành quy tắc</strong>
+        <span class="muted">— duyệt phiên bản, áp dụng thử cho một phần shop rồi mới mở rộng,
+        quay lại bản trước khi cần. Chỉ quản trị cần mục này.</span></summary>
+      <p class="muted">Quy trình đã xuất bản chạy ngay không cần khởi động lại máy chủ.
+        Tại đây bạn duyệt phiên bản chờ duyệt, kích hoạt hoặc quay lại bản trước,
+        chạy thử cho một phần shop, sinh kịch bản kiểm thử tự động và đối chiếu phân quyền.
+        Thuật ngữ kỹ thuật tương ứng: bộ quy tắc đã xuất bản (ruleset), chạy thử một phần
+        (canary), đối chiếu phân quyền (AuthZ).</p>
+      <div id="ruleDepthBody"><p class="muted">Mở mục này để tải dữ liệu…</p></div>
+      <details class="advanced">
+        <summary>Nâng cao cho nhà phát triển</summary>
+        <p class="muted">Tài liệu API và trang nhúng thử giao diện dành cho lập trình viên tích hợp:
+          <a href="/api-docs.html">Tài liệu API cho nhà phát triển</a> ·
+          <a href="/components-demo.html">Nhúng thử giao diện</a> ·
+          <a href="/">Trang giới thiệu</a>.</p>
+      </details>
+    </details>
   </section>
 
   <!-- ═══════════ WORKFLOW TAB ═══════════ -->
@@ -157,6 +176,7 @@
         <button class="btn secondary" data-template="automation">Automation webhook</button>
         <button class="btn secondary" data-template="schedule">Theo lịch</button>
         <button class="btn secondary" data-template="advanced" title="Luồng nâng cao: lặp + gộp nhánh + quy trình con">Luồng nâng cao</button>
+        <button class="btn secondary" data-template="rule-depth" title="Chống lạm dụng coupon, cộng dồn khuyến mãi và các bước nâng cao">Chống lạm dụng</button>
         <button class="btn secondary" data-template="blank">Trang trắng</button>
         <button class="btn primary" id="wfCreateNew"><span data-icon="plus" data-icon-size="15"></span> Tạo workflow mới</button>
         <button class="btn" id="wfAiBuild"><span data-icon="sparkles" data-icon-size="15"></span> AI dựng giúp</button>
@@ -190,7 +210,7 @@
     <div id="aiBanner" class="ai-banner" hidden></div>
     <div id="publishInfo" class="publish-info" hidden></div>
     <details class="card my-workflows" id="myWorkflowsBox">
-      <summary><strong><span data-icon="folder" data-icon-size="16"></span> Workflow của tôi</strong> <span class="muted">(mở, nhân bản, đổi tên, xoá)</span></summary>
+      <summary><strong><span data-icon="folder" data-icon-size="16"></span> Quy trình của tôi</strong> <span class="muted">(mở, nhân bản, đổi tên, xoá)</span></summary>
       <div id="myWorkflows" style="margin-top:10px"><p class="muted">Đang tải…</p></div>
     </details>
 
@@ -200,13 +220,21 @@
         <mu-node-palette id="wfPalette" lang="vi"></mu-node-palette>
         <details class="advanced">
           <summary>Nâng cao: xem/sửa JSON</summary>
+          <p class="muted">Khoá bí mật trong JSON luôn hiện dạng •••••••• (đã che) để sao chép/chụp màn hình không lộ khoá.
+          Áp dụng JSON giữ nguyên khoá đã lưu; muốn đổi khoá hãy sửa trong panel của bước tương ứng.</p>
           <textarea id="wfJson" rows="10" aria-label="JSON quy trình"></textarea>
           <button class="btn secondary" id="wfJsonApply">Áp dụng JSON</button>
         </details>
         <details class="advanced" id="apiKeyDetails">
           <summary>Nâng cao: khoá API (ApiKey)</summary>
-          <p class="muted">Thông thường bạn chỉ cần <b>đăng nhập</b> ở góc trên. Khoá ApiKey là cách dự phòng cho quản trị viên: lấy giá trị <b>ApiKey</b> trong biến môi trường của máy chủ dán vào đây (đây không phải AgentApiKey). Không cần bấm lưu: gõ xong là áp dụng ngay cho phiên làm việc này.</p>
-          <input id="apiKey" type="password" placeholder="X-Api-Key (nếu có)" autocomplete="off"/>
+          <p class="muted">Thông thường bạn chỉ cần <b>đăng nhập</b> ở góc trên — ô này chỉ dành cho quản trị máy chủ.
+          <b>ApiKey</b> là khoá quản trị do người vận hành đặt trong biến môi trường <code>ApiKey</code> của máy chủ;
+          trình duyệt gửi kèm header <code>X-Api-Key</code> để gọi các API quản trị khi không đăng nhập.
+          Đây <b>không phải</b> mật khẩu đăng nhập, <b>không phải</b> AgentApiKey (khoá cho agent bên ngoài),
+          và cũng không phải khoá kết nối trong tab “Kết nối &amp; khoá”.
+          Nếu máy chủ chưa bật ApiKey, ô này không cần thiết và khoá nhập vào sẽ không được kiểm chứng.
+          Không cần bấm lưu: gõ xong là áp dụng ngay, chỉ giữ trong phiên trình duyệt này; rời khỏi ô, hệ thống sẽ kiểm chứng khoá với máy chủ và báo rõ đúng/sai/chưa bật.</p>
+          <input id="apiKey" type="password" placeholder="Dán ApiKey của máy chủ (chỉ khi quản trị yêu cầu)" autocomplete="off"/>
           <p class="muted" id="apiKeyStatus" role="status"></p>
         </details>
       </aside>
@@ -321,8 +349,8 @@
   <section id="tab-runs" class="tab-panel">
     <div class="card">
       <h2><span data-icon="history" data-icon-size="19"></span> Lịch sử chạy — từng bước đã làm gì</h2>
-      <p class="muted">Mỗi lần workflow chạy thật (webhook, theo lịch, bấm “Chạy thật ngay”,
-        campaign, quy tắc dữ liệu) đều được ghi lại tại đây. Bấm vào một lần chạy để xem
+      <p class="muted">Mỗi lần quy trình chạy thật (nhận dữ liệu từ hệ thống khác, theo lịch, bấm “Chạy thật ngay”,
+        campaign, quy tắc dữ liệu) đều được ghi lại tại đây. Bấm vào một lượt chạy để xem
         từng bước: <span class="run-badge ok">đã chạy</span>
         <span class="run-badge skipped">bỏ qua</span>
         <span class="run-badge error">lỗi</span>.</p>
@@ -330,7 +358,7 @@
       <div class="runs-grid">
         <div id="runsList" style="margin-top:12px"><p class="muted">Đang tải…</p></div>
         <div id="runDetail" style="margin-top:12px">
-          <p class="muted">Chọn một lần chạy ở cột trái để xem chi tiết từng bước.</p>
+          <p class="muted">Chọn một lượt chạy ở cột trái để xem chi tiết từng bước.</p>
         </div>
       </div>
     </div>
@@ -340,12 +368,11 @@
   <section id="tab-logs" class="tab-panel">
     <div class="card">
       <h2><span data-icon="list" data-icon-size="19"></span> Nhật ký hệ thống — máy chủ đang làm gì</h2>
-      <p class="muted">Đây là log thật của máy chủ (Muonroi IMLog, định dạng ECS, đã che khoá bí mật).
-        Đọc log này trả lời được: <b>vì sao đơn bị duyệt tay/từ chối</b> (dòng Pricing kèm lý do),
-        <b>bước workflow nào chậm hoặc lỗi</b> (dòng Workflow step), <b>webhook có tới không</b>,
-        <b>agent nào đã tạo/chạy workflow</b> (dòng Audit), và <b>API nào trả lỗi</b> (dòng HTTP).
-        Chỉ giữ 500 dòng gần nhất trong bộ nhớ — máy chủ ngủ/khởi động lại sẽ xoá;
-        log đầy đủ nằm ở Render → Logs.</p>
+      <p class="muted">Nhật ký thật của máy chủ, đã che khoá bí mật, giờ theo giờ Việt Nam.
+        Đọc tại đây để biết: <b>vì sao đơn bị duyệt tay/từ chối</b>,
+        <b>bước quy trình nào chậm hoặc lỗi</b>, <b>dữ liệu gửi tới có tới không</b>,
+        và <b>thao tác nào đã được thực hiện</b>.
+        Chỉ giữ 500 dòng gần nhất trong bộ nhớ — khởi động lại máy chủ sẽ xoá phần này.</p>
       <div class="toolbar-group">
         <label class="inline">Mức độ
           <select id="logLevel">
@@ -364,7 +391,7 @@
   <!-- ═══════════ OUTBOX TAB ═══════════ -->
   <section id="tab-outbox" class="tab-panel">
     <div class="card">
-      <h2>Hộp thư đi (Outbox)</h2>
+      <h2>Hộp thư đi</h2>
       <p class="muted">Thông báo, yêu cầu duyệt và campaign được ghi tại đây.
         Khi shop đã có khoá email SMTP/Slack ở mục <b>Kết nối &amp; khoá</b>, thông báo
         <b>gửi thật</b> và bản ghi tại đây ghi rõ “đã gửi thật”; chưa có khoá thì chỉ ghi hộp thư đi.</p>
@@ -377,7 +404,7 @@
   <section id="tab-credentials" class="tab-panel">
     <div class="card">
       <div class="dash-toolbar">
-        <h2>Kết nối &amp; khoá (credentials)</h2>
+        <h2>Kết nối &amp; khoá</h2>
         <button class="btn secondary small" id="credentialsRefresh" type="button">Tải lại</button>
       </div>
       <p class="muted">Lưu khoá kết nối của shop tại đây để quy trình dùng thật: <b>khoá API (header HTTP)</b>
@@ -402,9 +429,9 @@
         <p>Kéo trường dữ liệu như “Tổng tiền” vào vùng cuối báo cáo, đổi màu/cỡ chữ ở cột thuộc tính,
         PDF xem trước cập nhật ngay. Khối có điều kiện chỉ hiện khi đơn VIP/cần duyệt/có coupon.</p></div>
       <div><strong><span data-icon="link" data-icon-size="16"></span> Automation &amp; lịch sử</strong>
-        <p>Xuất bản workflow có bước <b>Nhận webhook</b> để nhận địa chỉ riêng cho hệ thống khác gửi dữ liệu,
-        hoặc bước <b>Chạy theo lịch</b> để tự chạy mỗi ngày. Mọi lần chạy thật xem lại ở tab <b>Lịch sử chạy</b>.
-        Lưu ý: bản demo miễn phí chỉ chạy lịch khi máy chủ đang thức.</p></div>
+        <p>Xuất bản quy trình có bước <b>Nhận webhook</b> để nhận địa chỉ riêng cho hệ thống khác gửi dữ liệu,
+        hoặc bước <b>Chạy theo lịch</b> để tự chạy mỗi ngày. Mọi lượt chạy thật xem lại ở mục <b>Lịch sử chạy</b>.
+        Lịch chạy theo giờ Việt Nam khi máy chủ đang hoạt động.</p></div>
       <div><strong><span data-icon="tag" data-icon-size="16"></span> Tính giá</strong>
         <p>Kéo thêm bước “Giảm giá tùy chỉnh”, đặt 10%, và xem tổng tiền thay đổi ngay kèm giải thích
         từng bước bằng tiếng Việt.</p></div>
@@ -468,10 +495,9 @@
         khách khác không thấy dữ liệu của bạn. Dữ liệu tự xoá sau 2 giờ không hoạt động.</span>
       <button id="authGuest" class="btn primary" type="button">Dùng thử ngay</button>
       <strong>Hoặc thử bằng tài khoản demo chung</strong>
-      <span>Quản trị shop demo: <code><!--email_off-->demo@muonroi.com<!--/email_off--></code> · <code>Demo@12345</code></span>
-      <button id="authDemo" class="btn secondary" type="button">Đăng nhập bằng tài khoản demo</button>
-      <span class="muted">Quản trị hệ thống (host): <code><!--email_off-->host@muonroi.com<!--/email_off--></code> · <code>Host@12345</code>
-        <button id="authHost" class="link-btn" type="button">Đăng nhập host</button></span>
+      <span>Một chạm vào shop demo mẫu để xem số liệu và quy trình có sẵn —
+        dữ liệu ở đây dùng chung, đừng nhập thông tin thật.</span>
+      <button id="authDemo" class="btn secondary" type="button">Vào tài khoản demo (một chạm)</button>
     </div>
     <form id="authForm">
       <label id="authNameRow" hidden>Tên hiển thị

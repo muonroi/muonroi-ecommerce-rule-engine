@@ -188,8 +188,31 @@ public sealed class SaasBatchTests(ApiFactory factory) : IClassFixture<ApiFactor
             "/api/billing/checkout", new { plan = "Pro" }, token);
         Assert.Equal(HttpStatusCode.OK, checkoutStatus);
         Assert.True(checkout.GetProperty("simulated").GetBoolean());
-        Assert.Equal(19m, checkout.GetProperty("invoice")
+        // Billing is VND end-to-end: Pro = 449.000đ/tháng, never $19.
+        Assert.Contains("449.000đ/tháng",
+            checkout.GetProperty("message").GetString());
+        Assert.DoesNotContain("$", checkout.GetProperty("message").GetString());
+        Assert.Equal(449_000m, checkout.GetProperty("invoice")
             .GetProperty("amount").GetDecimal());
+        Assert.Equal("VND", checkout.GetProperty("invoice")
+            .GetProperty("currency").GetString());
+
+        // Plan catalog: monthlyPriceVnd + currency VND, no USD field.
+        var (plansStatus, plans) = await SendAsync(
+            HttpMethod.Get, "/api/billing/plans", token: token);
+        Assert.Equal(HttpStatusCode.OK, plansStatus);
+        Assert.Equal("VND", plans.GetProperty("currency").GetString());
+        var byKey = plans.GetProperty("plans").EnumerateArray()
+            .ToDictionary(p => p.GetProperty("key").GetString()!);
+        Assert.Equal(0m, byKey["Free"].GetProperty("monthlyPriceVnd").GetDecimal());
+        Assert.Equal(449_000m, byKey["Pro"].GetProperty("monthlyPriceVnd").GetDecimal());
+        Assert.Equal(2_490_000m,
+            byKey["Enterprise"].GetProperty("monthlyPriceVnd").GetDecimal());
+        Assert.All(byKey.Values, p =>
+        {
+            Assert.Equal("VND", p.GetProperty("currency").GetString());
+            Assert.False(p.TryGetProperty("monthlyPriceUsd", out _));
+        });
 
         var (afterStatus, _) = await SendAsync(HttpMethod.Post, "/api/studio/workflows",
             new

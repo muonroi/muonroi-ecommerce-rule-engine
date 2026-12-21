@@ -144,7 +144,15 @@ public sealed class FreeModeLicenseGuard(Muonroi.Governance.License.LicenseState
     public bool IsFreeMode => true;
     public void EnsureValid(string actionType, string? actionName = null,
         string? payloadHash = null, string? correlationId = null) { }
-    public bool HasFeature(string featureName) => true;
+    // Permissive for OSS/unknown feature names (Free mode must not break
+    // pricing/PDF), but known commercial capabilities resolve against the
+    // real license state — otherwise e.g. Muonroi.SecurityTesting.
+    // Enterprise's security.runtime_audit gate would pass on a Free tier.
+    public bool HasFeature(string featureName) =>
+        Muonroi.Governance.Abstractions.License.LicenseCapabilityResolver
+            .ResolveCapabilityForRequest(featureName) is null ||
+        Muonroi.Governance.Abstractions.License.LicenseCapabilityResolver
+            .HasAccess(state, featureName);
     public void EnsureFeature(string featureName) { }
     public void RecordAction(Muonroi.Governance.License.LicenseActionContext context) { }
     public string GetChainToken() => string.Empty;

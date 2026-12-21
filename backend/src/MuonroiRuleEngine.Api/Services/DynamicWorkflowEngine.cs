@@ -61,7 +61,10 @@ public static class DynamicSchemas
 /// </summary>
 public sealed partial class DynamicWorkflowEngine(AppDbContext db, HttpNodeExecutor? httpExecutor = null,
     IDecisionTableExecutor? tableExecutor = null, StudioPdfRenderer? pdfRenderer = null,
-    CredentialVaultService? vault = null, INotificationSender? notificationSender = null)
+    CredentialVaultService? vault = null, INotificationSender? notificationSender = null,
+    RuntimeNodeExecutor? runtimeNodes = null, CepAbuseService? cep = null,
+    Muonroi.RuleEngine.DecisionTable.Stores.IDecisionTableStore? tableStore = null,
+    NotifyChannelService? notifyChannels = null)
 {
     public static readonly string[] GenericTypes =
     [
@@ -69,6 +72,8 @@ public sealed partial class DynamicWorkflowEngine(AppDbContext db, HttpNodeExecu
         "condition", "validation", "setField", "decisionTable", "discount",
         "approval", "createCoupon", "segment", "notification", "generatePdf", "end",
         "loop", "merge", "subWorkflow",
+        // Rule-depth nodes executed through building-block Runtime adapters / CEP.
+        "code", "feel", "liquid", "cepCheck",
         // pricing node types are also valid graph citizens
         "cart", "stock", "tier", "generatedDiscount", "coupon", "customDiscount",
         "shipping", "tax", "risk", "final", "pdfOutput"
@@ -302,7 +307,7 @@ public sealed partial class DynamicWorkflowEngine(AppDbContext db, HttpNodeExecu
                 decimal pct = (GetDecimal(current, "percent") ?? 10m) / 100m;
                 if (ctx.DryRun)
                 {
-                    effect = $"Sẽ tạo coupon {code} giảm {pct:P0}.";
+                    effect = $"Sẽ tạo coupon {code} giảm {VndMoney.Percent(pct)}.";
                 }
                 else
                 {
@@ -324,7 +329,7 @@ public sealed partial class DynamicWorkflowEngine(AppDbContext db, HttpNodeExecu
                         await db.SaveChangesAsync(ct);
                     }
                     effect = exists ? $"Coupon {code} đã tồn tại — giữ nguyên."
-                                    : $"Đã tạo coupon {code} giảm {pct:P0}.";
+                                    : $"Đã tạo coupon {code} giảm {VndMoney.Percent(pct)}.";
                 }
                 result.Actions.Add(effect);
                 break;
@@ -370,6 +375,77 @@ public sealed partial class DynamicWorkflowEngine(AppDbContext db, HttpNodeExecu
                 else result.Actions.Add(effect);
                 break;
             }
+            case "code":
+            case "feel":
+            case "liquid":
+            {
+                if (runtimeNodes is null)
+                {
+                    effect = "Bước này chưa sẵn sàng trên máy chủ này.";
+                    ok = false; status = "error"; stepError = effect;
+                    result.HasErrors = true; result.Failed = true;
+                    result.ErrorMessage = effect; stopRun = true;
+                    break;
+                }
+                RuntimeNodeExecutor.Outcome outcome = current.Type switch
+                {
+                    "code" => await runtimeNodes.RunCodeAsync(current.Id,
+                        GetString(current, "expression"),
+                        GetString(current, "outputFields"), record, ct),
+                    "feel" => await runtimeNodes.RunFeelAsync(current.Id,
+                        GetString(current, "expression"),
+                        GetString(current, "outputFields"), record, ct),
+                    _ => await runtimeNodes.RunLiquidAsync(current.Id,
+                        GetString(current, "template"),
+                        GetString(current, "outputField"), record, ct)
+                };
+                effect = outcome.Effect;
+                branch = outcome.Branch;
+                if (!outcome.Ok)
+                {
+                    ok = false; status = "error"; stepError = outcome.Error;
+                    result.HasErrors = true; result.Failed = true;
+                    result.ErrorMessage = outcome.Error; stopRun = true;
+                }
+                else
+                {
+                    // Mirror condition nodes: trace ok reflects the branch.
+                    ok = branch is null or "true";
+                    result.Actions.Add(effect);
+                }
+                break;
+            }
+            case "cepCheck":
+            {
+                if (cep is null)
+                {
+                    effect = "Bước chống lạm dụng (CEP) chưa sẵn sàng trên máy chủ này.";
+                    ok = false; status = "error"; stepError = effect;
+                    result.HasErrors = true; result.Failed = true;
+                    result.ErrorMessage = effect; stopRun = true;
+                    break;
+                }
+                string cepKind = GetString(current, "cepKind") ?? "coupon";
+                string customerField = GetString(current, "customerField") ?? "customerId";
+                string customerId = record.TryGetValue(customerField, out object? cv)
+                    && cv is not null ? cv.ToString()! : "anonymous";
+                string? couponCode = record.TryGetValue("couponCode", out object? cc)
+                    ? cc?.ToString() : null;
+                // Dry-run still records into the window (it is the demo's
+                // live abuse signal); the effect text says so explicitly.
+                CepAbuseService.Verdict verdict = cep.Record(
+                    ctx.TenantId, cepKind, customerId, couponCode);
+                record["cepCount"] = verdict.CountInWindow;
+                record["cepFlagged"] = verdict.Flagged;
+                record["cepWindowMinutes"] = verdict.WindowMinutes;
+                record["cepThreshold"] = verdict.Threshold;
+                branch = verdict.Flagged ? "true" : "false";
+                ok = verdict.Flagged;
+                effect = verdict.MessageVi +
+                    (ctx.DryRun ? " (Chạy thử vẫn ghi nhận vào cửa sổ CEP.)" : "");
+                result.Actions.Add(effect);
+                break;
+            }
             case "end":
                 effect = "Kết thúc quy trình.";
                 break;
@@ -401,12 +477,32 @@ public sealed partial class DynamicWorkflowEngine(AppDbContext db, HttpNodeExecu
             string msg = "Bảng quyết định chưa sẵn sàng trên máy chủ này.";
             return (msg, false, msg);
         }
-        DecisionTableRecord? tableRecord =
-            await db.DecisionTables.AsNoTracking()
-                .FirstOrDefaultAsync(t => t.TenantId == ctx.TenantId && t.TableId == tableId, ct)
-            ?? await db.DecisionTables.AsNoTracking()
-                .FirstOrDefaultAsync(t => t.TenantId == "default" && t.TableId == tableId, ct);
-        if (tableRecord is null)
+        // Table lookup goes through the building-block IDecisionTableStore
+        // (DB-backed + IMCacheService cache) when wired; ambient tenant is
+        // set so the store resolves tenant-first, default fallback.
+        DecisionTable? table;
+        string tableName;
+        if (tableStore is not null)
+        {
+            string? previousTenant = Muonroi.Tenancy.Core.TenantContext.CurrentTenantId;
+            Muonroi.Tenancy.Core.TenantContext.CurrentTenantId = ctx.TenantId;
+            try { table = await tableStore.GetByIdAsync(tableId, ct); }
+            finally { Muonroi.Tenancy.Core.TenantContext.CurrentTenantId = previousTenant; }
+            tableName = table?.Name ?? tableId;
+        }
+        else
+        {
+            DecisionTableRecord? tableRecord =
+                await db.DecisionTables.AsNoTracking()
+                    .FirstOrDefaultAsync(t => t.TenantId == ctx.TenantId && t.TableId == tableId, ct)
+                ?? await db.DecisionTables.AsNoTracking()
+                    .FirstOrDefaultAsync(t => t.TenantId == "default" && t.TableId == tableId, ct);
+            table = tableRecord is null ? null
+                : JsonSerializer.Deserialize<DecisionTable>(
+                    tableRecord.TableJson, SeedData.JsonOptions);
+            tableName = tableRecord?.Name ?? tableId;
+        }
+        if (table is null)
         {
             string msg = $"Không tìm thấy bảng quyết định '{tableId}'. " +
                          "Hãy kiểm tra lại bảng đã chọn trong bước này.";
@@ -414,9 +510,6 @@ public sealed partial class DynamicWorkflowEngine(AppDbContext db, HttpNodeExecu
         }
         try
         {
-            DecisionTable table = JsonSerializer.Deserialize<DecisionTable>(
-                    tableRecord.TableJson, SeedData.JsonOptions)
-                ?? throw new InvalidOperationException("Bảng quyết định bị hỏng dữ liệu.");
             var mapping = ParseInputMapping(GetString(node, "inputMapping"));
             var inputs = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase);
             foreach (DecisionTableColumn column in table.InputColumns)
@@ -425,29 +518,39 @@ public sealed partial class DynamicWorkflowEngine(AppDbContext db, HttpNodeExecu
                 record.TryGetValue(factName, out object? value);
                 inputs[column.Name] = NormalizeFactValue(value);
             }
-            DecisionTableExecutionResult exec =
-                await tableExecutor.ExecuteAsync(table, inputs, ct);
+            HitPolicy? policyOverride = Enum.TryParse<HitPolicy>(
+                GetString(node, "hitPolicy"), ignoreCase: true, out HitPolicy parsed)
+                ? parsed : null;
+            HitPolicyExecutor.Result exec = await new HitPolicyExecutor(tableExecutor)
+                .ExecuteAsync(table, inputs, policyOverride, ct);
             record["decisionTableMatched"] = exec.Matched;
             record["decisionTableRow"] = exec.MatchedRowIds.FirstOrDefault();
-            if (!exec.Matched || exec.Outputs.Count == 0)
-                return ($"Bảng quyết định '{tableRecord.Name}' không khớp dòng nào " +
+            record["decisionTableRows"] = string.Join(",", exec.MatchedRowIds);
+            record["decisionTablePolicy"] = exec.Policy.ToString();
+            if (!exec.Matched)
+                return ($"Bảng quyết định '{tableName}' không khớp dòng nào " +
                         "với dữ liệu hiện tại.", true, null);
             var written = new List<string>();
-            foreach (var rowOutput in exec.Outputs)
-                foreach ((string key, object? value) in rowOutput.Outputs)
-                {
-                    object? normalized = NormalizeFactValue(value);
-                    record[key] = normalized;
-                    string text = $"{key} = {FormatValue(normalized)}";
-                    if (!written.Contains(text)) written.Add(text);
-                }
-            string row = exec.MatchedRowIds.FirstOrDefault() ?? "-";
-            return ($"Bảng quyết định '{tableRecord.Name}' khớp dòng '{row}': " +
-                    $"{string.Join(", ", written)}.", true, null);
+            foreach ((string key, object? value) in exec.Outputs)
+            {
+                object? normalized = value is System.Collections.IEnumerable list
+                        and not string
+                    ? string.Join(", ", list.Cast<object?>().Select(FormatValue))
+                    : NormalizeFactValue(value);
+                record[key] = normalized;
+                written.Add($"{key} = {FormatValue(normalized)}");
+            }
+            string rowsText = string.Join(", ", exec.MatchedRowIds);
+            return ($"Bảng quyết định '{tableName}' ({HitPolicyExecutor.LabelVi(exec.Policy)}) " +
+                    $"khớp dòng '{rowsText}': {string.Join(", ", written)}.", true, null);
+        }
+        catch (HitPolicyExecutor.HitPolicyViolationException ex)
+        {
+            return (ex.Message, false, ex.Message);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            string msg = $"Bảng quyết định '{tableRecord.Name}' chạy lỗi: {ex.Message}";
+            string msg = $"Bảng quyết định '{tableName}' chạy lỗi: {ex.Message}";
             return (msg, false, msg);
         }
     }
@@ -475,12 +578,41 @@ public sealed partial class DynamicWorkflowEngine(AppDbContext db, HttpNodeExecu
                 ? em.ToString()! : (record.TryGetValue("name", out object? nm) ? nm?.ToString() ?? "" : "");
         string channelLabel = channel switch
         {
-            "email" => "email", "slack" => "Slack", "sms" => "SMS", "zalo" => "Zalo",
+            "email" => "email", "slack" => "Slack", "sms" => "SMS",
+            "zalo" => "Zalo OA", "telegram" => "Telegram",
             _ => channel
         };
         record["notificationChannel"] = channel;
         record["notificationSent"] = false;
         record["notificationOutbox"] = false;
+
+        if (channel is "zalo" or "telegram")
+        {
+            // Real send via the tenant vault key (telegram-bot/zalo-oa);
+            // NotifyChannelService records delivery + outbox itself and
+            // falls back honestly to outbox when no key is configured.
+            if (ctx.DryRun)
+                return ($"Sẽ gửi {channelLabel}: {body} (gửi thật nếu shop đã cấu hình khoá " +
+                        "ở mục Kênh thông báo/Kết nối & khoá, chưa có khoá thì ghi hộp thư đi; " +
+                        "chạy thử nên chưa gửi).", true, null);
+            if (notifyChannels is null)
+            {
+                await AddOutboxAsync(ctx, "notification", recipient,
+                    $"[{channel}] Thông báo", body, ct);
+                record["notificationOutbox"] = true;
+                return ($"Đã ghi hộp thư đi {channelLabel}: {body} (máy chủ chưa sẵn sàng gửi kênh này).",
+                    true, null);
+            }
+            NotifyChannelService.SendResult notifySent = await notifyChannels.SendAsync(
+                ctx.TenantId, channel, body, null, ct);
+            record["notificationSent"] = notifySent.Status == "sent";
+            record["notificationOutbox"] = notifySent.Status != "sent";
+            return notifySent.Status == "failed"
+                ? ($"{notifySent.Message} Nội dung: {body}", false, notifySent.Message)
+                : (notifySent.Status == "sent"
+                    ? $"Đã gửi thật qua {channelLabel}: {body}"
+                    : $"{notifySent.Message} Nội dung: {body}", true, null);
+        }
 
         if (channel is not ("email" or "slack"))
         {
@@ -683,8 +815,8 @@ public sealed partial class DynamicWorkflowEngine(AppDbContext db, HttpNodeExecu
                 ?? await db.Shops.AsNoTracking()
                     .FirstOrDefaultAsync(s => s.TenantId == "default", ct);
             var shopSettings = shop is null
-                ? new ShopSettings(ctx.TenantId, "Muonroi Store", "#0c6b6b", "USD",
-                    1000m, 0.40m, 60)
+                ? new ShopSettings(ctx.TenantId, "Muonroi Store", "#0c6b6b", "VND",
+                    VndMoney.HighValueThreshold, 0.40m, 60)
                 : new ShopSettings(shop.TenantId, shop.ShopName, shop.BrandColor,
                     shop.Currency, shop.HighValueThreshold, shop.MaxDiscountRate,
                     shop.ReviewRiskScoreThreshold);

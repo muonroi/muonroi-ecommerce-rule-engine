@@ -2,12 +2,13 @@
    Quản trị shop lưu khoá API (header HTTP) / email SMTP / Slack webhook;
    máy chủ mã hoá khi lưu và chỉ trả tên + loại + 4 ký tự cuối. Form tạo
    khoá đổi theo loại, ô bí mật có nút hiện/ẩn, mỗi khoá có nút Kiểm tra
-   (SMTP kết nối thật, Slack gửi tin nhắn thử thật) và Xoá. Sau khi
+   (SMTP kết nối thật, Slack gửi tin nhắn thử thật; khoá API header chỉ
+   kiểm tra định dạng — giao diện nói rõ là chưa chứng thực) và Xoá. Sau khi
    tạo/xoá, dropdown khoá trong panel bước workflow được tải lại.
    Chuỗi hiển thị tiếng Việt, icon SVG (icons.js), không emoji. */
 import { api, authToken, loadUiOptions } from './api.js';
 import { icon } from './icons.js';
-import { $, confirmDialog, esc, toast } from './util.js';
+import { $, confirmDialog, esc, fmtDateTime, toast } from './util.js';
 
 const TYPE_META = {
   'http-header': {label: 'Khoá API (header HTTP)', icon: 'key',
@@ -15,7 +16,11 @@ const TYPE_META = {
   'smtp': {label: 'Email SMTP', icon: 'mail',
     usedFor: 'Bước “Gửi thông báo” (kênh Email) và campaign sẽ gửi email thật qua máy chủ này.'},
   'slack-webhook': {label: 'Slack webhook', icon: 'send',
-    usedFor: 'Bước “Gửi thông báo” (kênh Slack) sẽ gửi tin nhắn thật vào kênh Slack.'}
+    usedFor: 'Bước “Gửi thông báo” (kênh Slack) sẽ gửi tin nhắn thật vào kênh Slack.'},
+  'telegram-bot': {label: 'Telegram bot', icon: 'send',
+    usedFor: 'Bước “Gửi thông báo” (kênh Telegram) và mục Kênh thông báo ở Hộp thư đi sẽ gửi thật qua bot này.'},
+  'zalo-oa': {label: 'Zalo OA', icon: 'send',
+    usedFor: 'Bước “Gửi thông báo” (kênh Zalo) và mục Kênh thông báo ở Hộp thư đi sẽ gửi thật qua OA này.'}
 };
 
 let items = [];
@@ -63,6 +68,18 @@ function formFieldsHtml() {
       <div class="hint">Người nhận sẽ thấy email đến từ địa chỉ này.</div></div>
     <div class="field"><label for="credSmtpFromName">Tên người gửi (tuỳ chọn)</label>
       <input id="credSmtpFromName" placeholder="vd Muonroi Store" autocomplete="off"/></div>`;
+  if (formType === 'telegram-bot') return `
+    ${secretField('credTelegramToken', 'Bot token', 'vd 123456789:AAE…',
+      'Lấy từ @BotFather trên Telegram (/newbot). Token không hiện lại sau khi lưu.')}
+    <div class="field"><label for="credTelegramChat">Chat ID người nhận</label>
+      <input id="credTelegramChat" placeholder="vd 123456789 hoặc -100…" autocomplete="off"/>
+      <div class="hint">Người nhận phải nhắn /start cho bot trước. Hướng dẫn từng bước ở mục Kênh thông báo (Hộp thư đi).</div></div>`;
+  if (formType === 'zalo-oa') return `
+    ${secretField('credZaloToken', 'Access token Zalo OA', 'Dán access token của OA',
+      'Lấy tại developers.zalo.me. Lưu ý access token hết hạn sau khoảng 1 giờ, cần refresh token để gia hạn.')}
+    <div class="field"><label for="credZaloUser">User ID người nhận</label>
+      <input id="credZaloUser" placeholder="User ID trên Zalo OA" autocomplete="off"/>
+      <div class="hint">Người nhận phải từng nhắn tin/Quan tâm OA. Hướng dẫn từng bước ở mục Kênh thông báo (Hộp thư đi).</div></div>`;
   return `
     ${secretField('credSlackUrl', 'Địa chỉ Slack webhook',
       'https://hooks.slack.com/services/…',
@@ -82,7 +99,7 @@ function listHtml() {
       <td><strong>${icon(meta.icon, 15)} ${esc(c.name)}</strong>
         <br/><span class="muted">••••${esc(c.last4 || '')}</span></td>
       <td>${esc(meta.label)}<br/><span class="muted">${esc(meta.usedFor)}</span></td>
-      <td>${c.createdAt ? esc(new Date(c.createdAt).toLocaleString('vi-VN')) : '—'}
+      <td>${c.createdAt ? esc(fmtDateTime(c.createdAt)) : '—'}
         <br/><span class="muted">${esc(c.createdByEmail || '')}</span></td>
       <td><div class="admin-actions">
         <button class="btn small secondary" type="button" data-cred-test="${c.id}">
@@ -90,8 +107,8 @@ function listHtml() {
         <button class="btn small secondary" type="button" data-cred-delete="${c.id}"
           data-cred-name="${esc(c.name)}">${icon('trash', 14)} Xoá</button>
       </div>
-      ${test ? `<div class="hint" role="status">${test.ok ? icon('checkCircle', 14) : icon('alert', 14)}
-        ${esc(test.message)}</div>` : ''}</td></tr>`;
+      ${test ? `<div class="hint" role="status">${test.ok && test.verified ? icon('checkCircle', 14) : icon('alert', 14)}
+        ${test.ok && !test.verified ? '<strong>Chỉ kiểm tra định dạng — chưa chứng thực kết nối thật.</strong> ' : ''}${esc(test.message)}</div>` : ''}</td></tr>`;
   }).join('');
   return `<div class="table-wrap"><table class="admin-table">
     <tr><th>Tên khoá</th><th>Loại &amp; dùng ở đâu</th><th>Ngày tạo</th><th>Thao tác</th></tr>
@@ -120,7 +137,7 @@ function render() {
         <div class="field"><label for="credName">Tên gợi nhớ</label>
           <input id="credName" required maxlength="80"
             placeholder="vd ${formType === 'smtp' ? 'Email shop (Gmail)' : formType === 'slack-webhook' ? 'Slack đội vận hành' : 'Khoá CRM'}"/>
-          <div class="hint">Tên này hiện trong dropdown chọn khoá của bước workflow.</div></div>
+          <div class="hint">Tên này hiện trong danh sách chọn khoá của bước quy trình.</div></div>
         ${formFieldsHtml()}
       </div>
       <button class="btn primary" type="submit">${icon('lock', 15)} Lưu khoá (mã hoá)</button>
@@ -157,6 +174,10 @@ function collectValues() {
     return {host: val('credSmtpHost'), port: val('credSmtpPort') || '587',
       username: val('credSmtpUser'), password: $('credSmtpPass')?.value || '',
       fromAddress: val('credSmtpFrom'), fromName: val('credSmtpFromName')};
+  if (formType === 'telegram-bot')
+    return {botToken: val('credTelegramToken'), targetId: val('credTelegramChat')};
+  if (formType === 'zalo-oa')
+    return {accessToken: val('credZaloToken'), targetId: val('credZaloUser')};
   return {webhookUrl: val('credSlackUrl')};
 }
 
@@ -173,7 +194,8 @@ async function createCredential(e) {
     const created = await api('/api/studio/credentials', {method: 'POST',
       body: JSON.stringify({name, type: formType, values: collectValues()})});
     toast(`Đã lưu khoá “${created.name}” (••••${created.last4}). ` +
-      'Bấm Kiểm tra để chắc chắn kết nối được, rồi chọn khoá này trong bước workflow.');
+      'Bấm Kiểm tra (SMTP/Slack sẽ thử kết nối thật; khoá API header chỉ kiểm tra định dạng), ' +
+      'rồi chọn khoá này trong bước quy trình.');
     await loadCredentials();
     await refreshOptions();
   } catch (err) {
@@ -183,14 +205,22 @@ async function createCredential(e) {
 
 async function testCredential(id, btn) {
   if (btn) btn.disabled = true;
-  testResults[id] = {ok: true, message: 'Đang kiểm tra kết nối…'};
+  testResults[id] = {ok: false, verified: false, message: 'Đang kiểm tra…'};
   render();
   try {
     const result = await api(`/api/studio/credentials/${id}/test`, {method: 'POST', body: '{}'});
-    testResults[id] = {ok: !!result.ok, message: result.message || ''};
-    toast(result.message || (result.ok ? 'Kết nối thành công.' : 'Kết nối thất bại.'), 7000);
+    // verified = a live system accepted the credential (SMTP connected /
+    // Slack received the test message). http-header tests are format-only:
+    // ok but NOT verified, and the UI says so instead of "hợp lệ".
+    testResults[id] = {ok: !!result.ok, verified: !!result.verified,
+      checkKind: result.checkKind || null, message: result.message || ''};
+    toast(result.message || (result.verified
+      ? 'Kết nối thật thành công.'
+      : result.ok ? 'Chỉ mới kiểm tra định dạng — chưa chứng thực kết nối thật.'
+      : 'Kiểm tra thất bại.'), 8000);
   } catch (err) {
-    testResults[id] = {ok: false, message: errorText(err, 'Chưa kiểm tra được kết nối.')};
+    testResults[id] = {ok: false, verified: false,
+      message: errorText(err, 'Chưa kiểm tra được kết nối.')};
     toast(testResults[id].message, 7000);
   }
   render();
@@ -199,7 +229,7 @@ async function testCredential(id, btn) {
 async function deleteCredential(id, name) {
   const ok = await confirmDialog({
     title: `Xoá khoá kết nối “${name}”?`,
-    message: 'Bước workflow đang chọn khoá này sẽ báo lỗi khi chạy, và thông báo/campaign ' +
+    message: 'Bước quy trình đang chọn khoá này sẽ báo lỗi khi chạy, và thông báo/campaign ' +
       'sẽ quay về ghi hộp thư đi. Hành động này không hoàn tác được.',
     confirmLabel: 'Xoá khoá', danger: true});
   if (!ok) return;
@@ -221,9 +251,12 @@ export async function loadCredentials() {
     body.innerHTML = `<div class="locked-panel">
       <strong>Đăng nhập để quản lý khoá kết nối</strong>
       <p class="muted">Khoá API/SMTP/Slack thuộc về shop của bạn và chỉ quản trị shop xem được
-        (chỉ tên + 4 ký tự cuối). Thử ngay bằng tài khoản demo (quản trị shop demo).</p>
-      <button class="btn primary" data-cred-login-demo type="button">Đăng nhập bằng tài khoản demo</button>
+        (chỉ tên + 4 ký tự cuối). Bấm Dùng thử ngay để có shop riêng, hoặc vào tài khoản demo chung.</p>
+      <button class="btn primary" data-cred-guest type="button">Dùng thử ngay</button>
+      <button class="btn secondary" data-cred-login-demo type="button">Vào tài khoản demo</button>
     </div>`;
+    body.querySelector('[data-cred-guest]')?.addEventListener('click', () =>
+      document.querySelector('#authArea [data-guest-login]')?.click());
     body.querySelector('[data-cred-login-demo]')?.addEventListener('click', () => {
       document.querySelector('#loginBtn')?.click();
       setTimeout(() => $('authDemo')?.click(), 50);

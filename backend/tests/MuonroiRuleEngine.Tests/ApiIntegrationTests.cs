@@ -14,6 +14,8 @@ public sealed class ApiFactory : WebApplicationFactory<Program>
     {
         builder.UseSetting("ConnectionStrings:AppDb", $"Data Source={_dbPath}");
         builder.UseSetting("Schedule:Enabled", "false");
+        builder.UseSetting("RuleStore:RootPath",
+            Path.Combine(Path.GetTempPath(), $"muonroi-rulesets-{Guid.NewGuid():N}"));
         builder.UseEnvironment("Development");
     }
     protected override void Dispose(bool disposing)
@@ -31,7 +33,7 @@ public sealed class ApiIntegrationTests(ApiFactory factory) : IClassFixture<ApiF
     {
         tenantId = "default",
         customer = new { id = "c1", name = "An Nguyen", tier = "vip", loyaltyYears = 6 },
-        items = new[] { new { sku = "SKU1", name = "Laptop", category = "electronics", unitPrice = 600m, quantity = 1, stock = 5 } },
+        items = new[] { new { sku = "SKU1", name = "Laptop", category = "electronics", unitPrice = 600_000m, quantity = 1, stock = 5 } },
         couponCode = "WELCOME10", region = "VN-HCM", country = "VN"
     };
 
@@ -49,7 +51,7 @@ public sealed class ApiIntegrationTests(ApiFactory factory) : IClassFixture<ApiF
         Assert.Equal(HttpStatusCode.OK, res.StatusCode);
         Assert.Equal("text/html", res.Content.Headers.ContentType?.MediaType);
         string html = await res.Content.ReadAsStringAsync();
-        Assert.Contains("Muonroi E-commerce Pricing Rule Engine", html);
+        Assert.Contains("Muonroi Studio — Quy tắc tính giá", html);
     }
 
     [Fact]
@@ -65,17 +67,68 @@ public sealed class ApiIntegrationTests(ApiFactory factory) : IClassFixture<ApiF
     }
 
     [Fact]
-    public async Task Quote_VipOrder_ApprovesWithExpectedTotal()
+    public async Task Quote_VipOrder_ReviewsAtVndThresholdWithExpectedTotal()
     {
+        // Sample order 600.000đ crosses the 500.000đ manual-review
+        // threshold (pre-discount subtotal), even though discounts bring
+        // the payable total to 432.000đ.
         HttpResponseMessage res = await _client.PostAsJsonAsync("/api/pricing/quote", VipOrder());
         Assert.Equal(HttpStatusCode.OK, res.StatusCode);
         JsonElement body = await res.Content.ReadFromJsonAsync<JsonElement>();
-        Assert.Equal("approve", body.GetProperty("decision").GetString());
-        Assert.Equal(432.00m, body.GetProperty("grandTotal").GetDecimal());
+        Assert.Equal("review", body.GetProperty("decision").GetString());
+        Assert.Equal("VND", body.GetProperty("currency").GetString());
+        Assert.Equal(432_000m, body.GetProperty("grandTotal").GetDecimal());
+        Assert.Equal(50_000m, body.GetProperty("couponDiscountAmount").GetDecimal());
+        string reasons = string.Join("\n", body.GetProperty("reasons")
+            .EnumerateArray().Select(r => r.GetString()));
+        Assert.Contains("600.000đ", reasons);
+        Assert.Contains("500.000đ", reasons);
+        Assert.DoesNotContain("USD", reasons);
+        Assert.DoesNotContain("row ", reasons);
         Assert.Equal(0.25m, body.GetProperty("totalDiscountRate").GetDecimal());
         Assert.Equal(10, body.GetProperty("trace").GetArrayLength());
         Assert.All(body.GetProperty("trace").EnumerateArray(),
             t => Assert.True(t.GetProperty("isSuccess").GetBoolean()));
+    }
+
+    [Fact]
+    public async Task Quote_UnitPriceAboveOneMillionVnd_AcceptedWholeDong()
+    {
+        // QA M2/M3: VND unit prices routinely exceed 1.000.000đ (cap is now
+        // 1 tỷ) and every money field is whole đồng, never decimals.
+        var order = new
+        {
+            tenantId = "default",
+            customer = new { id = "c-big", name = "Big", tier = "vip", loyaltyYears = 6 },
+            items = new[] { new { sku = "SKU-BIG", name = "Xe máy", category = "general", unitPrice = 25_999_999m, quantity = 1, stock = 2 } },
+            couponCode = "WELCOME10", region = "VN-HCM", country = "VN"
+        };
+        HttpResponseMessage res = await _client.PostAsJsonAsync("/api/pricing/quote", order);
+        Assert.Equal(HttpStatusCode.OK, res.StatusCode);
+        JsonElement body = await res.Content.ReadFromJsonAsync<JsonElement>();
+        foreach (string field in new[]
+                 { "subtotal", "discountAmount", "couponDiscountAmount", "merchandiseTotal",
+                   "shippingFee", "taxAmount", "grandTotal" })
+        {
+            decimal value = body.GetProperty(field).GetDecimal();
+            Assert.True(value == decimal.Truncate(value), $"{field}={value} must be whole đồng");
+        }
+    }
+
+    [Fact]
+    public async Task Quote_UnitPriceAboveOneBillionVnd_VietnameseValidationError()
+    {
+        var order = new
+        {
+            tenantId = "default",
+            customer = new { id = "c-huge", name = "Huge", tier = "standard" },
+            items = new[] { new { sku = "SKU-HUGE", name = "Nhà", category = "general", unitPrice = 2_000_000_000m, quantity = 1, stock = 1 } },
+            region = "VN-HCM", country = "VN"
+        };
+        HttpResponseMessage res = await _client.PostAsJsonAsync("/api/pricing/quote", order);
+        Assert.Equal(HttpStatusCode.BadRequest, res.StatusCode);
+        string body = await res.Content.ReadAsStringAsync();
+        Assert.Contains("Đơn giá phải từ 0 đến 1.000.000.000đ", body);
     }
 
     [Fact]
@@ -85,7 +138,7 @@ public sealed class ApiIntegrationTests(ApiFactory factory) : IClassFixture<ApiF
         {
             tenantId = "default",
             customer = new { id = "c2", name = "Binh", tier = "standard" },
-            items = new[] { new { sku = "SKU9", name = "Phone", category = "electronics", unitPrice = 300m, quantity = 2, stock = 1 } },
+            items = new[] { new { sku = "SKU9", name = "Phone", category = "electronics", unitPrice = 300_000m, quantity = 2, stock = 1 } },
             region = "VN-HN", country = "VN"
         };
         JsonElement body = await (await _client.PostAsJsonAsync("/api/orders/evaluate", order))
@@ -104,7 +157,7 @@ public sealed class ApiIntegrationTests(ApiFactory factory) : IClassFixture<ApiF
                 id = "c3", name = "Risky", tier = "standard",
                 ordersLastHour = 12, failedPayments24h = 4, couponUses24h = 9
             },
-            items = new[] { new { sku = "SKU2", name = "Watch", category = "fashion", unitPrice = 800m, quantity = 1, stock = 3 } },
+            items = new[] { new { sku = "SKU2", name = "Watch", category = "fashion", unitPrice = 800_000m, quantity = 1, stock = 3 } },
             couponCode = "SALE20", region = "INTL", country = "US"
         };
         JsonElement body = await (await _client.PostAsJsonAsync("/api/orders/evaluate", order))

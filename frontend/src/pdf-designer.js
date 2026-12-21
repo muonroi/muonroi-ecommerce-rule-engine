@@ -230,8 +230,8 @@ export function pdfSampleRequest() {
       tier: mode === 'vip' ? 'vip' : 'standard', loyaltyYears: mode === 'vip' ? 6 : 0,
       isFirstOrder:false, ordersLastHour: mode === 'review' ? 12 : 0,
       failedPayments24h: mode === 'review' ? 4 : 0, couponUses24h: mode === 'review' ? 9 : 0},
-    items:[{sku:'SKU1', name:'Laptop Pro 14', category:'electronics', unitPrice:600, quantity:1, stock:5},
-           {sku:'SKU7', name:'Chuột không dây', category:'electronics', unitPrice:25, quantity:2, stock:100}],
+    items:[{sku:'SKU1', name:'Laptop Pro 14', category:'electronics', unitPrice:600000, quantity:1, stock:5},
+           {sku:'SKU7', name:'Chuột không dây', category:'electronics', unitPrice:250000, quantity:2, stock:100}],
     couponCode: mode === 'vip' ? 'WELCOME10' : null,
     region:'VN-HCM', country:'VN', isCampaignPeriod:false, paymentMethod:'card'
   };

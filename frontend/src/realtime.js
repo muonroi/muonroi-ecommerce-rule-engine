@@ -105,7 +105,7 @@ export async function initRealtime() {
       `${ok ? 'chạy xong thành công' : 'chạy xong: ' + esc(event.status)} ` +
       `(${Math.round(event.durationMs)} ms).</strong>` +
       (event.error ? ` <span class="muted">${esc(event.error)}</span>` : '') +
-      ` <span class="muted">Xem chi tiết ở tab Lịch sử chạy.</span>`);
+      ` <span class="muted">Xem chi tiết ở mục Lịch sử chạy.</span>`);
     toast(ok ? `Workflow “${event.workflowName}” đã chạy xong thành công.`
              : `Workflow “${event.workflowName}” chạy xong với trạng thái ${event.status}.`);
   });

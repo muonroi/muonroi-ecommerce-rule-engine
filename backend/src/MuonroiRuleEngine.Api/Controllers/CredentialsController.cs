@@ -149,9 +149,12 @@ public sealed class CredentialsController(
         return Ok(new { deleted = true, id, name = credential.Name });
     }
 
-    /// <summary>Test a credential: SMTP connects, Slack sends a real test
-    /// message, http-header validates decryptability/format. The result
-    /// never contains secret values.</summary>
+    /// <summary>Test a credential: SMTP really connects, Slack really
+    /// receives a test message, http-header only validates
+    /// decryptability/format (nothing is called, so a wrong key still
+    /// passes). The response says which kind of check ran
+    /// (checkKind/verified) so the UI never presents a format check as a
+    /// verified connection. The result never contains secret values.</summary>
     [HttpPost("{id:int}/test")]
     public async Task<IActionResult> Test(
         int id, [FromQuery] string? tenantId = null, CancellationToken ct = default)
@@ -169,18 +172,32 @@ public sealed class CredentialsController(
                 "Hãy xoá và tạo lại khoá kết nối.")
             : await sender.TestAsync(tenant, credential, values, ct);
         Audit(user!, "credential.test", credential,
-            $"Kiểm tra khoá “{credential.Name}”: {(result.Success ? "thành công" : "thất bại")}");
+            $"Kiểm tra khoá “{credential.Name}” ({result.CheckKind ?? "unknown"}): " +
+            (result.Success ? "thành công" : "thất bại"));
         await db.SaveChangesAsync(ct);
         string message = result.Success
             ? credential.Type switch
             {
                 CredentialVaultService.TypeSmtp =>
-                    $"Kết nối SMTP “{credential.Name}” thành công. Bước thông báo/campaign sẽ gửi email thật qua khoá này.",
+                    $"Đã kết nối thật tới máy chủ SMTP của “{credential.Name}”. Bước thông báo/campaign sẽ gửi email thật qua khoá này.",
                 CredentialVaultService.TypeSlackWebhook =>
-                    $"Đã gửi tin nhắn kiểm tra tới Slack qua “{credential.Name}”. Hãy mở kênh Slack để xem.",
-                _ => $"Khoá “{credential.Name}” hợp lệ và sẵn sàng gắn vào bước gọi API (HTTP)."
+                    $"Đã gửi tin nhắn kiểm tra thật tới Slack qua “{credential.Name}”. Hãy mở kênh Slack để xem.",
+                CredentialVaultService.TypeTelegramBot or CredentialVaultService.TypeZaloOa =>
+                    $"Khoá “{credential.Name}” chỉ mới qua kiểm tra định dạng — chưa gửi thử nên chưa chứng thực " +
+                    "được khoá đúng hay sai. Bấm Gửi thử ở mục Kênh thông báo (Hộp thư đi) để kiểm tra thật.",
+                _ => $"Khoá “{credential.Name}” chỉ mới qua kiểm tra định dạng (giải mã được, đúng dạng header) — " +
+                     "chưa gọi thử tới API đích nên chưa chứng thực được khoá đúng hay sai. " +
+                     "Khoá chỉ được chứng thực khi bước “Gọi API bên ngoài (HTTP)” chạy thật."
             }
             : result.Error ?? "Kiểm tra kết nối thất bại.";
-        return Ok(new { ok = result.Success, message, id = credential.Id, name = credential.Name });
+        return Ok(new
+        {
+            ok = result.Success,
+            // verified = a live system accepted the credential just now.
+            // http-header format checks are ok-but-not-verified.
+            verified = result.Verified,
+            checkKind = result.CheckKind,
+            message, id = credential.Id, name = credential.Name
+        });
     }
 }

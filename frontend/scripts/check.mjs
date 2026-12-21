@@ -123,4 +123,75 @@ if (!findCycleNode(bodyCycle)) {
   failed = true;
   console.error('CYCLE: a cycle inside a loop body must be reported');
 }
+// Regression (P0 UX): no printed demo/host credentials, embed nav contract,
+// readable canvas zoom floor, VND money, no stale Render/sleep wording.
+const embed = readFileSync(join(frontendDir, 'src', 'embed.js'), 'utf8');
+const util = readFileSync(join(frontendDir, 'src', 'util.js'), 'utf8');
+const editor = readFileSync(join(frontendDir, 'src', 'workflow-editor.js'), 'utf8');
+const index = readFileSync(join(frontendDir, 'src', 'index.html'), 'utf8');
+for (const [name, text] of [['studio.html', html], ['index.html', index]])
+  for (const secret of ['Demo@12345', 'Host@12345', 'host@muonroi.com'])
+    if (text.includes(secret)) {
+      failed = true;
+      console.error(`PRINTED CREDENTIAL ${secret} must not appear in ${name}`);
+    }
+if (!embed.includes("'muonroi-nav'") || !embed.includes('TAB_KEYS')) {
+  failed = true;
+  console.error('EMBED: postMessage muonroi-nav contract missing from embed.js');
+}
+if (!editor.includes('MIN_READABLE_ZOOM = 0.7')) {
+  failed = true;
+  console.error('CANVAS: readable zoom floor 0.7 missing from workflow-editor.js');
+}
+if (!util.includes("currency: 'VND'") || !util.includes('Asia/Ho_Chi_Minh')
+    || !util.includes('449000') || !util.includes('2490000')) {
+  failed = true;
+  console.error('FORMAT: VND money / Asia/Ho_Chi_Minh time / plan prices missing from util.js');
+}
+for (const stale of ['Render →', 'máy chủ ngủ', 'máy chủ đang thức'])
+  if (html.includes(stale) || index.includes(stale)) {
+    failed = true;
+    console.error(`STALE WORDING "${stale}" must not appear in studio/index html`);
+  }
+
+// Regression (P1 security/credibility): no dead /swagger link (Swagger is
+// Development-only; /api-docs.html is the public docs), no real-looking
+// webhook-secret placeholder, JSON view masks secrets, ApiKey probe and
+// credential test stay honest (format-only is not "verified").
+const apiJs = readFileSync(join(frontendDir, 'src', 'api.js'), 'utf8');
+const credentialsJs = readFileSync(join(frontendDir, 'src', 'credentials.js'), 'utf8');
+const apiDocs = readFileSync(join(frontendDir, 'src', 'api-docs.html'), 'utf8');
+for (const [name, text] of [['studio.html', html], ['index.html', index]])
+  if (text.includes('href="/swagger"')) {
+    failed = true;
+    console.error(`DEAD SWAGGER LINK in ${name}: link /api-docs.html instead`);
+  }
+if (!html.includes('/api-docs.html') || !index.includes('/api-docs.html')
+    || !apiDocs.includes('X-Muonroi-Signature')) {
+  failed = true;
+  console.error('API DOCS: studio/index must link /api-docs.html with webhook signing docs');
+}
+for (const file of readdirSync(join(frontendDir, 'src'))) {
+  const text = readFileSync(join(frontendDir, 'src', file), 'utf8');
+  if (text.includes('whsec_')) {
+    failed = true;
+    console.error(`REAL-LOOKING SECRET PLACEHOLDER whsec_ in src/${file}`);
+  }
+}
+if (!editor.includes('maskGraphSecrets(S.graph)')
+    || !utils.includes('export const SECRET_MASK')
+    || !utils.includes('webhookAuthHeaders')) {
+  failed = true;
+  console.error('SECRET MASKING: JSON view must mask secrets; webhook test must sign HMAC');
+}
+if (!apiJs.includes('/api/studio/api-key/status')
+    || apiJs.includes('Khoá hợp lệ (hoặc')) {
+  failed = true;
+  console.error('APIKEY PROBE: must use the honest configured/valid probe');
+}
+if (!credentialsJs.includes('result.verified')
+    || !credentialsJs.includes('Chỉ kiểm tra định dạng')) {
+  failed = true;
+  console.error('CREDENTIAL TEST: format-only result must not read as verified');
+}
 process.exit(failed ? 1 : 0);

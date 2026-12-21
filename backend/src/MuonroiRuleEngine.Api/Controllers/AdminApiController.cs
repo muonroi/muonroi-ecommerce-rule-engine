@@ -1,9 +1,11 @@
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using System.ComponentModel.DataAnnotations;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using Muonroi.Governance.License;
 using MuonroiRuleEngine.Api.Data;
+using MuonroiRuleEngine.Api.Domain;
 using MuonroiRuleEngine.Api.Services;
 
 namespace MuonroiRuleEngine.Api.Controllers;
@@ -67,6 +69,10 @@ public sealed partial class AdminApiController(
     {
         tenantId = s.TenantId, shopName = s.ShopName, currency = s.Currency,
         edition = BillingService.PlanFor(s.Edition).Key,
+        plan = BillingService.PlanFor(s.Edition).Key,
+        planLabelVi = BillingService.PlanLabelVi(
+            s.Edition, s.SubscriptionStatus, s.IsDemoSession),
+        isTrial = BillingService.IsTrial(s.SubscriptionStatus, s.IsDemoSession),
         subscriptionStatus = s.SubscriptionStatus,
         subscriptionEndsAt = s.SubscriptionEndsAt, isActive = s.IsActive,
         isDemoSession = s.IsDemoSession, demoExpiresAt = s.DemoExpiresAt,
@@ -139,7 +145,10 @@ public sealed partial class AdminApiController(
             ? TemporaryPassword.Generate() : null;
         var shop = new Shop
         {
-            TenantId = tenantId, ShopName = shopName, Edition = edition, IsActive = true
+            TenantId = tenantId, ShopName = shopName, Edition = edition,
+            IsActive = true,
+            // New shops start on Vietnamese đồng scale.
+            Currency = "VND", HighValueThreshold = VndMoney.HighValueThreshold
         };
         var admin = new AppUser
         {
@@ -284,6 +293,7 @@ public sealed partial class AdminApiController(
             return BadRequest(new { error = "Mật khẩu cần ít nhất 8 ký tự." });
         if (await db.Users.AnyAsync(u => u.Email == email, ct))
             return Conflict(new { error = "Email này đã có tài khoản." });
+        using IDisposable quotaLock = await QuotaGate.AcquireAsync(ct);
         BillingService.QuotaCheck quota = await billing.CheckAsync(tenantId, "user", ct);
         if (!quota.Allowed)
             return StatusCode(StatusCodes.Status403Forbidden, new { error = quota.ErrorVi });
@@ -509,7 +519,7 @@ public sealed partial class AdminApiController(
     /// tenant admin only own tenant.</summary>
     [HttpGet("audit")]
     public async Task<IActionResult> AuditTrail(
-        [FromQuery] string? tenantId, [FromQuery] int take = 50, CancellationToken ct = default)
+        [FromQuery] string? tenantId, [FromQuery][Range(1, 200)] int take = 50, CancellationToken ct = default)
     {
         var (actor, error) = await RequireAsync(Permissions.UsersManage,
             "Bạn chưa có quyền xem nhật ký quản trị (users.manage).", ct);
@@ -682,18 +692,28 @@ public sealed partial class AdminApiController(
         bool allTenants = user.IsHostAdmin;
         DateTime weekAgo = DateTime.UtcNow.AddDays(-7);
         Shop? shop = await db.Shops.FirstOrDefaultAsync(s => s.TenantId == tenant, ct);
-        // Host-assigned edition wins; Free shops fall back to the license tier
-        // (startup no longer overwrites shop editions).
-        string edition = shop is { Edition: not "Free" }
-            ? shop.Edition : license.TrustedTier.ToString();
+        // Plan/edition is the subscription plan ONLY (guest trial = Free).
+        // It must never fall back to the server license tier (Enterprise),
+        // which contradicted the Free billing plan; the license tier is
+        // reported separately below with its own label.
+        string edition = BillingService.PlanFor(shop?.Edition).Key;
+        bool isTrial = BillingService.IsTrial(
+            shop?.SubscriptionStatus, shop?.IsDemoSession ?? false);
         return Ok(new
         {
             tenantId = tenant,
             shopName = shop?.ShopName,
             edition,
+            plan = edition,
+            planLabelVi = BillingService.PlanLabelVi(
+                edition, shop?.SubscriptionStatus, shop?.IsDemoSession ?? false),
+            isTrial,
+            isDemoSession = shop?.IsDemoSession ?? false,
+            currency = shop?.Currency,
             subscriptionStatus = shop?.SubscriptionStatus,
             isActive = shop?.IsActive ?? true,
             licenseTier = license.TrustedTier.ToString(),
+            licenseTierLabelVi = $"Giấy phép máy chủ: {license.TrustedTier}",
             licenseValid = license.IsValid,
             role = user.Role,
             isHostAdmin = user.IsHostAdmin,

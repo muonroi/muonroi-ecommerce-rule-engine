@@ -115,8 +115,13 @@ public sealed class UiActivationTokenService
             tenant = tenantId,
             role,
             permissions = permissions ?? Permissions.For(role, isHostAdmin: false),
-            edition = edition ?? tier,
+            // edition = subscription plan (guest trial stays Free even on
+            // an Enterprise-licensed server); tier/licenseTier = the
+            // server license, a separate concept with its own label.
+            edition = Permissions.NormalizeEdition(edition) ?? "Free",
+            plan = Permissions.NormalizeEdition(edition) ?? "Free",
             tier,
+            licenseTier = tier,
             features,
             scope,
             iat = now.ToUnixTimeSeconds(),

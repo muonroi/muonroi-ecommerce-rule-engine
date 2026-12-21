@@ -127,7 +127,10 @@ public sealed class CredentialVaultService(AppDbContext db, VaultCrypto crypto)
     public const string TypeHttpHeader = "http-header";
     public const string TypeSmtp = "smtp";
     public const string TypeSlackWebhook = "slack-webhook";
-    public static readonly string[] Types = [TypeHttpHeader, TypeSmtp, TypeSlackWebhook];
+    public const string TypeTelegramBot = "telegram-bot";
+    public const string TypeZaloOa = "zalo-oa";
+    public static readonly string[] Types =
+        [TypeHttpHeader, TypeSmtp, TypeSlackWebhook, TypeTelegramBot, TypeZaloOa];
 
     public bool KeyConfigured => crypto.KeyConfigured;
 
@@ -136,6 +139,8 @@ public sealed class CredentialVaultService(AppDbContext db, VaultCrypto crypto)
         TypeHttpHeader => "Khoá API (header HTTP)",
         TypeSmtp => "Email SMTP",
         TypeSlackWebhook => "Slack webhook",
+        TypeTelegramBot => "Telegram bot",
+        TypeZaloOa => "Zalo OA",
         _ => type
     };
 
@@ -146,6 +151,8 @@ public sealed class CredentialVaultService(AppDbContext db, VaultCrypto crypto)
             TypeHttpHeader => values.GetValueOrDefault("headerValue") ?? "",
             TypeSmtp => values.GetValueOrDefault("password") ?? "",
             TypeSlackWebhook => values.GetValueOrDefault("webhookUrl") ?? "",
+            TypeTelegramBot => values.GetValueOrDefault("botToken") ?? "",
+            TypeZaloOa => values.GetValueOrDefault("accessToken") ?? "",
             _ => values.Values.FirstOrDefault() ?? ""
         };
 
@@ -208,6 +215,24 @@ public sealed class CredentialVaultService(AppDbContext db, VaultCrypto crypto)
                 values["webhookUrl"] = url;
                 return null;
             }
+            case TypeTelegramBot:
+            case TypeZaloOa:
+            {
+                bool telegram = type == TypeTelegramBot;
+                string secret = Get(telegram ? "botToken" : "accessToken");
+                if (secret.Length < 8)
+                    return telegram
+                        ? "Bot token chưa đúng — token Telegram trông như 123456789:AAE… (lấy từ @BotFather)."
+                        : "Access token Zalo OA quá ngắn — hãy dán nguyên token lấy từ trang quản trị Zalo OA.";
+                string targetId = Get("targetId");
+                if (targetId.Length == 0)
+                    return telegram
+                        ? "Thiếu Chat ID — nhắn /start cho bot rồi lấy chat id (xem hướng dẫn từng bước)."
+                        : "Thiếu User ID người nhận trên Zalo OA (xem hướng dẫn từng bước).";
+                values[telegram ? "botToken" : "accessToken"] = secret;
+                values["targetId"] = targetId;
+                return null;
+            }
             default:
                 return "Loại khoá kết nối không được hỗ trợ.";
         }
@@ -248,6 +273,25 @@ public sealed class CredentialVaultService(AppDbContext db, VaultCrypto crypto)
         db.TenantCredentials.Add(credential);
         await db.SaveChangesAsync(ct);
         return credential;
+    }
+
+    /// <summary>Create or replace the tenant's credential of a type
+    /// (notify channels keep exactly one Telegram / one Zalo OA key).</summary>
+    public async Task<TenantCredential> UpsertByTypeAsync(string tenantId, string name,
+        string type, Dictionary<string, string> values, string createdByEmail,
+        CancellationToken ct)
+    {
+        TenantCredential? existing = await db.TenantCredentials
+            .FirstOrDefaultAsync(c => c.TenantId == tenantId && c.Type == type, ct);
+        if (existing is null)
+            return await CreateAsync(tenantId, name, type, values, createdByEmail, ct);
+        existing.Name = name;
+        existing.EncryptedValues = crypto.Encrypt(tenantId, type, JsonSerializer.Serialize(values));
+        existing.Last4 = Last4Of(PrimarySecret(type, values));
+        existing.CreatedByEmail = createdByEmail;
+        existing.CreatedAt = DateTime.UtcNow;
+        await db.SaveChangesAsync(ct);
+        return existing;
     }
 
     public async Task<bool> DeleteAsync(string tenantId, int id, CancellationToken ct)

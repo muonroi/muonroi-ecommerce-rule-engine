@@ -8,7 +8,7 @@
    lỗi 403 hiển thị tiếng Việt thân thiện. */
 import { api, client, loadUiOptions, setAuthSession } from './api.js';
 import { icon } from './icons.js';
-import { $, esc, toast } from './util.js';
+import { $, confirmDialog, esc, fmtDate, fmtDateTime, planLabel, toast } from './util.js';
 import { editionOptions, permissionOptions } from './workflow-utils.js';
 
 let ctx = null; // {currentUser, hasPermission, loginPromptHtml, wireLoginDemo, onTenants}
@@ -29,7 +29,7 @@ const ROLE_OPTIONS = [['Admin', 'Quản trị shop'], ['User', 'Người dùng']
 function errorText(e, fallback) {
   if (e?.status === 403)
     return 'Máy chủ từ chối: tài khoản của bạn chưa có quyền cho thao tác này. ' +
-      'Hãy nhờ quản trị shop (hoặc host) cấp quyền, hoặc đăng nhập bằng tài khoản quản trị.';
+      'Hãy nhờ quản trị shop cấp quyền, hoặc đăng nhập bằng tài khoản quản trị.';
   if (e?.status === 401) return 'Phiên đăng nhập đã hết hạn. Hãy đăng nhập lại rồi thử tiếp.';
   if (e?.status === 409) return e.message || 'Dữ liệu đã tồn tại (mã shop hoặc email đã được dùng). Hãy đổi giá trị khác.';
   return e?.message || fallback || 'Máy chủ chưa phản hồi. Hãy thử lại sau ít phút.';
@@ -58,8 +58,8 @@ function findTempPassword(result) {
 function editions() {
   const fromOptions = editionOptions();
   if (fromOptions.length) return fromOptions;
-  const seen = new Map([['Free', 'Free']]);
-  for (const t of tenants) if (t.edition) seen.set(t.edition, t.edition);
+  const seen = new Map([['Free', planLabel('Free')]]);
+  for (const t of tenants) if (t.edition) seen.set(t.edition, planLabel(t.edition));
   return [...seen.entries()].map(([value, label]) => ({value, label}));
 }
 function permissionsCatalog() {
@@ -105,7 +105,7 @@ function tenantsHtml() {
     return `<tr>
       <td><strong>${esc(t.shopName || t.name || id)}</strong>
         ${t.isDemoSession ? '<span class="edition-badge">Phiên dùng thử</span>' : ''}
-        <br/><code>${esc(id)}</code></td>
+        <br/><span class="muted">Mã shop: ${esc(id)}</span></td>
       <td>${editionSelect(t.edition || 'Free', `data-action="tenant-edition" data-tenant-id="${esc(id)}" aria-label="Gói của shop ${esc(id)}"`)}</td>
       <td>${esc(t.subscriptionStatus || '—')}</td>
       <td>${statusBadge(active)}</td>
@@ -118,20 +118,20 @@ function tenantsHtml() {
           ? `<button class="btn small secondary" type="button" data-action="suspend-tenant" data-tenant-id="${esc(id)}">Tạm khoá shop</button>`
           : `<button class="btn small primary" type="button" data-action="activate-tenant" data-tenant-id="${esc(id)}">Mở lại shop</button>`}
       </div></td></tr>`;
-  }).join('') : '<tr><td colspan="6" class="muted">Chưa có shop (tenant) nào. Tạo shop đầu tiên bằng form bên dưới.</td></tr>';
-  return `<h3>Các shop (tenant) trong hệ thống</h3>
+  }).join('') : '<tr><td colspan="6" class="muted">Chưa có shop nào. Tạo shop đầu tiên bằng form bên dưới.</td></tr>';
+  return `<h3>Các shop trong hệ thống</h3>
     <div class="table-wrap"><table class="admin-table">
-      <tr><th>Shop</th><th>Gói (edition)</th><th>Đăng ký</th><th>Trạng thái</th><th>Người dùng</th><th>Thao tác</th></tr>
+      <tr><th>Shop</th><th>Gói đăng ký</th><th>Trạng thái gói</th><th>Trạng thái</th><th>Người dùng</th><th>Thao tác</th></tr>
       ${rows}</table></div>
     <form id="adminCreateTenantForm" class="admin-form" autocomplete="off">
       <h4>Tạo shop mới</h4>
       <div class="admin-form-grid">
-        <div class="field"><label for="newTenantSlug">Mã shop (slug)</label>
+        <div class="field"><label for="newTenantSlug">Mã shop</label>
           <input id="newTenantSlug" name="slug" required pattern="[a-z0-9][a-z0-9-]*"
             title="Chỉ chữ thường, số và dấu gạch ngang, vd shop-thoi-trang" placeholder="vd shop-thoi-trang"/></div>
         <div class="field"><label for="newTenantName">Tên shop</label>
           <input id="newTenantName" name="shopName" required placeholder="vd Shop Thời Trang"/></div>
-        <div class="field"><label for="newTenantEdition">Gói (edition)</label>
+        <div class="field"><label for="newTenantEdition">Gói đăng ký</label>
           ${editionSelect('Free', 'id="newTenantEdition" name="edition"')}</div>
         <div class="field"><label for="newTenantAdminEmail">Email quản trị shop</label>
           <input id="newTenantAdminEmail" name="adminEmail" type="email" required placeholder="admin@shop.vn"/></div>
@@ -179,7 +179,7 @@ function usersHtml() {
     const self = String(u.email || '').toLowerCase() === String(ctx.currentUser.email || '').toLowerCase();
     return `<tr>
       <td><strong>${esc(u.displayName || u.email || '')}</strong>
-        ${u.isHostAdmin ? ' <span class="edition-badge">Host</span>' : ''}${self ? ' <span class="muted">(bạn)</span>' : ''}
+        ${u.isHostAdmin ? ' <span class="edition-badge">Quản trị toàn hệ thống</span>' : ''}${self ? ' <span class="muted">(bạn)</span>' : ''}
         <br/><span class="muted">${esc(u.email || '')}</span></td>
       <td>${u.isHostAdmin ? esc(u.role || 'Admin')
         : roleSelect(u.role || 'User', `data-action="user-role" data-user-id="${esc(id)}" aria-label="Vai trò của ${esc(u.email || '')}"`)}
@@ -191,7 +191,7 @@ function usersHtml() {
           </select></label>`}</td>
       <td>${statusBadge(active)}</td>
       <td>${permissionEditorHtml(u)}</td>
-      <td>${esc(u.createdAt ? new Date(u.createdAt).toLocaleDateString('vi-VN') : '')}</td>
+      <td>${esc(u.createdAt ? fmtDate(u.createdAt) : '')}</td>
       <td><div class="admin-actions">
         <button class="btn small secondary" type="button" data-action="reset-password" data-user-id="${esc(id)}">Đặt lại mật khẩu</button>
         ${active
@@ -199,7 +199,8 @@ function usersHtml() {
           : `<button class="btn small primary" type="button" data-action="activate-user" data-user-id="${esc(id)}">Mở lại</button>`}
       </div></td></tr>`;
   }).join('') : '<tr><td colspan="6" class="muted">Shop này chưa có người dùng nào. Tạo người dùng đầu tiên bằng form bên dưới.</td></tr>';
-  return `<div class="admin-section-head"><h3>Người dùng ${isHost ? `của shop “${esc(selectedTenantId || '')}”` : 'trong shop của bạn'}</h3>${tenantPicker}</div>
+  const selectedShop = tenants.find(t => tenantIdOf(t) === selectedTenantId);
+  return `<div class="admin-section-head"><h3>Người dùng ${isHost ? `của shop “${esc(selectedShop?.shopName || selectedShop?.name || 'đang chọn')}”` : 'trong shop của bạn'}</h3>${tenantPicker}</div>
     <div class="table-wrap"><table class="admin-table">
       <tr><th>Người dùng</th><th>Vai trò</th><th>Trạng thái</th><th>Quyền theo tính năng</th><th>Ngày tạo</th><th>Thao tác</th></tr>
       ${rows}</table></div>
@@ -243,7 +244,7 @@ function auditHtml() {
         || a.target || a.tenantId || '—';
       const details = typeof a.details === 'string' ? a.details
         : a.details ? JSON.stringify(a.details) : (a.detail || a.message || '');
-      return `<tr><td>${esc(when ? new Date(when).toLocaleString('vi-VN') : '')}</td>
+      return `<tr><td>${esc(when ? fmtDateTime(when) : '')}</td>
         <td>${esc(actor)}</td><td>${esc(action)}</td><td>${esc(target)}</td>
         <td class="audit-details">${esc(details)}</td></tr>`;
     }).join('')}</table></div>`;
@@ -265,7 +266,7 @@ function orgTreeHtml(units, parentId = null, depth = 0) {
 }
 function orgUnitsHtml() {
   const catalog = permissionsCatalog().filter(p => p.key !== 'tenants.manage');
-  return `<div class="admin-section-head"><h3>Phòng ban / nhóm (org units)</h3></div>
+  return `<div class="admin-section-head"><h3>Phòng ban / nhóm</h3></div>
     <p class="muted">Cây phòng ban trong shop. Quyền cấp cho một phòng ban được
       <strong>kế thừa xuống các nhóm con</strong> và cộng thêm vào quyền theo vai trò của thành viên.
       Gán người dùng vào phòng ban ở cột Vai trò trong bảng người dùng phía trên.</p>
@@ -361,7 +362,7 @@ export async function loadAdminPanel(nextCtx, tenantId) {
     body.innerHTML = `<div class="locked-panel">
       <strong>Mục này dành cho quản trị shop.</strong>
       <p class="muted">Tài khoản của bạn (vai trò ${esc(ctx.currentUser.role || 'User')}) chưa có quyền
-        “users.manage” nên không quản trị được người dùng. Bạn vẫn dùng được Quy trình,
+        quản trị người dùng nên chưa vào được mục này. Bạn vẫn dùng được Quy trình,
         Dữ liệu, PDF và Tổng quan. Hãy nhờ quản trị shop cấp quyền nếu cần.</p></div>`;
     return;
   }
@@ -489,21 +490,21 @@ function wireAdmin(body) {
         try { await reload(tenantId); } catch (e) { toast(errorText(e), 7000); }
         break;
       case 'suspend-tenant':
-        if (!confirm(`Tạm khoá shop “${tenant?.shopName || tenantId}”? Người dùng của shop sẽ không đăng nhập/dùng được cho tới khi bạn mở lại.`)) return;
+        if (!await confirmDialog({title: 'Tạm khoá shop?', message: `Tạm khoá shop “${tenant?.shopName || tenantId}”? Người dùng của shop sẽ không đăng nhập/dùng được cho tới khi bạn mở lại.`, confirmLabel: 'Đồng ý'})) return;
         await runAction(el, () => client().admin.suspendTenant(tenantId), 'Đã tạm khoá shop.');
         break;
       case 'activate-tenant':
         await runAction(el, () => client().admin.activateTenant(tenantId), 'Đã mở lại shop.');
         break;
       case 'suspend-user':
-        if (!confirm(`Tạm khoá tài khoản ${user?.email || ''}? Người dùng này sẽ không đăng nhập được cho tới khi bạn mở lại.`)) return;
+        if (!await confirmDialog({title: 'Tạm khoá tài khoản?', message: `Tạm khoá tài khoản ${user?.email || ''}? Người dùng này sẽ không đăng nhập được cho tới khi bạn mở lại.`, confirmLabel: 'Đồng ý'})) return;
         await runAction(el, () => client().admin.suspendUser((user ? userIdOf(user) : userId)), 'Đã tạm khoá người dùng.');
         break;
       case 'activate-user':
         await runAction(el, () => client().admin.activateUser((user ? userIdOf(user) : userId)), 'Đã mở lại người dùng.');
         break;
       case 'reset-password':
-        if (!confirm(`Đặt lại mật khẩu cho ${user?.email || 'người dùng này'}? Mật khẩu cũ sẽ hết hiệu lực ngay, mật khẩu tạm mới chỉ hiện một lần.`)) return;
+        if (!await confirmDialog({title: 'Đặt lại mật khẩu?', message: `Đặt lại mật khẩu cho ${user?.email || 'người dùng này'}? Mật khẩu cũ sẽ hết hiệu lực ngay, mật khẩu tạm mới chỉ hiện một lần.`, confirmLabel: 'Đồng ý'})) return;
         await runAction(el, async () => {
           const result = await client().admin.resetUserPassword((user ? userIdOf(user) : userId));
           const password = findTempPassword(result);
@@ -520,25 +521,25 @@ function wireAdmin(body) {
         break;
       }
       case 'reset-permissions':
-        if (!confirm(`Đưa quyền của ${user?.email || 'người dùng này'} về mặc định theo vai trò?`)) return;
+        if (!await confirmDialog({title: 'Đưa quyền về mặc định?', message: `Đưa quyền của ${user?.email || 'người dùng này'} về mặc định theo vai trò?`, confirmLabel: 'Đồng ý'})) return;
         await runAction(el, () => client().admin.updateUser((user ? userIdOf(user) : userId), {permissions: null}),
           'Đã đưa quyền về mặc định theo vai trò.');
         break;
       case 'impersonate': {
-        if (!confirm(`Đăng nhập với tư cách quản trị shop “${tenant?.shopName || tenantId}”?\n` +
-          'Bạn sẽ thấy banner rõ ràng, có nút thoát, và mọi thao tác đều ghi nhật ký kiểm toán.')) return;
+        if (!await confirmDialog({title: 'Đăng nhập thay mặt?', message: `Đăng nhập với tư cách quản trị shop “${tenant?.shopName || tenantId}”?\n` +
+          'Bạn sẽ thấy banner rõ ràng, có nút thoát, và mọi thao tác đều ghi nhật ký kiểm toán.', confirmLabel: 'Đồng ý'})) return;
         el.disabled = true;
         try {
           const session = await api('/api/admin/impersonate', {
             method: 'POST', body: JSON.stringify({tenantId})});
           setAuthSession(session.token, session.user);
-          toast('Đang đăng nhập thay mặt quản trị shop. Bấm “Thoát đăng nhập thay mặt” trên banner để quay lại host.', 8000);
+          toast('Đang đăng nhập thay mặt quản trị shop. Bấm “Thoát đăng nhập thay mặt” trên banner để quay lại tài khoản quản trị toàn hệ thống.', 8000);
           location.reload();
         } catch (e) { toast(errorText(e), 7000); el.disabled = false; }
         break;
       }
       case 'delete-org': {
-        if (!confirm('Xoá phòng ban này? Nhóm con chuyển lên cấp cha, thành viên bỏ gán (không xoá người dùng).')) return;
+        if (!await confirmDialog({title: 'Xoá phòng ban này?', message: 'Xoá phòng ban này? Nhóm con chuyển lên cấp cha, thành viên bỏ gán (không xoá người dùng).', confirmLabel: 'Đồng ý'})) return;
         await runAction(el, () => api(
           `/api/admin/org-units/${el.dataset.orgId}?tenantId=${encodeURIComponent(selectedTenantId || '')}`,
           {method: 'DELETE'}), 'Đã xoá phòng ban.');

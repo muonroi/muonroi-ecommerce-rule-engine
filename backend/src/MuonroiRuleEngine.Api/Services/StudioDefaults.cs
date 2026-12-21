@@ -7,6 +7,12 @@ namespace MuonroiRuleEngine.Api.Services;
 /// plus a starter invoice template. Seeded into DB and served as reset/default.</summary>
 public static class StudioDefaults
 {
+    /// <summary>Sample operations-team inbox used as the default recipient
+    /// for internal notifications in templates (never the customer's
+    /// {email}). Replace with the shop's real ops address before sending
+    /// for real; without an SMTP credential it lands in the outbox.</summary>
+    public const string OpsSampleEmail = "doi-van-hanh@cuahang.example";
+
     private static Dictionary<string, JsonElement> Cfg(object value)
     {
         var dict = JsonSerializer.Deserialize<Dictionary<string, JsonElement>>(
@@ -151,7 +157,10 @@ public static class StudioDefaults
             Node("add-fee", "setField", "Cộng phí xử lý 5%", 40, 820, 80,
                 new { field = "price", formula = "price * 1.05" }),
             Node("notify", "notification", "Thông báo đội vận hành", 50, 1080, 180,
-                new { channel = "email", message = "Sản phẩm mới: {name} giá {price}" }),
+                new { channel = "email", to = OpsSampleEmail,
+                      subject = "Sản phẩm mới cần kiểm tra",
+                      message = "Sản phẩm mới: {name} giá {price}đ. " +
+                                "(Email mẫu của đội vận hành — hãy đổi thành địa chỉ thật của shop.)" }),
             Node("end", "end", "Kết thúc", 60, 1320, 180)
         ],
         Edges =
@@ -177,11 +186,13 @@ public static class StudioDefaults
             Node("segment", "segment", "Khách VIP", 20, 300, 180,
                 new { field = "tier", operator_ = "eq", value = "vip" }),
             Node("discount", "discount", "Giảm 15%", 30, 560, 180,
-                new { percent = 15, assumedBasket = 200 }),
+                new { percent = 15, assumedBasket = 500000 }),
             Node("coupon", "createCoupon", "Tạo coupon VIP15", 40, 820, 180,
-                new { code = "VIP15", percent = 15, maxDiscount = 100 }),
-            Node("notify", "notification", "Gửi thông báo ưu đãi", 50, 1080, 180,
-                new { channel = "email", message = "Chào {name}, bạn được tặng coupon VIP15 giảm 15%!" }),
+                new { code = "VIP15", percent = 15, maxDiscount = 100000 }),
+            Node("notify", "notification", "Gửi thông báo ưu đãi cho khách", 50, 1080, 180,
+                new { channel = "email", to = "{email}",
+                      subject = "Ưu đãi dành riêng cho bạn",
+                      message = "Chào {name}, bạn được tặng coupon VIP15 giảm 15% (tối đa 100.000đ)!" }),
             Node("end", "end", "Kết thúc", 60, 1320, 180)
         ],
         Edges =
@@ -209,38 +220,40 @@ public static class StudioDefaults
     };
 
 
-    /// <summary>Phase 3 automation template: webhook in -> condition -> HTTP call -> notify.
-    /// Publish it to get a real webhook URL; the HTTP step points at example.com
-    /// as a safe placeholder — replace with your own API.</summary>
+    /// <summary>Automation template: webhook in -> big-order check (VND)
+    /// -> notify the operations team. Publish it to get a real webhook URL
+    /// other systems can POST orders to. No external API call is included
+    /// by default — add a "Gọi API bên ngoài" (HTTP) step yourself when
+    /// you have a real endpoint to call.</summary>
     public static WorkflowGraph AutomationTemplate() => new()
     {
-        Workflow = "automation-webhook-http",
+        Workflow = "automation-webhook-notify",
         Metadata = new() { ["schema"] = "mui.engine.v2", ["templateType"] = "automation" },
         Nodes =
         [
-            Node("webhook", "webhook-trigger", "Nhận dữ liệu từ hệ thống khác", 10, 40, 180,
+            Node("webhook", "webhook-trigger", "Nhận đơn từ hệ thống khác (webhook)", 10, 40, 180,
                 new { secret = "" }),
-            Node("check-total", "condition", "Đơn từ 100 trở lên?", 20, 320, 180,
-                new { field = "total", operator_ = "gte", value = "100" }),
-            Node("call-api", "http-request", "Gọi API bên ngoài", 30, 600, 80,
-                new { method = "GET", url = "https://example.com/?name={{name}}&total={{total}}",
-                      headers = "", body = "", timeoutSeconds = 15, retry = 1, continueOnError = true }),
-            Node("notify", "notification", "Thông báo đội vận hành", 40, 880, 180,
-                new { channel = "email", message = "Đơn lớn từ {name}: {total} (API trả HTTP {httpStatus})" }),
-            Node("end", "end", "Kết thúc", 50, 1140, 180)
+            Node("check-total", "condition", "Đơn từ 500.000đ trở lên?", 20, 340, 180,
+                new { field = "total", operator_ = "gte", value = "500000" }),
+            Node("notify", "notification", "Thông báo đội vận hành", 30, 640, 180,
+                new { channel = "email", to = OpsSampleEmail,
+                      subject = "Đơn lớn cần xử lý: {total}đ",
+                      message = "Đơn lớn từ {name}: tổng {total}đ (ngưỡng 500.000đ). " +
+                                "Đội vận hành kiểm tra và xử lý giúp nhé. " +
+                                "(Email mẫu của đội vận hành — hãy đổi thành địa chỉ thật của shop.)" }),
+            Node("end", "end", "Kết thúc", 40, 940, 180)
         ],
         Edges =
         [
             new() { From = "webhook", To = "check-total" },
-            new() { From = "check-total", To = "call-api", Kind = "true" },
+            new() { From = "check-total", To = "notify", Kind = "true" },
             new() { From = "check-total", To = "end", Kind = "false" },
-            new() { From = "call-api", To = "notify" },
             new() { From = "notify", To = "end" }
         ]
     };
 
     /// <summary>Phase 3 schedule template: every day 09:00 (Asia/Bangkok) notify.
-    /// Publish to activate; Render Free only fires while the instance is awake.</summary>
+    /// Publish to activate; fires while the server is running.</summary>
     public static WorkflowGraph ScheduleTemplate() => new()
     {
         Workflow = "automation-schedule",
@@ -250,8 +263,11 @@ public static class StudioDefaults
             Node("schedule", "schedule-trigger", "Mỗi ngày 9 giờ sáng", 10, 40, 180,
                 new { scheduleKind = "daily", time = "09:00", everyMinutes = 30, weekday = 1,
                       cron = "0 9 * * *", timezone = "Asia/Bangkok" }),
-            Node("notify", "notification", "Nhắc việc đầu ngày", 20, 340, 180,
-                new { channel = "email", message = "Chào buổi sáng! Hôm nay là {scheduledAt}. Hãy kiểm tra đơn hàng mới." }),
+            Node("notify", "notification", "Nhắc đội vận hành đầu ngày", 20, 340, 180,
+                new { channel = "email", to = OpsSampleEmail,
+                      subject = "Nhắc việc đầu ngày",
+                      message = "Chào buổi sáng đội vận hành! Hôm nay là {scheduledAt}. Hãy kiểm tra đơn hàng mới. " +
+                                "(Email mẫu của đội vận hành — hãy đổi thành địa chỉ thật của shop.)" }),
             Node("end", "end", "Kết thúc", 30, 640, 180)
         ],
         Edges =
@@ -286,7 +302,7 @@ public static class StudioDefaults
 
     /// <summary>Advanced-flow demo: loop over item prices collecting line
     /// totals, fork two checks that merge, then call the packing-fee
-    /// sub-workflow. Sample facts: items=[100,200,300], total=600.</summary>
+    /// sub-workflow. Sample facts (VND): items=[100000,200000,300000], total=600000.</summary>
     public static WorkflowGraph AdvancedFlowTemplate() => new()
     {
         Workflow = "advanced-flow",
@@ -311,9 +327,11 @@ public static class StudioDefaults
                       inputMapping = "subtotal=total",
                       outputMapping = "packingFee=packingFee",
                       onChildError = "stop" }),
-            Node("notify", "notification", "Thông báo kết quả", 80, 1420, 420,
-                new { channel = "email",
-                      message = "Đã xử lý {loopCount} món, phí đóng gói {packingFee}, chi tiết {loopResults}" }),
+            Node("notify", "notification", "Thông báo đội vận hành", 80, 1420, 420,
+                new { channel = "email", to = OpsSampleEmail,
+                      subject = "Kết quả xử lý đơn",
+                      message = "Đã xử lý {loopCount} món, phí đóng gói {packingFee}đ, chi tiết {loopResults}. " +
+                                "(Email mẫu của đội vận hành — hãy đổi thành địa chỉ thật của shop.)" }),
             Node("end", "end", "Kết thúc", 90, 1700, 420)
         ],
         Edges =
@@ -327,6 +345,52 @@ public static class StudioDefaults
             new() { From = "check-b", To = "merge" },
             new() { From = "merge", To = "sub" },
             new() { From = "sub", To = "notify" },
+            new() { From = "notify", To = "end" }
+        ]
+    };
+
+    /// <summary>Rule-depth demo: CEP coupon-abuse guard + decision-table
+    /// hit policy (CollectSum stacking) + JavaScript sandbox + Liquid text.
+    /// Sample facts (VND): customerId, couponCode, tier=vip, subtotal=600000,
+    /// couponCount=2, name. Run repeatedly with the same customerId to see
+    /// the CEP branch flip after 5 attempts in 10 minutes.</summary>
+    public static WorkflowGraph RuleDepthTemplate() => new()
+    {
+        Workflow = "rule-depth-demo",
+        Metadata = new() { ["schema"] = "mui.engine.v2", ["templateType"] = "automation" },
+        Nodes =
+        [
+            Node("start", "trigger", "Bắt đầu", 10, 40, 260, new { triggerKind = "manual" }),
+            Node("cep", "cepCheck", "Chống lạm dụng coupon (CEP)", 20, 300, 260,
+                new { cepKind = "coupon", customerField = "customerId" }),
+            Node("block", "validation", "Chặn khi lạm dụng", 30, 580, 120,
+                new { field = "cepFlagged", operator_ = "eq", value = "true",
+                      message = "Khách thử coupon quá nhiều lần trong 10 phút — tạm chặn để kiểm tra." }),
+            Node("stack", "decisionTable", "Cộng dồn khuyến mãi (CollectSum)", 40, 580, 400,
+                new { tableId = "promotion-stacking", hitPolicy = "CollectSum",
+                      inputMapping = "tier=tier\nsubtotal=subtotal\ncouponCount=couponCount" }),
+            Node("code", "code", "Kiểm tra bằng JavaScript (sandbox)", 50, 880, 400,
+                new { expression = "stackedDiscountRate > 0",
+                      outputFields = "finalDiscount = subtotal * stackedDiscountRate" }),
+            Node("text", "liquid", "Dựng nội dung thông báo (Liquid)", 60, 1180, 400,
+                new { template = "Xin chào {{ name }}, bạn được giảm {{ finaldiscount }} cho đơn {{ subtotal }}.",
+                      outputField = "messageText" }),
+            Node("notify", "notification", "Thông báo đội vận hành", 70, 1480, 400,
+                new { channel = "email", to = OpsSampleEmail,
+                      subject = "Kết quả kiểm tra khuyến mãi",
+                      message = "{messageText} (Email mẫu của đội vận hành — hãy đổi thành địa chỉ thật của shop.)" }),
+            Node("end", "end", "Kết thúc", 80, 1740, 260)
+        ],
+        Edges =
+        [
+            new() { From = "start", To = "cep" },
+            new() { From = "cep", To = "block", Kind = "true" },
+            new() { From = "cep", To = "stack", Kind = "false" },
+            new() { From = "block", To = "end" },
+            new() { From = "stack", To = "code" },
+            new() { From = "code", To = "text", Kind = "true" },
+            new() { From = "code", To = "end", Kind = "false" },
+            new() { From = "text", To = "notify" },
             new() { From = "notify", To = "end" }
         ]
     };

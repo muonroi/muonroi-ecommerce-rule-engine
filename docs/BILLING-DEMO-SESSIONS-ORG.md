@@ -68,10 +68,10 @@ Plans (edition names normalized; legacy `Licensed` → `Pro`):
   labelled `simulated: true`), `POST /api/billing/cancel` (cancel at
   period end), `GET /api/billing/host/overview` (host: subscriptions +
   simulated MRR/revenue).
-- Stripe-ready stub: `POST /api/billing/webhook/stripe` accepts the event
+- Payment stub (chuyển khoản/VNPay/MoMo khi mở thật): `POST /api/billing/webhook/payment` accepts the event
   shape and logs the type but mutates nothing until a real adapter with
-  signature verification (`Billing:StripeWebhookSecret`) is configured.
-  A real Stripe adapter replaces the provider + checkout + webhook
+  signature verification (`Billing:PaymentWebhookSecret`) is configured.
+  A real chuyển khoản/VNPay/MoMo adapter replaces the provider + checkout + webhook
   internals without changing the Studio surface.
 - Studio: "Gói & thanh toán" tab with usage bars, plan cards, simulated
   checkout, invoice history; host sees the overview instead. New
@@ -139,7 +139,7 @@ Friction / gaps (upstream proposals):
 - **Billing abstractions are record-only by design** — no subscription,
   checkout, invoice, or webhook concepts. The app had to model
   `Subscription`/`BillingInvoice` itself; only metering/pricing seams
-  were reusable. Proposal: subscription/invoice models + a Stripe adapter
+  were reusable. Proposal: subscription/invoice models + a chuyển khoản/VNPay/MoMo adapter
   package behind `IBillingProvider`, with webhook signature verification.
 - **BackgroundJobs provider self-registration silently does not happen**
   when the host has no direct type reference to the provider assembly:

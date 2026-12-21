@@ -1,0 +1,151 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1"/>
+<title>Muonroi — Tài liệu API cho nhà phát triển</title>
+<style>
+  :root { --brand:#0c6b6b; --bg:#f6f8f8; --card:#fff; --text:#1d2a2a; --muted:#5b6b6b; }
+  * { box-sizing:border-box; }
+  body { margin:0; font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; background:var(--bg); color:var(--text); line-height:1.55; }
+  header { background:var(--brand); color:#fff; padding:18px 24px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; }
+  header h1 { margin:0; font-size:20px; }
+  header a { color:#fff; margin-left:16px; }
+  main { max-width:920px; margin:20px auto 40px; padding:0 16px; display:grid; gap:16px; }
+  .card { background:var(--card); border-radius:12px; padding:20px; box-shadow:0 1px 4px rgba(0,0,0,.08); }
+  h2 { margin:0 0 10px; font-size:17px; }
+  h3 { margin:16px 0 6px; font-size:15px; }
+  p, li { font-size:14px; }
+  .muted { color:var(--muted); }
+  table { width:100%; border-collapse:collapse; font-size:13px; }
+  th, td { border-bottom:1px solid #e3eaea; padding:7px 6px; text-align:left; vertical-align:top; }
+  code { font-family:ui-monospace,monospace; font-size:12.5px; background:#eef4f4; padding:1px 5px; border-radius:5px; }
+  pre { background:#0f2222; color:#d7f0f0; padding:12px; border-radius:8px; overflow:auto; font-size:12.5px; }
+  pre code { background:none; padding:0; color:inherit; }
+  .warn { border-left:4px solid #b06000; background:#fdf6ec; padding:10px 14px; border-radius:0 8px 8px 0; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Tài liệu API Muonroi</h1>
+  <nav>
+    <a href="/studio.html">Muonroi Studio</a>
+    <a href="/">Trang giới thiệu</a>
+    <a href="/health">Kiểm tra máy chủ</a>
+  </nav>
+</header>
+<main>
+  <section class="card">
+    <h2>Bắt đầu nhanh</h2>
+    <p>API chạy cùng máy chủ với Studio. Mọi phản hồi là JSON, thông báo lỗi bằng tiếng Việt
+    trong trường <code>error</code>. Danh mục máy-đọc-được của máy chủ này:
+    <code>GET /api/info</code> (chỉ liệt kê địa chỉ đang thật sự hoạt động) và
+    <code>GET /api/ui/contract</code> (hợp đồng giao diện: loại bước quy trình, trường cấu hình, nhãn song ngữ).</p>
+    <p class="muted">Trang này là tài liệu tích hợp chính thức trên bản demo công khai.
+    Swagger UI (<code>/swagger</code>) chỉ bật khi tự vận hành ở môi trường Development
+    hoặc đặt <code>Swagger:Enabled=true</code> — bản công khai tắt Swagger để không phơi bày bản đồ API,
+    nên đừng dựa vào địa chỉ đó ở đây.</p>
+  </section>
+
+  <section class="card">
+    <h2>Xác thực: ba loại khoá khác nhau, đừng nhầm</h2>
+    <table>
+      <tr><th>Cách xác thực</th><th>Dùng cho ai</th><th>Gửi thế nào</th></tr>
+      <tr>
+        <td><strong>Đăng nhập người dùng</strong></td>
+        <td>Người dùng Studio (quản trị shop, nhân viên). Đây là cách chính.</td>
+        <td><code>POST /api/auth/login</code> nhận token, gửi <code>Authorization: Bearer &lt;token&gt;</code>.
+        Quyền theo vai trò/phân quyền của shop; dữ liệu luôn bị giới hạn trong shop của phiên.</td>
+      </tr>
+      <tr>
+        <td><strong>ApiKey</strong> (khoá quản trị máy chủ)</td>
+        <td>Quản trị viên vận hành máy chủ, gọi API quản trị không qua đăng nhập.</td>
+        <td>Header <code>X-Api-Key: &lt;giá trị biến môi trường ApiKey&gt;</code>.
+        Kiểm chứng khoá: <code>GET /api/studio/api-key/status</code> trả <code>{configured, valid}</code> —
+        <code>configured:false</code> nghĩa là máy chủ chưa bật ApiKey và khoá không được kiểm chứng.</td>
+      </tr>
+      <tr>
+        <td><strong>AgentApiKey</strong></td>
+        <td>Agent/AI bên ngoài dựng quy trình qua Agent API.</td>
+        <td>Header <code>X-Api-Key: &lt;giá trị biến môi trường AgentApiKey&gt;</code> chỉ cho
+        <code>/api/agent/*</code>. Bắt đầu từ <code>GET /api/agent/manifest</code>.</td>
+      </tr>
+    </table>
+    <p class="warn">ApiKey và AgentApiKey là hai khoá khác nhau. Khoá kết nối (SMTP/Slack/API header)
+    trong tab “Kết nối &amp; khoá” lại là chuyện khác: chúng được mã hoá khi lưu, máy chủ chỉ trả tên + 4 ký tự cuối,
+    và nút Kiểm tra của khoá API header chỉ kiểm tra định dạng — chỉ SMTP (kết nối thật) và Slack (gửi tin thử thật)
+    mới chứng thực được kết nối.</p>
+  </section>
+
+  <section class="card">
+    <h2>Nhóm API chính</h2>
+    <table>
+      <tr><th>Nhóm</th><th>Địa chỉ tiêu biểu</th><th>Ghi chú</th></tr>
+      <tr><td>Tính giá / đơn hàng</td>
+        <td><code>POST /api/pricing/quote</code><br/><code>POST /api/orders/evaluate</code><br/><code>GET /api/rules/catalog</code></td>
+        <td>Đánh giá quy tắc giá, kèm vết thực thi (trace) từng quy tắc.</td></tr>
+      <tr><td>Bảng quyết định</td>
+        <td><code>GET /api/decision-tables</code><br/><code>POST /api/decision-tables/{id}/execute</code></td>
+        <td>CRUD bảng quyết định cần đăng nhập/quyền tương ứng.</td></tr>
+      <tr><td>PDF</td>
+        <td><code>POST /api/pdf/invoice</code><br/><code>POST /api/pdf/quotation</code><br/><code>POST /api/pdf/decision-report</code></td>
+        <td>Trả file PDF thật (hoá đơn / báo giá / báo cáo quyết định).</td></tr>
+      <tr><td>Quy trình (Studio)</td>
+        <td><code>GET /api/studio/workflows</code><br/><code>POST /api/studio/workflows</code><br/><code>POST /api/studio/workflows/{id}/duplicate</code><br/><code>GET /api/studio/runs</code></td>
+        <td>Lưu/xuất bản có phiên bản. Graph trả về luôn che khoá bí mật (••••••••);
+        lưu lại dấu che nghĩa là giữ nguyên khoá đã lưu. Bản nhân bản không kế thừa khoá bí mật.</td></tr>
+      <tr><td>Khoá kết nối</td>
+        <td><code>GET/POST /api/studio/credentials</code><br/><code>POST /api/studio/credentials/{id}/test</code></td>
+        <td>Cần quyền <code>credentials.manage</code>. Kết quả kiểm tra có
+        <code>checkKind</code> (<code>live-connection</code> / <code>live-message</code> / <code>format-only</code>)
+        và <code>verified</code> cho biết đã chứng thực thật hay chưa.</td></tr>
+      <tr><td>Agent API</td>
+        <td><code>GET /api/agent/manifest</code></td>
+        <td>Manifest tự mô tả toàn bộ khả năng cho agent; cần AgentApiKey.</td></tr>
+      <tr><td>Hệ thống</td>
+        <td><code>GET /health</code><br/><code>GET /api/info</code><br/><code>GET /api/license/status</code></td>
+        <td>Kiểm tra sống, mục lục địa chỉ, trạng thái bản quyền.</td></tr>
+    </table>
+  </section>
+
+  <section class="card">
+    <h2>Webhook nhận dữ liệu (bước “Nhận webhook”)</h2>
+    <p>Khi xuất bản quy trình có bước Nhận webhook, bạn nhận địa chỉ riêng
+    <code>POST /api/hooks/{workflowKey}</code>. Các trường JSON cấp cao nhất thành dữ liệu đầu vào cho các bước sau.
+    Giới hạn nội dung 256 KB.</p>
+    <h3>Cách gửi an toàn: ký HMAC (khuyên dùng)</h3>
+    <p>Đặt khoá bí mật trong bước Nhận webhook (bấm “Tạo khoá ngẫu nhiên”, sao chép ngay —
+    sau khi lưu khoá không hiện lại nữa). Mỗi lần gửi, ký nội dung gốc:</p>
+    <pre><code>timestamp = unix giây hiện tại
+signature = "sha256=" + hex(HMAC-SHA256(khoá_bí_mật, timestamp + "." + nội_dung_JSON_gốc))
+
+POST /api/hooks/{workflowKey}
+Content-Type: application/json
+X-Muonroi-Timestamp: {timestamp}
+X-Muonroi-Signature: {signature}
+
+{"name":"An","total":600000}</code></pre>
+    <ul>
+      <li>Máy chủ chỉ nhận timestamp lệch tối đa <strong>5 phút</strong> so với giờ máy chủ.</li>
+      <li>Mỗi chữ ký chỉ dùng được <strong>một lần</strong> (chống gửi lại/replay):
+      gửi lại khi lỗi mạng phải ký lại với timestamp mới.</li>
+      <li>Chữ ký sai bị từ chối ngay, không hạ cấp xuống cách gửi cũ.</li>
+    </ul>
+    <h3>Cách cũ: header khoá bí mật</h3>
+    <p>Hệ thống gửi chưa ký được vẫn dùng được header <code>X-Webhook-Secret: &lt;khoá bí mật&gt;</code>.
+    Cách này đơn giản nhưng không chứng thực nội dung và không chống gửi lại — hãy chuyển sang ký HMAC khi có thể.</p>
+    <p class="muted">Quy trình chưa đặt khoá bí mật thì ai có URL cũng gửi vào được: hãy luôn đặt khoá trước khi chia sẻ URL.
+    Nhân bản quy trình sẽ tạo URL mới và không mang theo khoá cũ — đặt khoá mới cho bản sao trước khi xuất bản.</p>
+  </section>
+
+  <section class="card">
+    <h2>Giới hạn &amp; lưu ý demo</h2>
+    <ul>
+      <li>Đây là bản demo: dữ liệu shop dùng thử tự xoá sau thời gian không hoạt động; đừng gửi dữ liệu thật nhạy cảm.</li>
+      <li>Khoá bí mật không bao giờ xuất hiện trong phản hồi API, JSON quy trình, lịch sử chạy hay nhật ký — chỉ thấy dấu ••••••••.</li>
+      <li>Bước Gọi API (HTTP) chặn địa chỉ nội bộ (localhost/mạng riêng) để chống SSRF; chỉ gọi địa chỉ công khai http/https.</li>
+    </ul>
+  </section>
+</main>
+</body>
+</html>

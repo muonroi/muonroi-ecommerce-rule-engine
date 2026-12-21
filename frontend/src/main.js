@@ -2,10 +2,11 @@
    Split from the former wwwroot/studio.js; user-facing strings stay Vietnamese. */
 import { S } from './state.js';
 import { api, initApiKeyField, loadUiActivation } from './api.js';
-import { initAuth } from './auth.js';
+import { closeAuthModal, initAuth } from './auth.js';
+import { TAB_KEYS, embedInitialTab, initEmbed, isEmbed, notifyFocusChanged, onTabChanged } from './embed.js';
 import { fitToView, initWorkflowEditor, refreshUiOptions, refreshWorkflow, renderWizard } from './workflow-editor.js';
 import { loadData, loadSchemas, renderDataForm, saveDataRecord } from './data.js';
-import { cart, loadUiContract, snapshot } from './workflow-utils.js';
+import { cart, loadUiContract, mergeMaskedSecrets, snapshot } from './workflow-utils.js';
 import { BAND_LABELS, loadSavedPdfTemplates, renderBands, renderFieldList, renderPdfPreview, renderPdfProps, savePdfTemplate, schedulePdfPreview } from './pdf-designer.js';
 import { loadLogs, loadOutbox, loadRuns } from './runs-logs.js';
 import { initCredentials, loadCredentials } from './credentials.js';
@@ -15,29 +16,33 @@ import { $, debounce, toast } from './util.js';
 import { buildWithAi, closeWizard, finishWizard, openAiModal, openWizard, renderWizardStep } from './wizard-ai.js';
 import { loadMyWorkflows, loadSavedWorkflows, loadTemplate, openSavedWorkflow, saveWorkflow } from './workflows.js';
 import { loadBilling } from './billing.js';
+import { initDataExchange, loadNotifyChannels } from './data-exchange.js';
+import { loadRuleDepth } from './rule-depth.js';
 import { initRealtime, setPresenceContext } from './realtime.js';
 import { icon } from './icons.js';
 
 /* ───────────────────────── Navigation / demo / init ───────────────────────── */
-let workflowFitted = false;
 export function switchTab(name) {
+  if (!TAB_KEYS.includes(name)) name = 'dashboard';
+  document.body.dataset.activeTab = name;
   document.querySelectorAll('.tab').forEach(t => t.classList.toggle('active', t.dataset.tab === name));
   document.querySelectorAll('.tab-panel').forEach(p =>
     p.classList.toggle('active', p.id === 'tab-' + name));
   setShellTitle(name);
   setPresenceContext(name);
-  // The initial template load fits while the workflow tab is hidden; refit
-  // once with the real canvas size when the user first opens the tab.
-  if (name === 'workflow' && !workflowFitted) { workflowFitted = true; fitToView(); }
-  if (name === 'workflow') refreshUiOptions(true); // fresh table/template options
+  onTabChanged(name); // island: báo shell tab/presence (no-op standalone)
+  // Mở Quy trình là fit vừa khung ở zoom đọc được (>=70%); chạy thử/lưu
+  // không gọi switchTab nên không nhảy zoom.
+  if (name === 'workflow') { fitToView(); refreshUiOptions(true); }
   if (name === 'dashboard') loadDashboard();
   if (name === 'credentials') loadCredentials();
+  // Kiểm soát phát hành (nâng cao) chỉ tải khi người dùng mở mục đó.
   if (name === 'admin') loadAdmin();
   if (name === 'billing') loadBilling();
-  if (name === 'outbox') loadOutbox();
+  if (name === 'outbox') { loadOutbox(); initDataExchange(); loadNotifyChannels(); }
   if (name === 'runs') loadRuns();
   if (name === 'logs') loadLogs();
-  if (name === 'data') loadData();
+  if (name === 'data') { loadData(); initDataExchange(); }
   if (name === 'pdf') renderPdfPreview();
 }
 export async function startChoice(choice) {
@@ -65,7 +70,7 @@ export async function runDemo(demo) {
     await loadTemplate('pricing', 'Giảm thêm 10% cho đơn VIP');
     const node = S.graph.nodes.find(n => n.type === 'customDiscount');
     if (node) { node.config = {mode:'percent', value:10, minSubtotal:0, requiredTier:''}; S.selectedNodeId = node.id; }
-    Object.assign(cart, {tier:'vip', unitPrice:600, quantity:1, stock:5, coupon:'WELCOME10'});
+    Object.assign(cart, {tier:'vip', unitPrice:600000, quantity:1, stock:5, coupon:'WELCOME10'});
     renderSimPanel(); refreshWorkflow();
     setTimeout(() => runPricingSim(true), 500);
   }
@@ -86,7 +91,10 @@ export async function runDemo(demo) {
    Studio chrome; graph/selection/zoom live in the canvas element and are
    untouched. Esc exits (shell key handler + fullscreenchange sync). */
 let focusTab = 'workflow';
+let studioFocus = false;
 function syncFocusUi(focus) {
+  studioFocus = focus;
+  notifyFocusChanged(focus); // island: shell ẩn/hiện chrome Angular
   document.body.classList.toggle('focus-mode', focus);
   for (const id of ['wfFocus', 'pdfFocus']) {
     const btn = $(id);
@@ -96,15 +104,19 @@ function syncFocusUi(focus) {
   }
   if (focus && focusTab === 'workflow') fitToView();
 }
+function setStudioFocus(focus) {
+  const shell = $('appShell');
+  // Embed: shell luôn ẩn sidebar/topbar; focus chỉ ẩn thêm chrome Studio.
+  if (shell) shell.focusMode = isEmbed ? true : focus;
+  syncFocusUi(focus);
+  if (!focus && document.fullscreenElement)
+    document.exitFullscreen().catch(() => {});
+}
 async function toggleFocusMode(tab) {
   focusTab = tab;
-  const shell = $('appShell');
-  if (!shell) return;
-  if (shell.focusMode) {
-    shell.focusMode = false;
-    if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
-  } else {
-    shell.focusMode = true;
+  if (studioFocus) setStudioFocus(false);
+  else {
+    setStudioFocus(true);
     // Real fullscreen when the browser allows it; focus layout works either way.
     document.documentElement.requestFullscreen?.().catch(() => {});
   }
@@ -113,18 +125,43 @@ function initFocusMode() {
   const shell = $('appShell');
   $('wfFocus').addEventListener('click', () => toggleFocusMode('workflow'));
   shell?.addEventListener('focus-change', e => {
-    syncFocusUi(e.detail.focus);
+    if (isEmbed) {
+      // Esc trong shell tắt focus của shell: bật lại ngay để sidebar/
+      // topbar không lộ ra trong khung host, đồng thời thoát focus Studio.
+      if (!e.detail.focus) { shell.focusMode = true; if (studioFocus) setStudioFocus(false); }
+      return;
+    }
+    if (e.detail.focus !== studioFocus) syncFocusUi(e.detail.focus);
     if (!e.detail.focus && document.fullscreenElement)
       document.exitFullscreen().catch(() => {});
   });
   document.addEventListener('fullscreenchange', () => {
     // Esc in browser fullscreen exits fullscreen without a keydown we can
-    // rely on; keep the shell focus state in sync.
-    if (!document.fullscreenElement && shell?.focusMode) shell.focusMode = false;
+    // rely on; keep the focus state in sync.
+    if (!document.fullscreenElement && studioFocus) setStudioFocus(false);
   });
+  // Capture phase: Esc đóng hộp thoại trước, không để shell thoát focus
+  // phía sau hộp thoại; không có hộp thoại thì Esc thoát focus mode.
+  document.addEventListener('keydown', e => {
+    if (e.key !== 'Escape') return;
+    if (document.querySelector('.confirm-backdrop')) { e.stopPropagation(); return; }
+    if (!$('authModal').hidden) { e.stopPropagation(); closeAuthModal(); }
+    else if (!$('wizardModal').hidden) { e.stopPropagation(); closeWizard(); }
+    else if (!$('aiModal').hidden) { e.stopPropagation(); $('aiModal').hidden = true; }
+    else if (studioFocus && !document.fullscreenElement) setStudioFocus(false);
+  }, true);
 }
 
 export async function init() {
+  document.body.dataset.activeTab = embedInitialTab || 'dashboard';
+  // ?embed=1: island trong shell Angular (nav/theme/focus/Esc/toast).
+  // Esc từ shell đi qua đúng handler capture của island (dialog trước,
+  // rồi mới thoát focus) bằng sự kiện phím tổng hợp.
+  initEmbed(switchTab, {
+    setFocus: focus => setStudioFocus(focus),
+    escape: () => document.dispatchEvent(
+      new KeyboardEvent('keydown', {key: 'Escape', bubbles: true}))
+  });
   await loadUiContract(); // merged contract for the Web Components; silent fallback
   initWorkflowEditor(); // palette/canvas/panel from @muonroi/ui-engine-components
   // Guide: show on first visit, dismissible, reopenable via ? button.
@@ -135,8 +172,14 @@ export async function init() {
     localStorage.setItem('muonroi-studio-guide-dismissed', '1');
   });
   $('helpBtn').addEventListener('click', () => {
+    switchTab('dashboard');
     $('guidePanel').hidden = false;
     $('guidePanel').scrollIntoView({behavior:'smooth'});
+  });
+  // Mục nâng cao trong Quản trị: tải dữ liệu lần đầu khi mở.
+  let ruleDepthLoaded = false;
+  $('ruleDepthCard')?.addEventListener('toggle', e => {
+    if (e.target.open && !ruleDepthLoaded) { ruleDepthLoaded = true; loadRuleDepth(); }
   });
 
   document.querySelectorAll('[data-start]').forEach(b =>
@@ -173,7 +216,9 @@ export async function init() {
   $('wfJsonApply').addEventListener('click', () => {
     try {
       snapshot();
-      S.graph = JSON.parse($('wfJson').value);
+      // The JSON view masks secrets; applying it must not overwrite a
+      // secret held in memory (or the stored one) with the mask.
+      S.graph = mergeMaskedSecrets(JSON.parse($('wfJson').value), S.graph);
       S.templateType = S.graph.metadata?.templateType || S.templateType;
       renderSimPanel(); refreshWorkflow();
       toast('Đã áp dụng JSON.');
@@ -262,26 +307,42 @@ export async function init() {
   // wraps the Studio; dashboard/admin load real /api/admin/* data.
   initShell(switchTab);
   initCredentials();
-  // User login (demo account one-click) + license badge/activation token.
-  await initAuth();
+  // Đăng nhập (không tự mở hộp) + huy hiệu bản quyền. Lỗi ở từng phần
+  // không được làm kẹt trạng thái "Đang kiểm tra…" của phần còn lại.
+  try { await initAuth(); }
+  catch { toast('Chưa kiểm tra được đăng nhập — bạn vẫn xem và chạy thử được.', 7000); }
   initRealtime(); // presence + run progress (no-op when logged out)
   loadDashboard();
-  await loadUiActivation();
+  try { await loadUiActivation(); } catch { /* huy hiệu đã có trạng thái dự phòng */ }
 
-  const templateList = await api('/api/studio/workflow-templates');
-  S.templates = Object.fromEntries(templateList.map(t => [t.key, t]));
-  await loadSchemas();
-  const pdfDefault = await api('/api/studio/pdf-templates/default');
-  S.pdfTemplate = pdfDefault.template;
-  renderFieldList(); renderBands(); renderPdfProps();
+  try {
+    const templateList = await api('/api/studio/workflow-templates');
+    S.templates = Object.fromEntries(templateList.map(t => [t.key, t]));
+  } catch { toast('Chưa tải được mẫu quy trình từ máy chủ. Hãy tải lại trang sau ít phút.', 7000); }
+  try { await loadSchemas(); }
+  catch { $('dataTable').innerHTML = '<p class="muted">Chưa tải được dữ liệu. Hãy tải lại trang sau ít phút.</p>'; }
+  try {
+    const pdfDefault = await api('/api/studio/pdf-templates/default');
+    S.pdfTemplate = pdfDefault.template;
+    renderFieldList(); renderBands(); renderPdfProps();
+  } catch { toast('Chưa tải được mẫu PDF mặc định từ máy chủ.', 7000); }
   await loadTemplate('pricing');
   loadSavedWorkflows(); loadSavedPdfTemplates(); loadData(); loadOutbox(); loadMyWorkflows();
   const deepLinkId = new URLSearchParams(location.search).get('workflow');
   if (deepLinkId) {
     switchTab('workflow');
     try { await openSavedWorkflow(Number(deepLinkId)); }
-    catch { toast('Không mở được workflow từ liên kết — có thể đã bị xoá.'); }
+    catch { toast('Không mở được quy trình từ liên kết — có thể đã bị xoá.'); }
+  } else if (embedInitialTab) {
+    switchTab(embedInitialTab);
   }
 }
 initApiKeyField();
-document.addEventListener('DOMContentLoaded', () => init().catch(e => toast('Lỗi khởi tạo: ' + e.message)));
+document.addEventListener('DOMContentLoaded', () => init().catch(e => {
+  toast('Lỗi khởi tạo: ' + e.message + ' — hãy tải lại trang.', 9000);
+  for (const id of ['dashboardBody', 'billingBody', 'adminBody', 'credentialsBody'])
+    if ($(id)?.textContent.includes('Đang kiểm tra'))
+      $(id).innerHTML = '<p class="muted">Chưa tải được nội dung. Hãy tải lại trang sau ít phút.</p>';
+  if ($('authArea')?.textContent.includes('Đang kiểm tra'))
+    $('authArea').innerHTML = '<button class="btn small secondary" type="button" onclick="location.reload()">Tải lại trang</button>';
+}));

@@ -8,7 +8,7 @@
 import { loadContract } from '@muonroi/ui-engine-contract';
 import { cycleAdjacency, findCycleNode } from './graph-cycle.js';
 import { S } from './state.js';
-import { esc, money } from './util.js';
+import { esc, fmtDateTime, money, planLabel } from './util.js';
 
 /* ───────────────────────── Node definitions ───────────────────────── */
 export const NODE_DEFS = {
@@ -40,6 +40,10 @@ export const NODE_DEFS = {
   loop:         {icon:'repeat', label:'Lặp qua danh sách', group:'Luồng nâng cao', desc:'Lặp từng mục, gom kết quả', generic:true},
   merge:        {icon:'merge', label:'Gộp nhánh (chờ hội tụ)', group:'Luồng nâng cao', desc:'Chờ các nhánh xong rồi gộp dữ liệu', generic:true},
   subWorkflow:  {icon:'layers', label:'Gọi quy trình con', group:'Luồng nâng cao', desc:'Chạy quy trình đã xuất bản khác như một bước', generic:true},
+  code:         {icon:'bot', label:'Mã JavaScript', group:'Luồng nâng cao', desc:'Biểu thức JavaScript chạy trong vùng cách ly an toàn (sandbox), rẽ nhánh Đúng/Sai', generic:true},
+  feel:         {icon:'branch', label:'Điều kiện nâng cao', group:'Luồng nâng cao', desc:'Viết điều kiện dạng total >= 100 (chuẩn FEEL/DMN), rẽ nhánh Đúng/Sai', generic:true},
+  liquid:       {icon:'note', label:'Mẫu văn bản', group:'Xử lý dữ liệu', desc:'Dựng văn bản từ mẫu chứa dữ liệu, vd Xin chào {{ name }} (cú pháp Liquid)', generic:true},
+  cepCheck:     {icon:'shield', label:'Chống lạm dụng', group:'Kiểm tra & rẽ nhánh', desc:'Cảnh báo khi khách thử coupon/đặt đơn quá nhanh trong ít phút (theo dõi hành vi theo thời gian)', generic:true},
   end:          {icon:'flag', label:'Kết thúc', group:'Bắt đầu', desc:'Điểm kết thúc quy trình', generic:true}
 };
 export const LOCKED_TYPES = new Set(['cart','stock','generatedDiscount','final']);
@@ -51,7 +55,7 @@ export const OPERATORS = [['eq','Bằng'],['ne','Khác'],['gt','Lớn hơn'],['g
   ['lt','Nhỏ hơn'],['lte','Nhỏ hơn hoặc bằng'],['contains','Chứa'],['in','Nằm trong danh sách'],
   ['isEmpty','Trống'],['notEmpty','Không trống']];
 export const TRIGGER_TYPES = new Set(['trigger', 'webhook-trigger', 'schedule-trigger', 'cart']);
-export const BRANCH_TYPES = new Set(['condition', 'segment']);
+export const BRANCH_TYPES = new Set(['condition', 'segment', 'code', 'feel', 'cepCheck']);
 export const NO_OUTPUT_TYPES = new Set(['end', 'pdfOutput']);
 
 /* Built-in config-field metadata. Mirrors the BE NodeCatalog contract so the
@@ -72,7 +76,7 @@ export const CONFIG_FIELDS = {
       ['everyMinutes','hourly','daily','weekly'],true),
     F('everyMinutes','Mỗi bao nhiêu phút?','number',30), F('time','Lúc mấy giờ? (giờ Việt Nam)','string','09:00'),
     F('weekday','Vào thứ mấy?','number',1), F('cron','Cron','string','0 9 * * *',[],true),
-    F('timezone','Múi giờ','string','Asia/Bangkok')],
+    F('timezone','Múi giờ','string','Asia/Ho_Chi_Minh')],
   condition: [F('field','Trường dữ liệu','string','tier',[],true),
     F('operator','So sánh','string','eq',OPERATORS.map(o => o[0]),true), F('value','Giá trị','string','vip')],
   segment: [F('field','Trường dữ liệu','string','tier',[],true),
@@ -83,9 +87,19 @@ export const CONFIG_FIELDS = {
   setField: [F('field','Trường cần đặt','string','price',[],true),
     F('formula','Công thức','string','price * 1.05',[],true)],
   decisionTable: [F('tableId','Bảng quyết định','string','discount-pricing',
-      ['discount-pricing','shipping-pricing','tax-pricing']),
-    F('inputMapping','Ánh xạ dữ liệu đầu vào (mỗi dòng: đầu-vào=dữ-liệu, vd subtotal=total)')],
-  discount: [F('percent','Giảm (%)','number',15), F('assumedBasket','Giỏ hàng giả định để ước tính','number',200)],
+      ['discount-pricing','shipping-pricing','tax-pricing','promotion-stacking','risk-flags','shipping-priority','coupon-unique']),
+    F('inputMapping','Ghép cột với dữ liệu (mỗi dòng: cotBang=truongDuLieu)'),
+    F('hitPolicy','Khi nhiều dòng khớp','string','',
+      ['','First','Unique','Collect','Priority','OutputOrder','CollectSum','CollectMin','CollectMax','CollectCount'])],
+  code: [F('expression','Biểu thức JavaScript','string','total > 100',[],true),
+    F('outputFields','Trường ghi thêm khi Đúng (mỗi dòng: tenTruong=bieuThuc)')],
+  feel: [F('expression','Biểu thức điều kiện','string','total >= 100',[],true),
+    F('outputFields','Trường ghi thêm khi Đúng (mỗi dòng: tenTruong=giaTri)')],
+  liquid: [F('template','Mẫu văn bản','string','Xin chào {{ name }}',[],true),
+    F('outputField','Trường chứa kết quả','string','liquidOutput')],
+  cepCheck: [F('cepKind','Hành vi theo dõi','string','coupon',['coupon','order'],true),
+    F('customerField','Trường mã khách','string','customerId')],
+  discount: [F('percent','Giảm (%)','number',15), F('assumedBasket','Giỏ hàng giả định để ước tính (₫)','number',500000)],
   'http-request': [F('credentialId','Khoá kết nối (header API)'),
     F('method','Cách gọi','string','GET',['GET','POST','PUT','DELETE'],true),
     F('url','Địa chỉ API (URL)','string','https://example.com/',[],true),
@@ -94,7 +108,7 @@ export const CONFIG_FIELDS = {
     F('continueOnError','Tiếp tục chạy các bước sau nếu gọi API lỗi','boolean',true)],
   approval: [F('message','Nội dung yêu cầu duyệt','string','Đơn cần duyệt')],
   createCoupon: [F('code','Mã coupon','string','STUDIO10'), F('percent','Giảm (%)','number',10),
-    F('maxDiscount','Giảm tối đa','number',100)],
+    F('maxDiscount','Giảm tối đa (₫)','number',100000)],
   notification: [F('channel','Kênh','string','email',['email','slack','sms','zalo']),
     F('smtpCredentialId','Khoá email SMTP'), F('slackCredentialId','Khoá Slack webhook'),
     F('to','Email người nhận'), F('subject','Tiêu đề email','string','Thông báo từ Muonroi Studio'),
@@ -109,7 +123,7 @@ export const CONFIG_FIELDS = {
     F('value','Mức giảm','number',10), F('minSubtotal','Đơn tối thiểu','number',0),
     F('requiredTier','Chỉ hạng khách')],
   shipping: [F('mode','Cách tính','string','threshold',['threshold','flat']),
-    F('freeShippingThreshold','Miễn phí khi đơn từ','number',300), F('flatFee','Phí cố định','number',0)],
+    F('freeShippingThreshold','Miễn phí khi đơn từ (₫)','number',300000), F('flatFee','Phí cố định (₫)','number',0)],
   tax: [F('taxRatePercent','Thuế suất % (để trống = theo quốc gia)','number',null)],
   risk: [F('reviewThreshold','Ngưỡng điểm cần duyệt (để trống = của shop)','number',null)],
   loop: [F('sourceFact','Danh sách sẽ lặp','string','items',[],true),
@@ -148,6 +162,12 @@ function builtInDef(type) {
    any built-in type the payload is missing, so palette/canvas/panel always
    see all 26 types. A BE-only new type is registered in NODE_DEFS too, so
    sentences/wizard/palette filtering pick it up with no FE release. */
+const FRIENDLY_NODE_TEXT = {
+  feel: {label: NODE_DEFS.feel.label, desc: NODE_DEFS.feel.desc},
+  liquid: {label: NODE_DEFS.liquid.label, desc: NODE_DEFS.liquid.desc},
+  cepCheck: {label: NODE_DEFS.cepCheck.label, desc: NODE_DEFS.cepCheck.desc},
+  code: {label: NODE_DEFS.code.label, desc: NODE_DEFS.code.desc}
+};
 let contract = {contractVersion:'built-in', nodes:Object.keys(NODE_DEFS).map(builtInDef)};
 export function mergedContract() { return contract; }
 export function contractDef(type) { return contract.nodes.find(n => n.type === type); }
@@ -162,9 +182,16 @@ export async function loadUiContract() {
       if (node.label?.vi) local.label = node.label.vi;
       if (node.group?.vi) local.group = node.group.vi;
       if (node.description?.vi) local.desc = node.description.vi;
+      // Nhãn thân thiện cho bước nâng cao thắng nhãn kỹ thuật từ máy chủ
+      // (FEEL/Liquid/CEP chỉ còn trong mô tả giải thích một dòng).
+      const friendly = FRIENDLY_NODE_TEXT[node.type];
+      if (friendly) Object.assign(local, friendly);
       const keys = new Set((node.config || []).map(f => f.key));
       const extra = (CONFIG_FIELDS[node.type] || []).filter(f => !keys.has(f.key));
-      return {...node, icon:node.icon || local.icon, config:[...(node.config || []), ...extra]};
+      return {...node, icon:node.icon || local.icon,
+        label:{...(node.label || {}), vi:local.label},
+        description:{...(node.description || {}), vi:local.desc},
+        config:[...(node.config || []), ...extra]};
     });
     const seen = new Set(nodes.map(n => n.type));
     for (const type of Object.keys(NODE_DEFS)) if (!seen.has(type)) nodes.push(builtInDef(type));
@@ -187,7 +214,7 @@ export function visibleTypes() {
 }
 
 /* ───────────────────────── Graph helpers ───────────────────────── */
-export const cart = {tenantId:'default', tier:'vip', unitPrice:600, quantity:1, stock:5,
+export const cart = {tenantId:'default', tier:'vip', unitPrice:600000, quantity:1, stock:5,
   coupon:'WELCOME10', region:'VN-HCM', loyaltyYears:6, customerName:'An Nguyen'};
 
 export function snapshot() {
@@ -209,18 +236,22 @@ export function defaultConfig(type) {
     segment:{field:'tier', operator:'eq', value:'vip'},
     validation:{field:'price', operator:'lte', value:'0', message:'Giá phải lớn hơn 0.'},
     setField:{field:'price', formula:'price * 1.05'},
-    decisionTable:{tableId:'discount-pricing', inputMapping:''},
+    decisionTable:{tableId:'discount-pricing', inputMapping:'', hitPolicy:''},
+    code:{expression:'total > 100', outputFields:''},
+    feel:{expression:'total >= 100', outputFields:''},
+    liquid:{template:'Xin chào {{ name }}, tổng đơn {{ total }}.', outputField:'liquidOutput'},
+    cepCheck:{cepKind:'coupon', customerField:'customerId'},
     coupon:{code:'WELCOME10'}, customDiscount:{mode:'percent', value:10, minSubtotal:0, requiredTier:''},
-    shipping:{mode:'threshold', freeShippingThreshold:300, flatFee:0},
+    shipping:{mode:'threshold', freeShippingThreshold:300000, flatFee:0},
     tax:{taxRatePercent:null}, risk:{reviewThreshold:null}, tier:{tierOverride:''},
-    discount:{percent:15, assumedBasket:200}, createCoupon:{code:'STUDIO10', percent:10, maxDiscount:100},
+    discount:{percent:15, assumedBasket:500000}, createCoupon:{code:'STUDIO10', percent:10, maxDiscount:100000},
     approval:{message:'Đơn cần duyệt'},
     notification:{channel:'email', smtpCredentialId:'', slackCredentialId:'', to:'',
       subject:'Thông báo từ Muonroi Studio', message:'Xin chào {name}!'},
     generatePdf:{templateId:'', documentType:'invoice'}, pdfOutput:{templateId:'', documentType:'invoice'},
     'webhook-trigger':{secret:''},
     'schedule-trigger':{scheduleKind:'daily', time:'09:00', everyMinutes:30, weekday:1,
-      cron:'0 9 * * *', timezone:'Asia/Bangkok'},
+      cron:'0 9 * * *', timezone:'Asia/Ho_Chi_Minh'},
     loop:{sourceFact:'items', itemFact:'item', indexFact:'index', collectFact:'', resultFact:'loopResults',
       maxIterations:50, onItemError:'stop'},
     merge:{mergePolicy:'lastWins', onBranchError:'continue'},
@@ -264,7 +295,7 @@ export function sentenceFor(node) {
     case 'condition': case 'segment': return `Nếu ${c.field || 'trường'} ${op} ${c.value ?? ''} thì đi nhánh Đúng, ngược lại nhánh Sai`;
     case 'validation': return `Chặn lưu khi ${c.field || 'trường'} ${op} ${c.value ?? ''}: “${c.message || 'Dữ liệu không hợp lệ'}”`;
     case 'setField': return `Đặt ${c.field || 'trường'} = ${c.formula || '(chưa có công thức)'}`;
-    case 'discount': return `Giảm ${c.percent || 0}% (giỏ giả định ${money(c.assumedBasket || 200)})`;
+    case 'discount': return `Giảm ${c.percent || 0}% (giỏ giả định ${money(c.assumedBasket || 500000)})`;
     case 'createCoupon': return `Tạo coupon ${c.code || 'STUDIO10'} giảm ${c.percent || 10}%`;
     case 'approval': return `Tạo yêu cầu duyệt: ${c.message || 'Cần duyệt'}`;
     case 'notification': {
@@ -277,6 +308,12 @@ export function sentenceFor(node) {
     }
     case 'loop': return `Lặp qua từng mục của ${c.sourceFact || 'danh sách'} (tối đa ${c.maxIterations || 50} vòng)${c.collectFact ? `, gom ${c.collectFact} vào ${c.resultFact || 'loopResults'}` : ''}`;
     case 'merge': return 'Chờ các nhánh hội tụ, gộp dữ liệu rồi đi tiếp';
+    case 'code': return `Mã JavaScript: ${c.expression || '(chưa có biểu thức)'} → nhánh Đúng/Sai`;
+    case 'feel': return `Điều kiện nâng cao: ${c.expression || '(chưa có biểu thức)'} → nhánh Đúng/Sai`;
+    case 'liquid': return `Dựng văn bản từ mẫu vào ${c.outputField || 'liquidOutput'}`;
+    case 'cepCheck': return c.cepKind === 'order'
+      ? 'Cảnh báo khi khách đặt ≥8 đơn trong 5 phút'
+      : 'Cảnh báo khi khách thử coupon ≥5 lần trong 10 phút';
     case 'subWorkflow': return `Gọi quy trình con ${publishedWorkflowOptions().find(o => String(o.value) === String(c.workflowId))?.label || c.workflowId || '(chưa chọn)'}`;
     case 'webhook-trigger': return 'Khi hệ thống khác gửi dữ liệu tới địa chỉ webhook';
     case 'schedule-trigger': return `Tự chạy ${scheduleDescribe(c)} (giờ Việt Nam)`;
@@ -324,7 +361,7 @@ export function nextRunPreview(c) {
       next.setDate(next.getDate() + add);
     } else if (next <= now) next.setDate(next.getDate() + 1);
   }
-  return next.toLocaleString('vi-VN');
+  return fmtDateTime(next);
 }
 
 export function topoOrder(g) {
@@ -456,7 +493,7 @@ export function publishedWorkflowOptions() {
 export function editionOptions() {
   const list = S.uiOptions?.editions;
   if (!Array.isArray(list) || !list.length) return [];
-  return list.map(e => ({value:optValue(e), label:optLabel(e)})).filter(e => e.value !== '');
+  return list.map(e => ({value:optValue(e), label:planLabel(optValue(e))})).filter(e => e.value !== '');
 }
 export function permissionOptions() {
   const list = S.uiOptions?.permissions;
@@ -500,6 +537,17 @@ function nodeOutputFacts(node) {
         .map(name => ({name, label:`Kết quả quy trình con: ${name}`}));
       return mapped.length ? mapped
         : [{name:'subWorkflowName', label:'Tên quy trình con đã chạy'}];
+    }
+    case 'cepCheck':
+      return [{name:'cepCount', label:'Số lần trong khoảng theo dõi'},
+        {name:'cepFlagged', label:'Có cảnh báo lạm dụng hay không'},
+        {name:'cepThreshold', label:'Ngưỡng cảnh báo lạm dụng'}];
+    case 'liquid':
+      return [{name:c.outputField || 'liquidOutput', label:'Văn bản đã dựng từ mẫu'}];
+    case 'code': case 'feel': {
+      return String(c.outputFields || '').split(/\n/)
+        .map(line => line.split('=')[0]?.trim()).filter(Boolean)
+        .map(name => ({name, label:`Trường ghi thêm: ${name}`}));
     }
     default: // condition/validation/segment/triggers/actions: no new facts
       return [];
@@ -569,4 +617,88 @@ export function fieldHtml(label, inner, hint) {
 export function selectInput(key, value, options) {
   return `<select data-config="${key}">${options.map(([v, l]) =>
     `<option value="${esc(v)}" ${String(value ?? '') === String(v) ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>`;
+}
+
+/* ─────────────────── Secret masking + webhook signing ───────────────────
+   The server never returns stored secrets: a saved webhook secret (or a
+   literal auth header) comes back as SECRET_MASK. Saving the mask back
+   means "keep the stored value"; typing a new value rotates it; clearing
+   the field removes it. The JSON view masks the same way, so copying or
+   screenshotting it never leaks a secret typed in this session either. */
+export const SECRET_MASK = '••••••••';
+const SECRET_KEY_RE = /secret|password|passwd|token|apikey|api_key|authorization|credential/i;
+const SENSITIVE_HEADERS = new Set(['authorization', 'proxy-authorization',
+  'x-api-key', 'api-key', 'x-auth-token', 'x-webhook-secret', 'cookie']);
+const isSecretConfigKey = key =>
+  !/id$/i.test(key) && SECRET_KEY_RE.test(key);
+function mapHeaderLines(headers, map) {
+  return String(headers).replace(/\r\n/g, '\n').split('\n').map(line => {
+    const colon = line.indexOf(':');
+    if (colon <= 0) return line;
+    const name = line.slice(0, colon).trim();
+    const value = line.slice(colon + 1).trim();
+    const mapped = map(name, value);
+    return mapped === value ? line : (mapped ? `${name}: ${mapped}` : `${name}:`);
+  }).join('\n');
+}
+const isSensitiveHeader = (name, value) =>
+  !!value && !value.includes('{{') && SENSITIVE_HEADERS.has(name.toLowerCase());
+
+/** Deep copy of the graph with secret values masked (JSON view/export). */
+export function maskGraphSecrets(graph) {
+  const copy = JSON.parse(JSON.stringify(graph || {}));
+  for (const node of copy.nodes || []) {
+    const config = node.config || {};
+    for (const [key, value] of Object.entries(config)) {
+      if (typeof value !== 'string' || !value) continue;
+      if (isSecretConfigKey(key)) config[key] = SECRET_MASK;
+      else if (key.toLowerCase() === 'headers')
+        config[key] = mapHeaderLines(value,
+          (name, v) => isSensitiveHeader(name, v) ? SECRET_MASK : v);
+    }
+  }
+  return copy;
+}
+
+/** Applying edited JSON: a mask placeholder keeps the secret currently in
+    memory for that node (or stays a mask, which the server resolves to
+    the stored value on save) instead of overwriting it with bullets. */
+export function mergeMaskedSecrets(next, current) {
+  for (const node of next?.nodes || []) {
+    const before = (current?.nodes || []).find(n => n.id === node.id);
+    const config = node.config || {};
+    for (const [key, value] of Object.entries(config)) {
+      if (typeof value !== 'string') continue;
+      if (isSecretConfigKey(key) && value === SECRET_MASK &&
+          before?.config?.[key] && before.config[key] !== SECRET_MASK)
+        config[key] = before.config[key];
+      else if (key.toLowerCase() === 'headers' && value.includes(SECRET_MASK)) {
+        const beforeHeaders = before?.config?.[key] || '';
+        config[key] = mapHeaderLines(value, (name, v) => {
+          if (v !== SECRET_MASK) return v;
+          const line = beforeHeaders.split('\n')
+            .find(l => l.slice(0, l.indexOf(':')).trim().toLowerCase() === name.toLowerCase());
+          return line ? line.slice(line.indexOf(':') + 1).trim() : SECRET_MASK;
+        });
+      }
+    }
+  }
+  return next;
+}
+
+/** Headers for a signed webhook call: HMAC-SHA256 over
+    "<unixSeconds>.<rawBody>", hex, prefixed sha256=. Matches the server
+    (WebhookSignature) and docs/WEBHOOK-SECURITY.md. */
+export async function webhookAuthHeaders(secret, bodyText) {
+  if (!secret || secret === SECRET_MASK) return {};
+  const timestamp = Math.floor(Date.now() / 1000);
+  const key = await crypto.subtle.importKey('raw',
+    new TextEncoder().encode(secret),
+    {name: 'HMAC', hash: 'SHA-256'}, false, ['sign']);
+  const mac = await crypto.subtle.sign('HMAC', key,
+    new TextEncoder().encode(`${timestamp}.${bodyText}`));
+  const hex = [...new Uint8Array(mac)]
+    .map(b => b.toString(16).padStart(2, '0')).join('');
+  return {'X-Muonroi-Timestamp': String(timestamp),
+          'X-Muonroi-Signature': `sha256=${hex}`};
 }

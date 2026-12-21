@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.ComponentModel.DataAnnotations;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using Muonroi.RuleEngine.DecisionTable;
@@ -29,8 +30,9 @@ public sealed class AdminController(AppDbContext db, TenantScope tenantScope) : 
     [HttpGet("executions")]
     public async Task<IActionResult> Executions(
         [FromQuery] string? tenantId, [FromQuery] string? customerId,
-        [FromQuery] int page = 1, [FromQuery] int pageSize = 20, CancellationToken ct = default)
+        [FromQuery][Range(1, 10000)] int page = 1, [FromQuery][Range(1, 100)] int pageSize = 20, CancellationToken ct = default)
     {
+        page = Math.Clamp(page, 1, 10000);
         pageSize = Math.Clamp(pageSize, 1, 100);
         TenantScope.Result scope = await tenantScope.ResolveAsync(
             db, HttpContext, tenantId ?? "default", ct);
@@ -39,9 +41,12 @@ public sealed class AdminController(AppDbContext db, TenantScope tenantScope) : 
             .Where(e => e.TenantId == scope.TenantId).AsQueryable();
         if (!string.IsNullOrEmpty(customerId)) query = query.Where(e => e.CustomerId == customerId);
         int total = await query.CountAsync(ct);
-        var items = await query.Skip((page - 1) * pageSize).Take(pageSize)
-            .Select(e => new { e.Id, e.Kind, e.TenantId, e.CustomerId, e.Decision, e.GrandTotal, e.DurationMs, e.CreatedAt })
-            .ToListAsync(ct);
+        var rows = await query.Skip((page - 1) * pageSize).Take(pageSize).ToListAsync(ct);
+        var items = rows.Select(e => new
+        {
+            e.Id, e.Kind, e.TenantId, e.CustomerId, e.Decision,
+            GrandTotal = VndMoney.Round(e.GrandTotal), e.DurationMs, e.CreatedAt
+        }).ToList();
         return Ok(new { total, page, pageSize, items });
     }
 
@@ -54,7 +59,7 @@ public sealed class AdminController(AppDbContext db, TenantScope tenantScope) : 
         if (rowError is not null) return rowError;
         return Ok(new
             {
-                e.Id, e.Kind, e.TenantId, e.CustomerId, e.Decision, e.GrandTotal, e.CreatedAt,
+                e.Id, e.Kind, e.TenantId, e.CustomerId, e.Decision, GrandTotal = VndMoney.Round(e.GrandTotal), e.CreatedAt,
                 Request = JsonDocument.Parse(e.RequestJson).RootElement,
                 Response = JsonDocument.Parse(e.ResponseJson).RootElement
             });
@@ -162,6 +167,7 @@ public sealed class AdminController(AppDbContext db, TenantScope tenantScope) : 
     public async Task<IActionResult> UpsertDecisionTable(
         string tableId, [FromBody] DecisionTable table,
         [FromServices] DecisionTableValidator validator,
+        [FromServices] Muonroi.Caching.Abstractions.Distributed.IMCacheService cache,
         [FromQuery] string tenantId = "default", CancellationToken ct = default)
     {
         TenantScope.Result scope = await tenantScope.ResolveAsync(db, HttpContext, tenantId, ct);
@@ -186,10 +192,13 @@ public sealed class AdminController(AppDbContext db, TenantScope tenantScope) : 
         existing.TableJson = JsonSerializer.Serialize(table, SeedData.JsonOptions);
         existing.UpdatedAt = DateTime.UtcNow;
         await db.SaveChangesAsync(ct);
+        await cache.RemoveAsync(DbDecisionTableStore.CacheKey(tenantId, tableId), ct);
+        await cache.RemoveAsync(DbDecisionTableStore.CacheKey("default", tableId), ct);
         return Ok(new { existing.TableId, existing.TenantId, existing.Version });
     }
 
-    public sealed record ExecuteTableInput(Dictionary<string, object?> Inputs);
+    public sealed record ExecuteTableInput(
+        Dictionary<string, object?> Inputs, string? HitPolicy = null);
 
     [HttpPost("decision-tables/{tableId}/execute")]
     public async Task<IActionResult> ExecuteDecisionTable(
@@ -221,13 +230,31 @@ public sealed class AdminController(AppDbContext db, TenantScope tenantScope) : 
                 }
                 : value;
         }
-        DecisionTableExecutionResult result = await executor.ExecuteAsync(table, facts, ct);
-        return Ok(new
+        // HitPolicyExecutor wraps the package executor (Collect*/OutputOrder
+        // workaround, Unique friendly error — docs/RULE-ENGINE-DEPTH-PLAN.md §2).
+        HitPolicy? policyOverride = Enum.TryParse<HitPolicy>(
+            input.HitPolicy, ignoreCase: true, out HitPolicy parsed) ? parsed : null;
+        var stopwatch = System.Diagnostics.Stopwatch.StartNew();
+        try
         {
-            tableId, record.Version, result.Matched, result.MatchedRowIds,
-            HitPolicy = result.HitPolicy.ToString(),
-            Outputs = result.Outputs.Select(o => new { o.RowId, o.Outputs }),
-            EvaluationMs = result.EvaluationTime.TotalMilliseconds
-        });
+            Services.HitPolicyExecutor.Result result =
+                await new Services.HitPolicyExecutor(executor)
+                    .ExecuteAsync(table, facts, policyOverride, ct);
+            stopwatch.Stop();
+            return Ok(new
+            {
+                tableId, record.Version, result.Matched, result.MatchedRowIds,
+                HitPolicy = result.Policy.ToString(),
+                HitPolicyLabelVi = Services.HitPolicyExecutor.LabelVi(result.Policy),
+                result.AggregatedByDemo,
+                Outputs = result.Rows,
+                AggregatedOutputs = result.Outputs,
+                EvaluationMs = stopwatch.Elapsed.TotalMilliseconds
+            });
+        }
+        catch (Services.HitPolicyExecutor.HitPolicyViolationException ex)
+        {
+            return UnprocessableEntity(new { error = ex.Message });
+        }
     }
 }

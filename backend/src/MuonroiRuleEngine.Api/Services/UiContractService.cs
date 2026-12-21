@@ -28,7 +28,11 @@ public sealed class UiContractService
         // optionsSource/expression as invalid, which made loadContract throw
         // and Studio silently fall back to its built-in contract (losing
         // secret masking, expression metadata, dynamic options…).
-        DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull
+        DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull,
+        // generatedAt must end with "Z" (ISO-8601 UTC), not "+00:00" —
+        // same converters Program.cs registers for the MVC JSON options;
+        // this payload is serialized by hand so it needs them too.
+        Converters = { new UtcDateTimeJsonConverter(), new UtcDateTimeOffsetJsonConverter() }
     };
 
     private readonly Lazy<(byte[] Payload, string ETag)> _cached = new(BuildPayload);
@@ -228,9 +232,9 @@ public sealed class UiContractService
                     "The ApiKey is missing or wrong (header X-Api-Key)."),
                 guidance = I18n(
                     "Mở mục “Nâng cao: khoá API” trong Studio, dán giá trị ApiKey trong " +
-                    "Render → Environment (không phải AgentApiKey), rồi thử lại.",
+                    "biến môi trường trên máy chủ (không phải AgentApiKey), rồi thử lại.",
                     "Open “Advanced: API key” in Studio, paste the ApiKey value from " +
-                    "Render → Environment (not AgentApiKey), then retry.")
+                    "the ApiKey environment variable on the server (not AgentApiKey), then retry.")
             },
             new
             {
@@ -239,9 +243,9 @@ public sealed class UiContractService
                     "Thiếu hoặc sai X-Api-Key cho Agent API, hoặc Agent API chưa được bật.",
                     "Missing/wrong X-Api-Key for the Agent API, or the Agent API is not enabled."),
                 guidance = I18n(
-                    "Admin đặt biến môi trường AgentApiKey (Render → Environment); agent gửi " +
+                    "Admin đặt biến môi trường AgentApiKey trên máy chủ; agent gửi " +
                     "header X-Api-Key khớp với khoá đó. Chưa đặt khoá thì Agent API trả 503.",
-                    "The admin sets the AgentApiKey environment variable (Render → Environment); " +
+                    "The admin sets the AgentApiKey environment variable on the server; " +
                     "the agent sends a matching X-Api-Key header. Without a key the Agent API returns 503.")
             },
             new
@@ -260,7 +264,7 @@ public sealed class UiContractService
             {
                 code = "not-found",
                 message = I18n(
-                    "Không tìm thấy đối tượng được yêu cầu (workflow/lần chạy/mẫu).",
+                    "Không tìm thấy đối tượng được yêu cầu (workflow/lượt chạy/mẫu).",
                     "The requested object was not found (workflow/run/template)."),
                 guidance = I18n(
                     "Kiểm tra lại id; đối tượng có thể đã bị xoá hoặc thuộc tenant khác.",

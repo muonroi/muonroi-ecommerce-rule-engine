@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.ComponentModel.DataAnnotations;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using Muonroi.Governance.License;
@@ -46,16 +47,22 @@ public sealed class StudioController(
         new { key = "campaign", title = "Chạy campaign",
               description = "Ví dụ: tặng coupon VIP15 cho khách VIP.",
               graph = StudioDefaults.CampaignTemplate() },
-        new { key = "automation", title = "Automation: webhook → HTTP → thông báo",
-              description = "Ví dụ: hệ thống khác gửi đơn tới webhook, đơn lớn thì gọi API và thông báo.",
+        new { key = "automation", title = "Automation: webhook → kiểm tra → thông báo đội vận hành",
+              description = "Ví dụ: hệ thống khác gửi đơn tới webhook; đơn từ 500.000đ trở lên thì " +
+                            "gửi email thông báo cho đội vận hành (địa chỉ mẫu, đổi thành email thật của shop).",
               graph = StudioDefaults.AutomationTemplate() },
         new { key = "schedule", title = "Automation theo lịch",
               description = "Ví dụ: mỗi ngày 9 giờ sáng tự nhắc việc (giờ Việt Nam).",
               graph = StudioDefaults.ScheduleTemplate() },
         new { key = "advanced", title = "Luồng nâng cao: lặp + gộp nhánh + quy trình con",
-              description = "Ví dụ: lặp qua từng món hàng (dữ liệu mẫu items=[100,200,300], total=600), " +
+              description = "Ví dụ: lặp qua từng món hàng (dữ liệu mẫu items=[100000,200000,300000]đ, total=600000đ), " +
                             "hai nhánh kiểm tra gộp lại, rồi gọi quy trình con tính phí đóng gói.",
               graph = StudioDefaults.AdvancedFlowTemplate() },
+        new { key = "rule-depth", title = "Chống lạm dụng coupon (CEP) + cộng dồn khuyến mãi",
+              description = "Ví dụ: khách thử coupon ≥5 lần/10 phút thì chặn (CEP); " +
+                            "khuyến mãi cộng dồn theo bảng CollectSum; kiểm tra bằng JavaScript sandbox; " +
+                            "dựng thông báo bằng Liquid. Dữ liệu mẫu: customerId, tier=vip, subtotal=600000 (đ), couponCount=2.",
+              graph = StudioDefaults.RuleDepthTemplate() },
         new { key = "blank", title = "Trang trắng",
               description = "Bắt đầu từ đầu, tự kéo thả các bước.",
               graph = StudioDefaults.BlankTemplate() }
@@ -148,7 +155,7 @@ public sealed class StudioController(
             }),
             discountPercent = percent,
             assumedBasket,
-            estimatedCost = decimal.Round(matched.Count * assumedBasket * percent / 100m, 2),
+            estimatedCost = VndMoney.Round(matched.Count * assumedBasket * percent / 100m),
             couponCodePreview = couponCode,
             note = "Ước tính = số khách khớp × giỏ hàng giả định × % giảm. Chưa gửi gì cả."
         });
@@ -200,7 +207,7 @@ public sealed class StudioController(
             matchedCount = matched.Count,
             couponCode,
             discountPercent = percent,
-            estimatedCost = decimal.Round(matched.Count * assumedBasket * percent / 100m, 2),
+            estimatedCost = VndMoney.Round(matched.Count * assumedBasket * percent / 100m),
             outboxCreated,
             sentReal,
             runId = campaignRun.Id,
@@ -229,8 +236,8 @@ public sealed class StudioController(
         WorkflowNode? discount = input.Graph.Nodes.FirstOrDefault(n => n.Type == "discount");
         WorkflowNode? coupon = input.Graph.Nodes.FirstOrDefault(n => n.Type == "createCoupon");
         decimal percent = DynamicWorkflowEngine.GetDecimal(discount ?? coupon ?? new WorkflowNode(), "percent") ?? 0m;
-        decimal assumedBasket = discount is null ? 200m
-            : DynamicWorkflowEngine.GetDecimal(discount, "assumedBasket") ?? 200m;
+        decimal assumedBasket = discount is null ? 500_000m
+            : DynamicWorkflowEngine.GetDecimal(discount, "assumedBasket") ?? 500_000m;
         string couponCode = (coupon is null ? null : DynamicWorkflowEngine.GetString(coupon, "code"))
                             ?? "STUDIO10";
         return (matched, percent, assumedBasket, couponCode.ToUpperInvariant());
@@ -257,7 +264,7 @@ public sealed class StudioController(
         tenantId = scope.TenantId!;
         var all = await db.Workflows.AsNoTracking()
             .Where(w => w.TenantId == tenantId).OrderByDescending(w => w.Version).ToListAsync(ct);
-        return Ok(all.GroupBy(w => w.Name).Select(g => g.First()).Select(WorkflowDto));
+        return Ok(all.GroupBy(w => w.Name).Select(g => g.First()).Select(w => WorkflowDto(w)));
     }
 
     [HttpGet("workflows/{id:int}")]
@@ -277,7 +284,7 @@ public sealed class StudioController(
         if (!scope.Ok) return scope.Error!;
         return Ok((await db.Workflows.AsNoTracking()
             .Where(w => w.TenantId == scope.TenantId && w.Name == name)
-            .OrderByDescending(w => w.Version).ToListAsync(ct)).Select(WorkflowDto));
+            .OrderByDescending(w => w.Version).ToListAsync(ct)).Select(w => WorkflowDto(w)));
     }
 
     [HttpPost("workflows")]
@@ -293,6 +300,8 @@ public sealed class StudioController(
         input.TenantId = scope.TenantId!;
         var errors = ValidateGenericGraph(input.Graph);
         if (errors.Count > 0) return BadRequest(new { errors });
+        // QuotaGate covers isNewName + quota check + save atomically.
+        using IDisposable quotaLock = await QuotaGate.AcquireAsync(ct);
         // New workflow name = new quota slot; saving a new version is free.
         bool isNewName = !await db.Workflows.AnyAsync(
             w => w.TenantId == input.TenantId && w.Name == input.Name, ct);
@@ -330,7 +339,7 @@ public sealed class StudioController(
         return Created($"/api/studio/workflows/{def.Id}", WorkflowDto(def));
     }
 
-    public static object WorkflowDto(WorkflowDefinition w)
+    public static object WorkflowDto(WorkflowDefinition w, bool secretCleared = false)
     {
         string triggerType = "manual";
         string? scheduleCron = null;
@@ -362,8 +371,14 @@ public sealed class StudioController(
             w.NextRunAtUtc, w.LastRunAtUtc,
             TriggerType = triggerType,
             w.CreatedBy, w.AgentName,
+            // True only on a fresh clone whose inherited secret was
+            // cleared: the UI tells the owner to set a new one.
+            SecretCleared = secretCleared,
             ScheduleCron = scheduleCron,
-            Graph = JsonDocument.Parse(w.GraphJson).RootElement
+            // Secrets never leave the server: webhook secret / literal
+            // auth headers are masked (see GraphSecretRedactor). Saving
+            // the mask back keeps the stored value.
+            Graph = GraphSecretRedactor.RedactJson(w.GraphJson)
         };
     }
 
@@ -377,6 +392,7 @@ public sealed class StudioController(
         if (source is null) return NotFound(new { error = "Không tìm thấy quy trình." });
         IActionResult? rowError = await tenantScope.CheckRowAsync(db, HttpContext, source.TenantId, ct);
         if (rowError is not null) return rowError;
+        using IDisposable quotaLock = await QuotaGate.AcquireAsync(ct);
         BillingService.QuotaCheck quota = await billing.CheckAsync(source.TenantId, "workflow", ct);
         if (!quota.Allowed)
             return StatusCode(StatusCodes.Status403Forbidden, new { error = quota.ErrorVi });
@@ -388,17 +404,26 @@ public sealed class StudioController(
             name = $"{baseName} {suffix++}";
         WorkflowGraph? graph = JsonSerializer.Deserialize<WorkflowGraph>(source.GraphJson, SeedData.JsonOptions);
         bool hasWebhook = graph?.Nodes.Any(n => n.Type == "webhook-trigger") == true;
+        // A clone never inherits secrets: it gets its own webhook URL and
+        // the owner sets a fresh secret, so rotating/sharing one
+        // workflow's secret never silently affects the other.
+        bool secretCleared = graph is not null && GraphSecretRedactor.ClearSecrets(graph);
         var copy = new WorkflowDefinition
         {
             TenantId = source.TenantId, Name = name, Status = "draft",
-            Description = source.Description, GraphJson = source.GraphJson, Version = 1,
+            Description = source.Description,
+            GraphJson = graph is null
+                ? source.GraphJson
+                : JsonSerializer.Serialize(graph, SeedData.JsonOptions),
+            Version = 1,
             // A copy gets its OWN webhook key; the original URL stays untouched.
             WebhookKey = hasWebhook ? WorkflowSaveService.GenerateWebhookKey() : null,
             UpdatedAt = DateTime.UtcNow
         };
         db.Workflows.Add(copy);
         await db.SaveChangesAsync(ct);
-        return Created($"/api/studio/workflows/{copy.Id}", WorkflowDto(copy));
+        return Created($"/api/studio/workflows/{copy.Id}",
+            WorkflowDto(copy, secretCleared));
     }
 
     public sealed class RenameWorkflowRequest
@@ -605,7 +630,7 @@ public sealed class StudioController(
     // ── Outbox ──────────────────────────────────────────────────────────────
     [HttpGet("outbox")]
     public async Task<IActionResult> Outbox(
-        [FromQuery] string tenantId = "default", [FromQuery] int take = 50, CancellationToken ct = default)
+        [FromQuery] string tenantId = "default", [FromQuery][Range(1, 200)] int take = 50, CancellationToken ct = default)
     {
         TenantScope.Result scope = await tenantScope.ResolveAsync(db, HttpContext, tenantId, ct);
         if (!scope.Ok) return scope.Error!;

@@ -1,0 +1,59 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  build-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Frontend check + build (into backend wwwroot)
+        working-directory: frontend
+        run: |
+          npm install --no-audit --no-fund
+          npm run check
+          npm run build
+
+      # .NET 9 SDK required to build (SourceGenerators target Roslyn 4.13);
+      # the app itself targets net8.0. global.json pins the SDK.
+      - name: Set up .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: |
+            8.0.x
+            9.0.x
+
+      - name: Backend build + tests (incl. golden snapshots)
+        run: dotnet test backend/MuonroiRuleEngine.sln --nologo
+
+      # Muonroi Security Testing gate: OSS MSEC001-MSEC004 static audit +
+      # boundary runner (SARIF artifact), Enterprise license-gate check
+      # (MSEC101-107 only execute under a security.runtime_audit license),
+      # and manual attack scenarios. Already covered by the full run
+      # above; repeated as a named gate so failures are unambiguous.
+      - name: Muonroi Security Testing gate (MSEC001-004 + scenarios)
+        env:
+          SECURITY_SARIF_PATH: ${{ github.workspace }}/security.sarif
+        run: >
+          dotnet test backend/tests/MuonroiRuleEngine.Tests --no-build
+          --filter "FullyQualifiedName~MuonroiRuleEngine.Tests.Security"
+          --nologo
+
+      - name: Upload security SARIF
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: muonroi-security-sarif
+          path: security.sarif
+          if-no-files-found: ignore

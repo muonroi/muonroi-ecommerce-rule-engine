@@ -36,9 +36,9 @@ public sealed class CartItemInput
     [Required] public string Sku { get; set; } = string.Empty;
     public string Name { get; set; } = string.Empty;
     public string Category { get; set; } = "general";
-    [Range(0, 1_000_000)] public decimal UnitPrice { get; set; }
-    [Range(1, 10_000)] public int Quantity { get; set; } = 1;
-    [Range(0, 1_000_000)] public int Stock { get; set; }
+    [Range(0, 1_000_000_000, ErrorMessage = "Đơn giá phải từ 0 đến 1.000.000.000đ.")] public decimal UnitPrice { get; set; }
+    [Range(1, 10_000, ErrorMessage = "Số lượng phải từ 1 đến 10.000.")] public int Quantity { get; set; } = 1;
+    [Range(0, 1_000_000, ErrorMessage = "Tồn kho phải từ 0 đến 1.000.000.")] public int Stock { get; set; }
 }
 
 /// <summary>Per-shop (tenant) settings resolved before orchestration and carried in the context.</summary>

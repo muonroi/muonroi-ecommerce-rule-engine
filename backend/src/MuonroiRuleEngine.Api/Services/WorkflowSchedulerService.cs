@@ -11,7 +11,7 @@ namespace MuonroiRuleEngine.Api.Services;
 /// NextRunAtUtc BEFORE executing so a slow run cannot double-fire.
 /// Missed occurrences while the instance slept fire once, then the next
 /// future occurrence is scheduled (no catch-up storm).
-/// Limitation (honest): single-instance assumption — Render Free runs one
+/// Limitation (honest): single-instance assumption — the demo runs one
 /// instance and spins down when idle, so schedules only fire while awake.
 /// Disable with Schedule:Enabled=false (tests do this and call RunDueOnceAsync).
 /// </summary>

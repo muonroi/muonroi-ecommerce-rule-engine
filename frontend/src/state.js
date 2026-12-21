@@ -18,8 +18,8 @@ export const S = {
   lastSavedWorkflow: null,
   sampleFacts: [
     {key: 'name', value: 'Khách mẫu'}, {key: 'email', value: 'khach@example.com'},
-    {key: 'total', value: '600'}, {key: 'tier', value: 'vip'},
-    {key: 'items', value: '[100,200,300]'}
+    {key: 'total', value: '600000'}, {key: 'tier', value: 'vip'},
+    {key: 'items', value: '[100000,200000,300000]'}
   ],
   currentEntity: 'products',
   editingRecordId: null,

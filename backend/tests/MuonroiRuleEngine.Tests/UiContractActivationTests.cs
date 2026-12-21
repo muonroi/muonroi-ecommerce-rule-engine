@@ -27,13 +27,15 @@ public sealed class UiContractActivationTests(ApiFactory factory, Phase3Factory 
             .First(n => n.GetProperty("type").GetString() == type);
 
     [Fact]
-    public async Task Contract_Has29Nodes_WithPortsAndBilingualMetadata()
+    public async Task Contract_Has33Nodes_WithPortsAndBilingualMetadata()
     {
         JsonElement contract = await ContractAsync();
         Assert.Equal("1.0", contract.GetProperty("contractVersion").GetString());
         Assert.Equal("muonroi-ecommerce-rule-engine", contract.GetProperty("appId").GetString());
-        Assert.True(contract.TryGetProperty("generatedAt", out _));
-        Assert.Equal(29, contract.GetProperty("nodes").GetArrayLength());
+        // generatedAt is ISO-8601 UTC ending in "Z" (not "+00:00").
+        string generatedAt = contract.GetProperty("generatedAt").GetString()!;
+        Assert.EndsWith("Z", generatedAt);
+        Assert.Equal(33, contract.GetProperty("nodes").GetArrayLength());
         Assert.Equal(NodeCatalog.All.Length, contract.GetProperty("nodes").GetArrayLength());
 
         // Branch node: two outputs labelled Đúng/Sai (vi) + True/False (en).
@@ -118,7 +120,7 @@ public sealed class UiContractActivationTests(ApiFactory factory, Phase3Factory 
         Assert.EndsWith("/api/ui/contract",
             manifest.GetProperty("contractUrl").GetString());
         // Existing manifest shape unchanged: nodes still from NodeCatalog.
-        Assert.Equal(29, manifest.GetProperty("nodes").GetArrayLength());
+        Assert.Equal(33, manifest.GetProperty("nodes").GetArrayLength());
     }
 
     private static JsonElement DecodeJwtPayload(string token)

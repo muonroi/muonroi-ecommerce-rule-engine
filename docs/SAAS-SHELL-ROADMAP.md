@@ -66,7 +66,7 @@ features (billing, impersonation, audit UI) slot in without a rewrite.
 3. **Editions as data:** `Edition` entity (name, feature flags, limits —
    workflows/users/runs), tenant ↔ edition assignment, feature checks
    driven by edition + license tier together.
-4. **Billing:** Stripe/PayPal subscription checkout + webhooks driving
+4. **Billing:** Chuyển khoản/VNPay/MoMo subscription checkout + webhooks driving
    `SubscriptionStatus` (trialing/active/past-due/cancelled), invoices.
    Deliberately not in this round.
 5. **Impersonation:** host admin "login as tenant admin" with audit trail

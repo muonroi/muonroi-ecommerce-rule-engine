@@ -2,12 +2,14 @@
    Split from the former wwwroot/studio.js; user-facing strings stay Vietnamese. */
 import { S } from './state.js';
 import { client, handleApiKeyError, currentTenantId } from './api.js';
-import { fitToView, refreshWorkflow } from './workflow-editor.js';
+import { ensureNodesVisible, fitToView, refreshWorkflow } from './workflow-editor.js';
 import { icon } from './icons.js';
 import { switchTab } from './main.js';
+import { notifyPresence } from './embed.js';
 import { loadRuns } from './runs-logs.js';
 import { factsFromRows, renderSimPanel } from './simulation.js';
-import { $, esc, toast } from './util.js';
+import { $, confirmDialog, esc, fmtDateTime, promptDialog, toast } from './util.js';
+import { SECRET_MASK, webhookAuthHeaders } from './workflow-utils.js';
 
 /* ───────────────────────── Templates / save / load ───────────────────────── */
 export async function loadTemplate(key, name) {
@@ -21,7 +23,7 @@ export async function loadTemplate(key, name) {
     // The advanced template loops over items and branches on total; make
     // sure its sample facts are present even if the user edited/deleted
     // the default rows earlier.
-    for (const [factKey, factValue] of [['items', '[100,200,300]'], ['total', '600']]) {
+    for (const [factKey, factValue] of [['items', '[100000,200000,300000]'], ['total', '600000']]) {
       const row = S.sampleFacts.find(r => r.key.trim() === factKey);
       if (row) row.value = factValue;
       else S.sampleFacts.push({key: factKey, value: factValue});
@@ -51,11 +53,14 @@ export async function saveWorkflow(status) {
       description: S.currentDescription || null, status, graph: S.graph,
       expectedVersion: S.loadedWorkflowVersion ?? undefined});
     S.lastSavedWorkflow = saved;
+  notifyPresence();
+    notifyPresence(); // island: shell hiện đúng workflow đang sửa
     S.loadedWorkflowVersion = saved.version;
     toast(status === 'published'
       ? `Đã xuất bản “${saved.name}” (phiên bản ${saved.version}). Quy tắc bắt đầu áp dụng thật.`
       : `Đã lưu nháp “${saved.name}” (phiên bản ${saved.version}).`);
     $('aiBanner').hidden = true;
+    ensureNodesVisible(); // lưu không nhảy zoom, chỉ fit lại nếu canvas trống
     renderPublishInfo(saved, status);
     loadSavedWorkflows();
     loadMyWorkflows();
@@ -81,13 +86,12 @@ export function renderPublishInfo(saved, status) {
          <code id="webhookUrl">${esc(url)}</code>
          <button class="btn secondary small" id="copyWebhook">${icon('copy', 14)} Sao chép địa chỉ</button>
          <button class="btn secondary small" id="testWebhook">${icon('send', 14)} Gửi thử dữ liệu mẫu</button>
-         <span class="muted">Gửi thử sẽ chạy workflow thật với dữ liệu mẫu ở cột phải và ghi vào Run history.</span>`
+         <span class="muted">Gửi thử sẽ chạy quy trình thật với dữ liệu mẫu ở cột phải và ghi vào Lịch sử chạy.</span>`
       : `<strong>${icon('link', 15)} Webhook</strong> sẽ hoạt động tại <code>${esc(url)}</code> sau khi bạn bấm <b>Xuất bản</b>.`);
   }
   if (saved.nextRunAtUtc)
-    parts.push(`<strong>${icon('clock', 15)} Lịch đã kích hoạt.</strong> Lần chạy tới:
-      <b>${esc(new Date(saved.nextRunAtUtc).toLocaleString('vi-VN'))}</b> (giờ máy của bạn).
-      Lưu ý bản demo miễn phí chỉ chạy khi máy chủ đang thức.`);
+    parts.push(`<strong>${icon('clock', 15)} Lịch đã kích hoạt.</strong> Lượt chạy tới:
+      <b>${esc(fmtDateTime(saved.nextRunAtUtc))}</b> (giờ Việt Nam).`);
   if (!parts.length) { box.hidden = true; box.innerHTML = ''; return; }
   box.innerHTML = parts.join('<hr style="border:0;border-top:1px solid #cfe3d4;margin:10px 0"/>');
   box.hidden = false;
@@ -97,13 +101,20 @@ export function renderPublishInfo(saved, status) {
   });
   $('testWebhook')?.addEventListener('click', async () => {
     const secret = S.graph.nodes.find(n => n.type === 'webhook-trigger')?.config?.secret;
+    if (secret === SECRET_MASK) {
+      toast('Khoá bí mật đã lưu không hiện lại trong trình duyệt nên không gửi thử từ đây được. ' +
+        'Hãy gửi thử từ hệ thống của bạn, hoặc tạo khoá ngẫu nhiên mới trong bước Nhận webhook rồi xuất bản lại.', 10000);
+      return;
+    }
     try {
+      const bodyText = JSON.stringify(factsFromRows());
       const res = await fetch(saved.webhookPath, {method:'POST',
-        headers: {'Content-Type':'application/json', ...(secret ? {'X-Webhook-Secret': secret} : {})},
-        body: JSON.stringify(factsFromRows())});
+        headers: {'Content-Type':'application/json',
+          ...(await webhookAuthHeaders(secret, bodyText))},
+        body: bodyText});
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.error || ('Lỗi ' + res.status));
-      toast(`Webhook đã chạy: ${data.status === 'success' ? 'thành công' : data.status}. Xem từng bước ở Run history.`);
+      toast(`Đã chạy: ${data.status === 'success' ? 'thành công' : data.status}. Xem từng bước ở Lịch sử chạy.`);
       switchTab('runs');
       loadRuns(data.runId);
     } catch (e) { toast('Gửi thử không được: ' + e.message); }
@@ -123,40 +134,45 @@ export async function loadMyWorkflows() {
             ${w.createdBy === 'agent' ? `<span class="agent-badge" title="Do agent ${esc(w.agentName || '')} tạo — bạn duyệt rồi xuất bản">${icon('bot', 13)} Agent tạo</span>` : ''}
             ${w.description ? `<br/><span class="muted">${esc(w.description)}</span>` : ''}</td>
           <td>${esc(TRIGGER_LABELS[w.triggerType] || w.triggerType || '—')}
-            ${w.nextRunAtUtc ? `<br/><span class="muted">chạy tới ${esc(new Date(w.nextRunAtUtc).toLocaleString('vi-VN'))}</span>` : ''}</td>
+            ${w.nextRunAtUtc ? `<br/><span class="muted">chạy tới ${esc(fmtDateTime(w.nextRunAtUtc))} (giờ Việt Nam)</span>` : ''}</td>
           <td>${w.status === 'published' ? '<span class="run-badge ok">Đã xuất bản</span>' : '<span class="run-badge skipped">Nháp</span>'}</td>
           <td>v${w.version}</td>
-          <td>${esc(new Date(w.updatedAt || w.createdAt).toLocaleString('vi-VN'))}</td>
+          <td>${esc(fmtDateTime(w.updatedAt || w.createdAt))}</td>
           <td style="white-space:nowrap">
             <button class="btn secondary small" data-wf-open="${w.id}">Mở</button>
             <button class="btn secondary small" data-wf-dup="${w.id}">Nhân bản</button>
             <button class="btn secondary small" data-wf-rename="${w.id}" data-wf-name="${esc(w.name)}">Đổi tên</button>
             <button class="btn secondary small" data-wf-del="${w.id}" data-wf-name="${esc(w.name)}">Xoá</button>
           </td></tr>`).join('')}</table></div>`
-      : '<p class="muted">Chưa có workflow nào. Bấm “＋ Tạo workflow mới” để dựng cái đầu tiên.</p>';
+      : '<p class="muted">Chưa có quy trình nào. Bấm “Tạo workflow mới” để dựng cái đầu tiên.</p>';
     $('myWorkflows').querySelectorAll('[data-wf-open]').forEach(b =>
       b.addEventListener('click', () => openSavedWorkflow(Number(b.dataset.wfOpen))));
     $('myWorkflows').querySelectorAll('[data-wf-dup]').forEach(b =>
       b.addEventListener('click', async () => {
         try {
           const copy = await client().workflows.duplicate(b.dataset.wfDup);
-          toast(`Đã nhân bản thành “${copy.name}” (bản nháp).`);
+          toast(`Đã nhân bản thành “${copy.name}” (bản nháp).` + (copy.secretCleared
+            ? ' Bản sao không kế thừa khoá bí mật webhook — hãy mở bản sao, tạo khoá ngẫu nhiên mới rồi mới xuất bản.'
+            : ''), copy.secretCleared ? 10000 : undefined);
           loadMyWorkflows(); loadSavedWorkflows();
         } catch (e) { toast('Không nhân bản được: ' + e.message); }
       }));
     $('myWorkflows').querySelectorAll('[data-wf-rename]').forEach(b =>
       b.addEventListener('click', async () => {
-        const name = prompt('Tên mới cho workflow:', b.dataset.wfName);
+        const name = await promptDialog({title: 'Đổi tên quy trình',
+          message: 'Tên mới cho quy trình:', initial: b.dataset.wfName, confirmLabel: 'Đổi tên'});
         if (!name || name.trim() === b.dataset.wfName) return;
         try {
           await client().workflows.rename(b.dataset.wfRename, name.trim());
-          toast('Đã đổi tên workflow.');
+          toast('Đã đổi tên quy trình.');
           loadMyWorkflows(); loadSavedWorkflows();
         } catch (e) { toast('Không đổi tên được: ' + e.message); }
       }));
     $('myWorkflows').querySelectorAll('[data-wf-del]').forEach(b =>
       b.addEventListener('click', async () => {
-        if (!confirm(`Xoá workflow “${b.dataset.wfName}” và mọi phiên bản của nó? Run history vẫn được giữ.`)) return;
+        if (!await confirmDialog({title: `Xoá quy trình “${b.dataset.wfName}”?`,
+          message: 'Mọi phiên bản của quy trình sẽ bị xoá. Lịch sử chạy vẫn được giữ.',
+          confirmLabel: 'Xoá', danger: true})) return;
         try {
           await client().workflows.delete(b.dataset.wfDel);
           toast('Đã xoá workflow.');

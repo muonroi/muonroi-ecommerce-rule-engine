@@ -12,14 +12,14 @@ namespace MuonroiRuleEngine.Tests;
 
 public sealed class RuleUnitTests
 {
-    private static OrderContext Context(string tier = "vip", decimal price = 600m, int stock = 5) => new()
+    private static OrderContext Context(string tier = "vip", decimal price = 600_000m, int stock = 5) => new()
     {
         Request = new PricingRequest
         {
             Customer = new CustomerInput { Id = "c1", Name = "An", Tier = tier, LoyaltyYears = 6 },
             Items = [new CartItemInput { Sku = "SKU1", Name = "Laptop", Category = "electronics", UnitPrice = price, Quantity = 1, Stock = stock }]
         },
-        Settings = new ShopSettings("default", "Muonroi Store", "#0c6b6b", "USD", 1000m, 0.40m, 60)
+        Settings = new ShopSettings("default", "Muonroi Store", "#0c6b6b", "VND", 500_000m, 0.40m, 60)
     };
 
     [Fact]
@@ -29,7 +29,7 @@ public sealed class RuleUnitTests
         RuleResult result = await new CartValidationRule().EvaluateAsync(Context(), facts, CancellationToken.None);
         Assert.True(result.IsSuccess);
         // Muonroi.RuleEngine.Testing fluent FactBag assertions.
-        facts.MShould().Contain("subtotal", 600m).Contain("cartValid", true);
+        facts.MShould().Contain("subtotal", 600_000m).Contain("cartValid", true);
     }
 
     [Fact]
@@ -70,7 +70,7 @@ public sealed class RuleUnitTests
 
         DecisionTableExecutionResult result = await executor.ExecuteAsync(table,
             new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase)
-                { ["tier"] = "vip", ["subtotal"] = 600m });
+                { ["tier"] = "vip", ["subtotal"] = 600_000m });
 
         Assert.True(result.Matched);
         Assert.Equal("vip-big", result.MatchedRowIds.Single());
@@ -88,9 +88,9 @@ public sealed class RuleUnitTests
 
         DecisionTableExecutionResult result = await executor.ExecuteAsync(table,
             new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase)
-                { ["region"] = "VN-HCM", ["subtotal"] = 50m });
+                { ["region"] = "VN-HCM", ["subtotal"] = 50_000m });
 
         Assert.True(result.Matched);
-        Assert.Equal(2.99m, Convert.ToDecimal(result.Outputs[0].Outputs["shippingFee"]));
+        Assert.Equal(30_000m, Convert.ToDecimal(result.Outputs[0].Outputs["shippingFee"]));
     }
 }

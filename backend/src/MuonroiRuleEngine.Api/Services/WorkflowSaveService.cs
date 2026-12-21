@@ -29,6 +29,28 @@ public sealed class WorkflowSaveService(AppDbContext db, StudioRealtimeNotifier?
             .Where(w => w.TenantId == tenantId && w.Name == name)
             .MaxAsync(w => (int?)w.Version, ct) ?? 0) + 1;
 
+        // Clients never receive stored secrets (GraphSecretRedactor masks
+        // them in every DTO), so a save that still carries the mask means
+        // "keep the stored secret". Restore it from the latest version of
+        // this workflow; a mask with no predecessor becomes empty. A real
+        // new value rotates the secret, an empty value removes it.
+        string? previousJson = await db.Workflows.AsNoTracking()
+            .Where(w => w.TenantId == tenantId && w.Name == name)
+            .OrderByDescending(w => w.Version)
+            .Select(w => w.GraphJson)
+            .FirstOrDefaultAsync(ct);
+        WorkflowGraph? previous = null;
+        if (previousJson is not null)
+        {
+            try
+            {
+                previous = JsonSerializer.Deserialize<WorkflowGraph>(
+                    previousJson, SeedData.JsonOptions);
+            }
+            catch (JsonException) { /* unreadable history: masks clear */ }
+        }
+        GraphSecretRedactor.RestoreMasked(graph, previous);
+
         string? webhookKey = null;
         if (graph.Nodes.Any(n => n.Type == "webhook-trigger"))
         {

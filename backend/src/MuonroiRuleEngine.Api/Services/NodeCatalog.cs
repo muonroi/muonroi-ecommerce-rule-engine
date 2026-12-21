@@ -156,9 +156,12 @@ public static class NodeCatalog
                 F("secret", "string", false,
                     "Khoá bí mật tuỳ chọn để chỉ hệ thống của bạn mới gọi được webhook này. " +
                     "Bên gửi phải kèm header X-Webhook-Secret với đúng khoá này, ví dụ " +
-                    "X-Webhook-Secret: whsec_9f2Kx7Qp4Lm8... Hãy tạo khoá ngẫu nhiên dài " +
-                    "(ít nhất 24 ký tự) và không chia sẻ công khai. Để trống nếu không cần khoá.",
-                    "", "whsec_9f2Kx7Qp4Lm8Rv3Tz6Nb1Yc5", secret: true)
+                    "X-Webhook-Secret: <khoá-bí-mật-của-bạn>. Hãy bấm nút Tạo khoá ngẫu nhiên " +
+                    "(khoá dài ít nhất 24 ký tự) và không chia sẻ công khai. " +
+                    "Cách an toàn hơn là ký HMAC (X-Muonroi-Signature + X-Muonroi-Timestamp) — " +
+                    "xem hướng dẫn trong panel bước này. Để trống nếu không cần khoá. " +
+                    "Sau khi lưu, khoá không hiện lại nữa (chỉ thấy dấu ••••).",
+                    "", null, secret: true)
             ], Next),
         new("schedule-trigger", "Chạy theo lịch", "Bắt đầu",
             "Tự chạy theo lịch (giờ Việt Nam). Xuất bản để kích hoạt lịch.",
@@ -170,7 +173,7 @@ public static class NodeCatalog
                         O("daily", "Mỗi ngày", "Daily"),
                         O("weekly", "Mỗi tuần", "Weekly")
                     ]),
-                F("everyMinutes", "number", false, "Số phút giữa hai lần chạy (khi chọn Mỗi X phút).", 30, "30"),
+                F("everyMinutes", "number", false, "Số phút giữa hai lượt chạy (khi chọn Mỗi X phút).", 30, "30"),
                 F("time", "string", false, "Giờ chạy trong ngày, dạng HH:mm (khi chạy mỗi ngày/mỗi tuần).", "09:00", "08:00"),
                 F("weekday", "string", false, "Ngày trong tuần sẽ chạy (khi chạy mỗi tuần).", "1", "1",
                     [
@@ -228,8 +231,71 @@ public static class NodeCatalog
                 F("inputMapping", "text", false,
                     "Ghép cột của bảng với trường dữ liệu, mỗi dòng một cặp dạng cotBang=truongDuLieu " +
                     "(ví dụ subtotal=total). Để trống nếu tên cột trùng tên trường dữ liệu.",
-                    "", "tier=tier\nsubtotal=total")
+                    "", "tier=tier\nsubtotal=total"),
+                F("hitPolicy", "string", false,
+                    "Khi nhiều dòng cùng khớp thì lấy kết quả thế nào? Để trống để dùng chính sách của bảng.",
+                    "", "",
+                    [
+                        O("", "Theo chính sách của bảng", "Use the table policy"),
+                        O("First", "Dòng khớp đầu tiên", "First matching row"),
+                        O("Unique", "Duy nhất một dòng (nhiều dòng là lỗi)", "Exactly one row (more is an error)"),
+                        O("Collect", "Gom mọi dòng khớp", "Collect all matching rows"),
+                        O("Priority", "Ưu tiên cao nhất (dòng trên thắng)", "Highest priority (top row wins)"),
+                        O("OutputOrder", "Gom theo thứ tự dòng", "Collect in row order"),
+                        O("CollectSum", "Cộng dồn các dòng khớp", "Sum matching rows"),
+                        O("CollectMin", "Nhỏ nhất trong các dòng khớp", "Minimum of matching rows"),
+                        O("CollectMax", "Lớn nhất trong các dòng khớp", "Maximum of matching rows"),
+                        O("CollectCount", "Đếm số dòng khớp", "Count matching rows")
+                    ])
             ], Next),
+        new("code", "Mã JavaScript (sandbox)", "Luồng nâng cao",
+            "Chạy biểu thức JavaScript trong hộp cát an toàn (Jint) trên dữ liệu hiện tại; " +
+            "kết quả đúng/sai rẽ nhánh Đúng/Sai. Không truy cập được hệ thống bên ngoài.",
+            [
+                F("expression", "text", true,
+                    "Biểu thức JavaScript dùng tên trường dữ liệu, ví dụ total > 100 && tier === 'vip'.",
+                    "total > 100", "total >= 500 && couponCount <= 2"),
+                F("outputFields", "text", false,
+                    "Trường ghi thêm khi kết quả Đúng, mỗi dòng dạng tenTruong=bieuThucJS (ví dụ fee = total * 0.02).",
+                    "", "packingFee=total * 0.02")
+            ], Branches),
+        new("feel", "Điều kiện FEEL", "Luồng nâng cao",
+            "Điều kiện dạng FEEL (chuẩn DMN) trên dữ liệu hiện tại; rẽ nhánh Đúng/Sai. " +
+            "Ví dụ: total >= 100 and tier = \"vip\".",
+            [
+                F("expression", "text", true,
+                    "Biểu thức FEEL dùng tên trường dữ liệu, ví dụ subtotal >= 500 and tier = \"gold\".",
+                    "total >= 100", "subtotal >= 500 and tier = \"gold\""),
+                F("outputFields", "text", false,
+                    "Trường ghi thêm khi kết quả Đúng, mỗi dòng dạng tenTruong=giaTriFEEL.",
+                    "", "discountRate=0.05")
+            ], Branches),
+        new("liquid", "Mẫu Liquid (văn bản)", "Xử lý dữ liệu",
+            "Dựng văn bản từ mẫu Liquid/Scriban và dữ liệu hiện tại, ghi vào một trường " +
+            "để bước sau dùng (ví dụ nội dung thông báo).",
+            [
+                F("template", "text", true,
+                    "Mẫu văn bản, chèn dữ liệu bằng {{ tentruong }} (tên trường viết thường toàn bộ, ví dụ finalDiscount thành {{ finaldiscount }}). Ví dụ: Xin chào {{ name }}, đơn của bạn là {{ total }}.",
+                    "Xin chào {{ name }}, tổng đơn {{ total }}.",
+                    "Khách {{ name }} ({{ tier }}) — tổng {{ total }}"),
+                F("outputField", "string", false,
+                    "Trường chứa văn bản đã dựng.",
+                    "liquidOutput", "messageText")
+            ], Next),
+        new("cepCheck", "Chống lạm dụng (CEP)", "Kiểm tra & rẽ nhánh",
+            "Theo dõi tần suất theo thời gian thực (CEP): khách thử coupon hoặc đặt đơn " +
+            "quá nhiều lần trong ít phút sẽ đi nhánh Đúng (cảnh báo) để chặn/duyệt tay.",
+            [
+                F("cepKind", "string", true, "Theo dõi hành vi nào?",
+                    "coupon", "coupon",
+                    [
+                        O("coupon", "Thử coupon (≥5 lần / 10 phút)", "Coupon attempts (5+ in 10 min)"),
+                        O("order", "Đặt đơn (≥8 đơn / 5 phút)", "Orders (8+ in 5 min)")
+                    ]),
+                F("customerField", "string", false,
+                    "Trường chứa mã khách hàng để theo dõi.",
+                    "customerId", "customerId")
+            ], Branches),
         new("setField", "Đặt / biến đổi trường", "Xử lý dữ liệu",
             "Đặt một trường bằng công thức an toàn (số, tên trường, cộng trừ nhân chia và ngoặc) hoặc chữ trong nháy đơn.",
             [
@@ -242,7 +308,7 @@ public static class NodeCatalog
             "Mức giảm phần trăm cho campaign và giỏ hàng giả định để ước tính chi phí.",
             [
                 F("percent", "number", false, "Mức giảm theo phần trăm.", 15, "10"),
-                F("assumedBasket", "number", false, "Giá trị giỏ hàng giả định để ước tính.", 200, "200")
+                F("assumedBasket", "number", false, "Giá trị giỏ hàng giả định để ước tính (VNĐ).", 500000, "500000")
             ], Next),
         new("http-request", "Gọi API bên ngoài (HTTP)", "Tích hợp",
             "Gọi REST API thật. Địa chỉ, header và nội dung gửi đi chèn dữ liệu bằng {{tenTruong}}; " +
@@ -287,18 +353,20 @@ public static class NodeCatalog
             [
                 F("code", "string", false, "Mã coupon khách sẽ nhập khi mua hàng.", "STUDIO10", "VIP10"),
                 F("percent", "number", false, "Mức giảm theo phần trăm.", 10, "10"),
-                F("maxDiscount", "number", false, "Số tiền giảm tối đa cho một đơn.", 100, "100")
+                F("maxDiscount", "number", false, "Số tiền giảm tối đa cho một đơn (VNĐ).", 100000, "100000")
             ], Next),
         new("notification", "Gửi thông báo", "Hành động",
-            "Gửi email thật qua SMTP hoặc tin nhắn Slack thật khi đã có khoá kết nối trong mục " +
-            "Kết nối & khoá; chưa có khoá thì ghi vào hộp thư đi. Chèn dữ liệu bằng {tenTruong}.",
+            "Gửi thật qua Email (SMTP), Slack, Telegram hoặc Zalo OA khi đã có khoá kết nối " +
+            "(mục Kết nối & khoá / Kênh thông báo); chưa có khoá thì ghi vào hộp thư đi. " +
+            "Chèn dữ liệu bằng {tenTruong}.",
             [
                 F("channel", "string", false, "Kênh gửi thông báo.", "email", "email",
                     [
                         O("email", "Email", "Email"),
                         O("slack", "Slack", "Slack"),
                         O("sms", "Tin nhắn SMS (hộp thư đi)", "SMS (outbox)"),
-                        O("zalo", "Zalo (hộp thư đi)", "Zalo (outbox)")
+                        O("telegram", "Telegram", "Telegram"),
+                        O("zalo", "Zalo OA", "Zalo OA")
                     ]),
                 F("smtpCredentialId", "string", false,
                     "Khoá email SMTP sẽ dùng để gửi thật. Để trống để tự dùng khoá SMTP đầu tiên của shop; " +
@@ -309,9 +377,10 @@ public static class NodeCatalog
                     "shop chưa có khoá Slack nào thì thông báo ghi vào hộp thư đi.",
                     "", "", optionsSource: "slackCredentials"),
                 F("to", "string", false,
-                    "Địa chỉ email người nhận. Để trống để lấy từ trường email của dữ liệu. " +
+                    "Địa chỉ email người nhận. Thông báo nội bộ hãy điền email đội vận hành của shop; " +
+                    "gửi cho khách thì điền {email}. Để trống sẽ lấy trường email trong dữ liệu (của khách). " +
                     "Chèn dữ liệu bằng {tenTruong}.",
-                    "", "{email}", expression: SingleBraceFact),
+                    "", "doi-van-hanh@cuahang.example", expression: SingleBraceFact),
                 F("subject", "string", false,
                     "Tiêu đề email. Chèn dữ liệu bằng {tenTruong}.",
                     "Thông báo từ Muonroi Studio", "Đơn mới từ {name}",
@@ -437,7 +506,7 @@ public static class NodeCatalog
                         O("threshold", "Miễn phí khi đơn đạt ngưỡng", "Free above an order threshold"),
                         O("flat", "Phí cố định mọi đơn", "Flat fee for every order")
                     ]),
-                F("freeShippingThreshold", "number", false, "Miễn phí vận chuyển khi đơn từ mức này.", 300, "300"),
+                F("freeShippingThreshold", "number", false, "Miễn phí vận chuyển khi đơn từ mức này (VNĐ).", 300000, "300000"),
                 F("flatFee", "number", false, "Phí vận chuyển cố định cho mỗi đơn.", 0, "0")
             ], Next),
         new("tax", "Thuế", "Tính giá", "Thuế suất tùy chỉnh theo phần trăm; để trống thì tính theo quốc gia.",
@@ -481,12 +550,16 @@ public static class NodeCatalog
         ["segment"] = ("Pick customer segment", "Like a condition, for campaigns (for example VIP customers only)."),
         ["validation"] = ("Validate & block", "When the condition matches, blocks saving and shows an error to the user."),
         ["decisionTable"] = ("Decision table", "Looks up a real decision table (discount, shipping, tax...) with the current data; table outputs are written back for later steps."),
+        ["code"] = ("JavaScript code (sandbox)", "Runs a JavaScript expression in the Jint sandbox over the current data; truthy/falsy takes the True/False branch. No external system access."),
+        ["feel"] = ("FEEL condition", "DMN FEEL boolean expression over the current data; takes the True/False branch. Example: total >= 100 and tier = \"vip\"."),
+        ["liquid"] = ("Liquid template (text)", "Renders text from a Liquid/Scriban template and the current data into a field for later steps (for example a notification body)."),
+        ["cepCheck"] = ("Abuse guard (CEP)", "Real-time frequency tracking (CEP): a customer trying coupons or placing orders too often in a few minutes takes the True (alert) branch for blocking/manual review."),
         ["setField"] = ("Set / transform field", "Sets a field with a safe formula (numbers, field names, arithmetic and parentheses) or a quoted string."),
         ["discount"] = ("Campaign discount", "Campaign discount percentage and an assumed basket to estimate cost."),
         ["http-request"] = ("Call external API (HTTP)", "Calls a real REST API. URL, headers and body insert data with {{field}}; secrets via a vault credential or {{env:NAME}}. Results land in httpStatus, httpBody and http_<field>. Internal addresses are blocked."),
         ["approval"] = ("Needs approval", "Creates an approval request in the outbox; records with a status move to pending approval."),
         ["createCoupon"] = ("Create coupon", "Creates a real discount code in the system."),
-        ["notification"] = ("Send notification", "Sends real email via SMTP or a real Slack message when a vault credential exists; otherwise writes to the outbox. Insert data with {field}."),
+        ["notification"] = ("Send notification", "Sends for real via email (SMTP), Slack, Telegram or Zalo OA when a vault credential exists; otherwise writes to the outbox. Insert data with {field}."),
         ["generatePdf"] = ("Generate PDF", "Generates a real PDF file from the current data using the chosen template; real runs get a download link, dry runs preview the size."),
         ["loop"] = ("Loop over a list", "Iterates each item of a list fact (for example products from an API). Connect the Each item port to the per-item steps and After loop to the next step; inside the loop use the current item and iteration index facts."),
         ["merge"] = ("Merge branches (join)", "Join point: parallel branches (one step connected to several paths) or the True/False branches converge here; the workflow waits for the branches, merges their data, then continues."),
@@ -516,8 +589,10 @@ public static class NodeCatalog
         ["secret"] = ("Khoá bí mật", "Secret key",
             "Optional secret so only your system can call this webhook. The sender must " +
             "include header X-Webhook-Secret with this exact key, for example " +
-            "X-Webhook-Secret: whsec_9f2Kx7Qp4Lm8... Generate a long random key " +
-            "(at least 24 characters) and never share it publicly. Leave empty for no key."),
+            "X-Webhook-Secret: <your-secret-key>. Generate a long random key " +
+            "(at least 24 characters) and never share it publicly. Signing with HMAC " +
+            "(X-Muonroi-Signature + X-Muonroi-Timestamp) is safer — see the step panel. " +
+            "Leave empty for no key. After saving, the key is never shown again."),
         ["scheduleKind"] = ("Kiểu lịch", "Schedule kind", "How does the schedule repeat?"),
         ["everyMinutes"] = ("Mỗi bao nhiêu phút", "Every X minutes", "Minutes between runs (when running every X minutes)."),
         ["time"] = ("Giờ chạy", "Run time", "Time of day to run, as HH:mm (daily/weekly)."),
@@ -593,6 +668,20 @@ public static class NodeCatalog
             "Results taken back from the sub-workflow, one pair per line as currentName=childName. Empty = take all child results."),
         ["onChildError"] = ("Khi quy trình con lỗi", "On sub-workflow error",
             "Stop the main workflow or continue with the next step."),
-        ["reviewThreshold"] = ("Ngưỡng cần duyệt", "Review threshold", "Risk score threshold needing manual approval.")
+        ["reviewThreshold"] = ("Ngưỡng cần duyệt", "Review threshold", "Risk score threshold needing manual approval."),
+        ["hitPolicy"] = ("Khi nhiều dòng khớp", "Hit policy",
+            "How matching rows combine. Empty uses the table's own policy."),
+        ["expression"] = ("Biểu thức", "Expression",
+            "Expression over the current data fields."),
+        ["outputFields"] = ("Trường ghi thêm", "Output fields",
+            "Fields written when the result is True, one per line as field=expression."),
+        ["template"] = ("Mẫu văn bản", "Template",
+            "Text template; insert data with {{ field }}."),
+        ["outputField"] = ("Trường chứa kết quả", "Output field",
+            "Field that receives the rendered text."),
+        ["cepKind"] = ("Hành vi theo dõi", "Tracked behaviour",
+            "Which behaviour frequency to track."),
+        ["customerField"] = ("Trường mã khách", "Customer field",
+            "Field holding the customer id to track.")
     };
 }

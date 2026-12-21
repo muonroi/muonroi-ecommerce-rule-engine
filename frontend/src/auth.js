@@ -4,11 +4,10 @@
    xuất bản, chạy thật và kích hoạt giao diện cần đăng nhập (hoặc ApiKey). */
 import { api, client, loadUiActivation, setAuthSession } from './api.js';
 import { $, toast } from './util.js';
+import { isEmbed, notifyAuthExpired } from './embed.js';
 
-export const DEMO_EMAIL = 'demo@muonroi.com';
-export const DEMO_PASSWORD = 'Demo@12345';
-export const HOST_EMAIL = 'host@muonroi.com';
-export const HOST_PASSWORD = 'Host@12345';
+const DEMO_EMAIL = 'demo@muonroi.com';
+const DEMO_PASSWORD = 'Demo@12345';
 
 const esc = (v) => String(v ?? '').replace(/[&<>"']/g,
   (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -26,7 +25,7 @@ function renderSessionBanner() {
     banner.className = 'session-banner impersonation';
     banner.innerHTML =
       `<span><strong>Đang đăng nhập thay mặt</strong> ${esc(currentUser.displayName || currentUser.email)}` +
-      ` (shop ${esc(currentUser.tenantId)}) — host ${esc(currentUser.impersonatedBy.email || '')} ` +
+      ` — quản trị toàn hệ thống ${esc(currentUser.impersonatedBy.email || '')} ` +
       `đang xem/thao tác như quản trị shop này. Mọi thao tác đều được ghi nhật ký kiểm toán.</span>` +
       `<button id="stopImpersonateBtn" class="btn small primary" type="button">Thoát đăng nhập thay mặt</button>`;
     $('stopImpersonateBtn').addEventListener('click', stopImpersonation);
@@ -40,7 +39,7 @@ function renderSessionBanner() {
     banner.hidden = false;
     banner.className = 'session-banner demo';
     banner.innerHTML =
-      `<span><strong>Phiên dùng thử — shop riêng của bạn</strong> (${esc(currentUser.tenantId)}). ` +
+      `<span><strong>Phiên dùng thử — shop riêng của bạn</strong>. ` +
       `Dữ liệu tự xoá sau ${mins != null ? `khoảng ${mins} phút không hoạt động` : '2 giờ không hoạt động'}; ` +
       `khách khác không thấy dữ liệu của bạn. Muốn giữ lâu dài hãy đăng ký tài khoản thật.</span>`;
     return;
@@ -53,7 +52,7 @@ async function stopImpersonation() {
   try {
     const session = await api('/api/admin/impersonate/stop', {method: 'POST', body: '{}'});
     setAuthSession(session.token, session.user);
-    toast('Đã thoát đăng nhập thay mặt, quay lại tài khoản host.');
+    toast('Đã thoát đăng nhập thay mặt, quay lại tài khoản quản trị toàn hệ thống.');
     location.reload();
   } catch (e) { toast(e.message || 'Chưa thoát được phiên thay mặt.', 7000); }
 }
@@ -74,9 +73,10 @@ function renderAuthState() {
   if (!area) return;
   if (currentUser) {
     area.innerHTML =
-      `<span class="badge" title="Shop (tenant): ${esc(currentUser.tenantId || 'default')}">` +
+      `<span class="badge" title="Shop của bạn">` +
       `Xin chào, ${esc(currentUser.displayName || currentUser.email)}` +
-      ` · ${currentUser.isHostAdmin ? 'Host admin' : esc(currentUser.role || 'User')}</span>` +
+      ` · ${currentUser.isHostAdmin ? 'Quản trị toàn hệ thống'
+        : currentUser.role === 'Admin' ? 'Quản trị shop' : 'Người dùng'}</span>` +
       `<button id="logoutBtn" class="btn small secondary" type="button">Đăng xuất</button>`;
     $('logoutBtn').addEventListener('click', logout);
   } else {
@@ -99,7 +99,7 @@ export function openAuthModal(nextMode = 'login') {
   $('authEmail').focus();
 }
 
-function closeAuthModal() { $('authModal').hidden = true; }
+export function closeAuthModal() { $('authModal').hidden = true; }
 
 function renderMode() {
   const register = mode === 'register';
@@ -137,25 +137,35 @@ async function logout() {
 export async function initAuth() {
   $('authClose').addEventListener('click', closeAuthModal);
   $('authLater').addEventListener('click', closeAuthModal);
+  $('authModal').addEventListener('click', e => {
+    if (e.target === $('authModal')) closeAuthModal();
+  });
+  document.addEventListener('keydown', e => {
+    if (e.key === 'Escape' && !$('authModal').hidden) closeAuthModal();
+  });
   $('authSwitch').addEventListener('click', () => {
     mode = mode === 'login' ? 'register' : 'login';
     renderMode();
   });
-  const quickLogin = async (email, password) => {
+  $('authDemo').addEventListener('click', async e => {
     mode = 'login';
-    $('authEmail').value = email;
-    $('authPassword').value = password;
     $('authError').textContent = '';
-    try { await submitAuth(email, password); }
-    catch (e) { $('authError').textContent = e.message; }
-  };
-  $('authDemo').addEventListener('click', () => quickLogin(DEMO_EMAIL, DEMO_PASSWORD));
-  $('authGuest')?.addEventListener('click', async () => {
-    $('authError').textContent = '';
-    try { await startGuestSession(); }
-    catch (e) { $('authError').textContent = e.message || 'Chưa tạo được phiên dùng thử.'; }
+    e.target.disabled = true;
+    try { await submitAuth(DEMO_EMAIL, DEMO_PASSWORD); }
+    catch (err) {
+      $('authError').textContent = err.message || 'Chưa vào được tài khoản demo, hãy thử lại.';
+      e.target.disabled = false;
+    }
   });
-  $('authHost')?.addEventListener('click', () => quickLogin(HOST_EMAIL, HOST_PASSWORD));
+  $('authGuest')?.addEventListener('click', async e => {
+    $('authError').textContent = '';
+    e.target.disabled = true;
+    try { await startGuestSession(); }
+    catch (err) {
+      $('authError').textContent = err.message || 'Chưa tạo được phiên dùng thử.';
+      e.target.disabled = false;
+    }
+  });
   $('authForm').addEventListener('submit', async (event) => {
     event.preventDefault();
     $('authError').textContent = '';
@@ -180,17 +190,14 @@ export async function initAuth() {
     } catch {
       setAuthSession(null, null);
       currentUser = null;
+      // Token còn mà /api/auth/me từ chối = phiên hết hạn thật: island
+      // báo shell đưa về đăng nhập (giữ returnUrl), không tự đăng xuất.
+      if (isEmbed) notifyAuthExpired();
     }
   } else if (savedUser) {
     sessionStorage.removeItem('muonroi-auth-user');
   }
   renderAuthState();
-  // Lần đầu vào Studio: mời đăng nhập ngay (có tài khoản demo thử 1 chạm),
-  // nhưng không chặn xem/chạy thử.
-  if (!currentUser && !sessionStorage.getItem('muonroi-auth-dismissed')) {
-    openAuthModal('login');
-    const dismiss = () => sessionStorage.setItem('muonroi-auth-dismissed', '1');
-    $('authClose').addEventListener('click', dismiss, {once: true});
-    $('authLater').addEventListener('click', dismiss, {once: true});
-  }
+  // Không tự mở hộp đăng nhập: người dùng xem giới thiệu và chạy thử
+  // trước; hộp chỉ mở khi bấm Đăng nhập/Dùng thử ngay.
 }

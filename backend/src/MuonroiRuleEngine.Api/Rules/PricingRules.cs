@@ -22,7 +22,7 @@ public sealed class CartValidationRule : IRule<OrderContext>
 
     public Task<RuleResult> EvaluateAsync(OrderContext ctx, FactBag facts, CancellationToken ct)
     {
-        decimal subtotal = ctx.Items.Sum(i => i.UnitPrice * i.Quantity);
+        decimal subtotal = VndMoney.Round(ctx.Items.Sum(i => i.UnitPrice * i.Quantity));
         facts.Set("subtotal", subtotal);
         facts.Set("itemCount", ctx.Items.Sum(i => i.Quantity));
         facts.Set("distinctSkus", ctx.Items.Count);
@@ -75,7 +75,7 @@ public sealed class CustomerTierRule : IRule<OrderContext>
         decimal rate = tier switch { "vip" => 0.15m, "gold" => 0.10m, "silver" => 0.05m, _ => 0m };
         facts.Set("tier", tier);
         facts.Set("tierDiscountRate", rate);
-        if (rate > 0) Reasons.Add(facts, $"Hạng {tier}: giảm {rate:P0}.");
+        if (rate > 0) Reasons.Add(facts, $"Hạng {PricingLabels.Tier(tier)}: giảm {VndMoney.Percent(rate)}.");
         return Task.FromResult(RuleResult.Passed());
     }
 }
@@ -125,8 +125,8 @@ public sealed class DecisionTablePricingRule(AppDbContext db, IDecisionTableExec
         facts.Set("shippingFee", shipping);
         facts.Set("taxRate", taxRate);
         facts.Set("decisionTableRows", new List<string> { dRow ?? "-", sRow ?? "-", tRow ?? "-" });
-        if (extra > 0) Reasons.Add(facts, $"Decision table giảm thêm {extra:P0} (row {dRow}).");
-        if (shipping == 0) Reasons.Add(facts, $"Miễn phí vận chuyển (row {sRow}).");
+        if (extra > 0) Reasons.Add(facts, $"Bảng quyết định giảm thêm {VndMoney.Percent(extra)} theo hạng khách và giá trị đơn.");
+        if (shipping == 0) Reasons.Add(facts, "Miễn phí vận chuyển theo bảng giá vận chuyển.");
         return RuleResult.Passed();
     }
 
@@ -173,15 +173,15 @@ public sealed class CouponPromotionRule(AppDbContext db) : IRule<OrderContext>
             null => "mã không tồn tại hoặc đã tắt",
             { StartsAt: { } s } when s > DateTimeOffset.UtcNow => "mã chưa tới thời gian áp dụng",
             { EndsAt: { } e } when e < DateTimeOffset.UtcNow => "mã đã hết hạn",
-            { MinSubtotal: var min } when subtotal < min => $"đơn tối thiểu {min}",
-            { RequiredTier: { } t } when !string.Equals(t, ctx.Customer.Tier, StringComparison.OrdinalIgnoreCase) => $"chỉ dành cho hạng {t}",
-            { Category: { } c } when ctx.Items.All(i => !string.Equals(i.Category, c, StringComparison.OrdinalIgnoreCase)) => $"chỉ áp dụng cho danh mục {c}",
+            { MinSubtotal: var min } when subtotal < min => $"đơn tối thiểu {VndMoney.Format(min)}",
+            { RequiredTier: { } t } when !string.Equals(t, ctx.Customer.Tier, StringComparison.OrdinalIgnoreCase) => $"chỉ dành cho hạng {PricingLabels.Tier(t)}",
+            { Category: { } c } when ctx.Items.All(i => !string.Equals(i.Category, c, StringComparison.OrdinalIgnoreCase)) => $"chỉ áp dụng cho danh mục {PricingLabels.Category(c)}",
             _ => null
         };
         if (reject is not null || promo is null)
         {
             facts.Set("couponStatus", "rejected");
-            Reasons.Add(facts, $"Coupon {code} bị từ chối: {reject}.");
+            Reasons.Add(facts, $"Mã giảm giá {code} không áp dụng được: {reject}.");
             return RuleResult.Passed(); // soft rejection: order continues without coupon
         }
 
@@ -191,17 +191,19 @@ public sealed class CouponPromotionRule(AppDbContext db) : IRule<OrderContext>
         {
             case "FreeShipping":
                 facts.Set("freeShippingCoupon", true);
-                Reasons.Add(facts, $"Coupon {code}: miễn phí vận chuyển.");
+                Reasons.Add(facts, $"Mã giảm giá {code}: miễn phí vận chuyển.");
                 break;
             case "Fixed":
-                facts.Set("couponDiscountAmount", Math.Min(promo.Value, subtotal));
-                Reasons.Add(facts, $"Coupon {code}: giảm cố định {promo.Value}.");
+                facts.Set("couponDiscountAmount", VndMoney.Round(Math.Min(promo.Value, subtotal)));
+                Reasons.Add(facts, $"Mã giảm giá {code}: giảm cố định {VndMoney.Format(promo.Value)}.");
                 break;
             default: // Percent
                 decimal amount = subtotal * promo.Value;
                 if (promo.MaxDiscountAmount is { } cap) amount = Math.Min(amount, cap);
-                facts.Set("couponDiscountAmount", decimal.Round(amount, 2));
-                Reasons.Add(facts, $"Coupon {code}: giảm {promo.Value:P0} (tối đa {promo.MaxDiscountAmount}).");
+                facts.Set("couponDiscountAmount", VndMoney.Round(amount));
+                Reasons.Add(facts, promo.MaxDiscountAmount is { } capAmount
+                    ? $"Mã giảm giá {code}: giảm {VndMoney.Percent(promo.Value)}, tối đa {VndMoney.Format(capAmount)}."
+                    : $"Mã giảm giá {code}: giảm {VndMoney.Percent(promo.Value)}.");
                 break;
         }
         return RuleResult.Passed();
@@ -242,7 +244,7 @@ public sealed class RiskAssessmentRule(AppDbContext db) : IRule<OrderContext>
         facts.Set("riskFlags", flags);
         facts.Set("recentExecutionsLastHour", recentExecutions);
         facts.Set("requiresReview", requiresReview);
-        if (requiresReview) Reasons.Add(facts, $"Điểm rủi ro {score} ({string.Join(", ", flags)}) — cần duyệt tay.");
+        if (requiresReview) Reasons.Add(facts, $"Điểm rủi ro {score} ({string.Join(", ", flags.Select(PricingLabels.RiskFlag))}) — cần duyệt tay.");
         return RuleResult.Passed();
     }
 }
@@ -265,21 +267,26 @@ public sealed class FinalPricingRule : IRule<OrderContext>
                      + facts.Get<decimal>("SEASONAL_DISCOUNT:result")
                      + facts.Get<decimal>("FIRST_ORDER_DISCOUNT:result");
         decimal cappedRate = Math.Min(rate, ctx.Settings.MaxDiscountRate);
-        if (cappedRate < rate) Reasons.Add(facts, $"Tổng giảm giá bị chặn ở mức tối đa {ctx.Settings.MaxDiscountRate:P0} của shop.");
+        if (cappedRate < rate) Reasons.Add(facts, $"Tổng giảm giá bị chặn ở mức tối đa {VndMoney.Percent(ctx.Settings.MaxDiscountRate)} của shop.");
 
-        decimal discountAmount = decimal.Round(subtotal * cappedRate, 2);
+        decimal discountAmount = VndMoney.Round(subtotal * cappedRate);
         decimal coupon = facts.Get<decimal>("couponDiscountAmount");
         decimal merchandise = Math.Max(0m, subtotal - discountAmount - coupon);
-        decimal shipping = facts.Get<bool>("freeShippingCoupon") ? 0m : facts.Get<decimal>("shippingFee");
+        decimal shipping = facts.Get<bool>("freeShippingCoupon") ? 0m : VndMoney.Round(facts.Get<decimal>("shippingFee"));
         decimal taxRate = facts.Get<decimal>("taxRate");
-        decimal tax = decimal.Round(merchandise * taxRate, 2);
+        decimal tax = VndMoney.Round(merchandise * taxRate);
         decimal total = merchandise + shipping + tax;
 
         bool hardReject = !facts.Get<bool>("cartValid") || !facts.Get<bool>("stockOk");
-        bool review = facts.Get<bool>("requiresReview") || total >= ctx.Settings.HighValueThreshold;
+        // Manual-review threshold applies to the order value BEFORE
+        // discounts (subtotal): a 600.000đ order discounted to 432.000đ
+        // still needs a human look, discounts must not bypass approval.
+        bool highValue = subtotal >= ctx.Settings.HighValueThreshold;
+        bool review = facts.Get<bool>("requiresReview") || highValue;
         string decision = hardReject ? "reject" : review ? "review" : "approve";
-        if (!hardReject && total >= ctx.Settings.HighValueThreshold)
-            Reasons.Add(facts, $"Đơn giá trị cao (>= {ctx.Settings.HighValueThreshold} {ctx.Settings.Currency}) — cần duyệt.");
+        facts.Set("requiresReview", review && !hardReject);
+        if (!hardReject && highValue)
+            Reasons.Add(facts, $"Đơn giá trị cao: tạm tính {VndMoney.Format(subtotal)} đạt ngưỡng duyệt tay {VndMoney.Format(ctx.Settings.HighValueThreshold)} — cần duyệt tay trước khi xác nhận.");
 
         facts.Set("totalDiscountRate", cappedRate);
         facts.Set("discountAmount", discountAmount);

@@ -26,10 +26,21 @@ using Microsoft.AspNetCore.SignalR;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Muonroi.SignalR.SignalR;
 using MuonroiRuleEngine.Api.Hubs;
+using Muonroi.AuthZ.Authorization;
+using Muonroi.AuthZ.Extensions;
+using Muonroi.Caching.Abstractions.Distributed;
+using Muonroi.Caching.Memory.MultiLevel;
+using Muonroi.Caching.Redis.Redis;
+using Muonroi.Core.Abstractions.Configuration;
+using Muonroi.RuleEngine.Abstractions;
+using Muonroi.RuleEngine.Abstractions.Rules;
+using Muonroi.RuleEngine.DecisionTable.Stores;
+using Muonroi.RuleEngine.Runtime.Rules;
+using Muonroi.Templating.Scriban;
 
 WebApplicationBuilder builder = WebApplication.CreateBuilder(args);
 
-// Behind Render/Fly proxy TLS terminates at the edge; honour X-Forwarded-*
+// Behind the reverse proxy TLS terminates at the edge; honour X-Forwarded-*
 // so Request.Scheme/Host (webhook + studio URLs) are https in production.
 builder.Services.Configure<ForwardedHeadersOptions>(options =>
 {
@@ -40,7 +51,7 @@ builder.Services.Configure<ForwardedHeadersOptions>(options =>
 });
 
 // Muonroi structured logging (IMLog<T>): async queue + masking + ECS JSON
-// console lines for Render/host logs. Default providers cleared so output is
+// console lines for host logs. Default providers cleared so output is
 // one structured stream, not duplicated plain-text lines. Level via standard
 // Logging:LogLevel config / env (Logging__LogLevel__Default=Debug).
 builder.Logging.ClearProviders();
@@ -58,7 +69,7 @@ builder.Services.AddSingleton(logRingBuffer);
 builder.Logging.Services.AddSingleton<ILoggerProvider>(sp =>
     new RingBufferLogProvider(logRingBuffer, sp.GetRequiredService<MLogMasker>()));
 
-// Hosting platforms (Fly.io/Render/Railway/...) inject PORT. Bind 0.0.0.0:$PORT
+// Hosting platforms may inject PORT. Bind 0.0.0.0:$PORT
 // unless ASPNETCORE_URLS is explicitly configured.
 string? port = Environment.GetEnvironmentVariable("PORT");
 if (!string.IsNullOrWhiteSpace(port) &&
@@ -81,6 +92,93 @@ if (licenseActive)
 else
     builder.Services.AddSingleton(preVerifiedLicense);
 builder.Services.AddSingleton(licenseMaterial);
+// ── Rule-engine depth (docs/RULE-ENGINE-DEPTH-PLAN.md) ──────────────────
+// Dynamic ruleset Runtime: signed file store + hot-reload cache + change
+// notifier. Registered BEFORE the licensed .Web surfaces (Runtime.Web calls
+// AddRuleEngineStore again internally; its TryAdd registrations keep ours).
+// Signing key derives from server config only (never committed/printed).
+{
+    string signingSeed = builder.Configuration["RuleStore:SigningKey"]
+        ?? builder.Configuration["ApiKey"]
+        ?? "muonroi-demo-ruleset-signing-seed";
+    byte[] signingKey = System.Security.Cryptography.SHA256.HashData(
+        System.Text.Encoding.UTF8.GetBytes(signingSeed));
+    builder.Services.AddSingleton<IRuleSetSigner>(new HmacSha256RuleSetSigner(signingKey));
+    // Dry-run context registry: "facts" = dictionary context (Studio record).
+    builder.Services.AddSingleton(sp =>
+    {
+        var registry = new MRuleContextJsonRegistry(
+            sp.GetService<Muonroi.Core.Abstractions.Ecosystem.IMEcosystemRegistry>());
+        registry.AddRuleContext<Dictionary<string, object?>>("facts");
+        return registry;
+    });
+    string rulesetRoot = builder.Configuration["RuleStore:RootPath"]
+        ?? (Directory.Exists("/data")
+            ? "/data/rulesets"
+            : Path.Combine(AppContext.BaseDirectory, "rulesets"));
+    builder.Services.AddRuleEngineStore(builder.Configuration,
+        configure: options =>
+        {
+            options.RootPath = rulesetRoot;
+            options.UseContentRoot = false;
+            options.RequireSignature = true;
+            options.EnableRuntimeCache = true;
+        },
+        configureControlPlane: options =>
+        {
+            options.EnableCanary = true;
+            options.NotifyOnStateChange = true;
+        });
+    // Canary routing for RulesEngineService (DB-backed adapter; the package
+    // implementation needs the Postgres RuleEngineDbContext).
+    builder.Services.AddScoped<ICanaryRolloutService, DbCanaryRolloutService>();
+    // Scriban template engine backs the Liquid runtime adapter.
+    builder.Services.AddScribanTemplating();
+    // Caching: multi-level memory always; Redis IMCacheService when enabled
+    // in config AND license active (AddRedis throws without Licensed+ proof).
+    // Otherwise the in-memory IMCacheService adapter keeps AuthZ working
+    // (upstream: Redis is the only IMCacheService implementation).
+    builder.Services.AddMultiLevelCaching(builder.Configuration);
+    // RedisCacheService requires ITenantContext; AddRedis doesn't register it.
+    builder.Services.AddSingleton<Muonroi.Tenancy.Abstractions.ITenantContext,
+        AmbientTenantContext>();
+    var redisConfigs = new RedisConfigs();
+    builder.Configuration.GetSection(RedisConfigs.DefaultSectionName).Bind(redisConfigs);
+    bool redisEnabled = redisConfigs.Enable && licenseActive &&
+                        !string.IsNullOrWhiteSpace(redisConfigs.Host);
+    if (redisEnabled)
+    {
+        redisConfigs.AbortOnConnectFail = false;
+        if (string.IsNullOrWhiteSpace(redisConfigs.KeyPrefix))
+            redisConfigs.KeyPrefix = "muonroi-demo:";
+        builder.Services.AddRedis(builder.Configuration, redisConfigs);
+    }
+    else
+    {
+        builder.Services.AddSingleton<IMCacheService, InMemoryMCacheService>();
+    }
+    // Rule-driven AuthZ in shadow mode (session gate stays authoritative).
+    builder.Services.AddMAuthorizationRuleEngine();
+    // Upstream lifetime bug: AddMAuthorizationRuleEngine registers the
+    // evaluator as Singleton but it consumes the scoped
+    // IMRuleOrchestrator<AuthorizationRuleContext> — DI validation
+    // (Development/tests) fails. Re-register the same implementation scoped.
+    ServiceDescriptor? authzDescriptor = builder.Services
+        .FirstOrDefault(d => d.ServiceType == typeof(IAuthorizationPolicyEvaluator));
+    if (authzDescriptor?.ImplementationType is { } authzImpl)
+    {
+        builder.Services.Remove(authzDescriptor);
+        builder.Services.AddScoped(typeof(IAuthorizationPolicyEvaluator), authzImpl);
+    }
+    // StudioPermissionRule is picked up by AddRulesFromAssemblies below
+    // (assembly scan registers every IRule<T>); registering it explicitly
+    // too would duplicate the rule code in the AuthZ orchestrator.
+    builder.Services.AddScoped<AuthzShadowService>();
+    builder.Services.AddSingleton<CepAbuseService>();
+    builder.Services.AddScoped<RuntimeNodeExecutor>();
+    builder.Services.AddScoped<RuleDepthService>();
+}
+
 // Licensed .Web surfaces register only with a valid Licensed+ tier AND explicit opt-in.
 bool licensedWebEnabled =
     string.Equals(Environment.GetEnvironmentVariable("MUONROI_ENABLE_LICENSED_WEB"), "true",
@@ -97,7 +195,40 @@ builder.Services.AddAuthentication(ApiKeyAuthenticationHandler.SchemeName)
         ApiKeyAuthenticationHandler.SchemeName, _ => { });
 builder.Services.AddAuthorization();
 
-builder.Services.AddControllers();
+builder.Services.AddControllers(options =>
+    // Muonroi Security Testing MSEC001 declarations (public vs auth-required
+    // per endpoint; undeclared endpoints fail the OSS gate in CI).
+    options.Conventions.Add(
+        new MuonroiRuleEngine.Api.Security.SecurityEndpointDeclarations()))
+    // Only this app's controllers are mapped. Referenced Muonroi packages
+    // ship their own controllers (Runtime.Web / DecisionTable.Web FEEL +
+    // ruleset surfaces, AspNetCore well-known, ...); AddControllers would
+    // auto-discover and expose them even when the licensed web surfaces
+    // are disabled and their services unregistered (anonymous FEEL
+    // evaluate + 500s, found by the MSEC001/boundary gate). The licensed
+    // .Web parts return only when licensedWebEnabled.
+    .ConfigureApplicationPartManager(parts =>
+    {
+        var ownAssembly = typeof(Program).Assembly;
+        for (int i = parts.ApplicationParts.Count - 1; i >= 0; i--)
+        {
+            if (parts.ApplicationParts[i] is not
+                Microsoft.AspNetCore.Mvc.ApplicationParts.AssemblyPart part)
+                continue;
+            if (part.Assembly == ownAssembly) continue;
+            string name = part.Assembly.GetName().Name ?? "";
+            bool licensedWebPart = licensedWebEnabled && name is
+                "Muonroi.RuleEngine.Runtime.Web" or
+                "Muonroi.RuleEngine.DecisionTable.Web";
+            if (!licensedWebPart) parts.ApplicationParts.RemoveAt(i);
+        }
+    })
+    .AddJsonOptions(options =>
+{
+    // All API timestamps: ISO-8601 UTC with explicit Z (see converter doc).
+    options.JsonSerializerOptions.Converters.Add(new UtcDateTimeJsonConverter());
+    options.JsonSerializerOptions.Converters.Add(new UtcDateTimeOffsetJsonConverter());
+});
 builder.Services.AddCors(options => options.AddDefaultPolicy(policy =>
     policy.AllowAnyOrigin().AllowAnyHeader().AllowAnyMethod()));
 builder.Services.AddEndpointsApiExplorer();
@@ -139,6 +270,21 @@ builder.Services.AddScoped<TraceCollector>();
 // No Postgres/SqlServer connection string => in-memory store registration;
 // this app persists tables itself in SQLite and feeds the executor (see PLAN.md).
 builder.Services.AddDecisionTableEngine();
+// Unify decision-table storage: DB-backed IDecisionTableStore (cached via
+// IMCacheService) replaces the package in-memory store, so Studio nodes, the
+// Runtime decision-table adapter and licensed DecisionTable.Web controllers
+// all see the same tables. AddDecisionTableEngine/AddDecisionTableWeb use
+// AddSingleton for the store, so remove + re-register scoped (needs DbContext).
+foreach (ServiceDescriptor d in builder.Services
+             .Where(d => d.ServiceType == typeof(IDecisionTableStore)).ToList())
+    builder.Services.Remove(d);
+builder.Services.AddScoped<IDecisionTableStore, DbDecisionTableStore>();
+// Decorating executor: Collect*/OutputOrder aggregation workaround applies to
+// Runtime adapter + DecisionTable.Web too, not only Studio call sites.
+foreach (ServiceDescriptor d in builder.Services
+             .Where(d => d.ServiceType == typeof(IDecisionTableExecutor)).ToList())
+    builder.Services.Remove(d);
+builder.Services.AddSingleton<IDecisionTableExecutor, HitPolicyDecisionTableExecutor>();
 
 // Muonroi PDF engine: HTML -> PDF pipeline, governance policy from PdfConfigs section.
 builder.Services.AddPdf(builder.Configuration);
@@ -166,6 +312,7 @@ builder.Services.AddScoped<WorkflowSaveService>();
 // the premium MultiTenant feature gate does not block demo presence —
 // tenant isolation is enforced by session-derived hub groups instead.
 // See docs/REALTIME-FOCUS-BARCODE.md.
+builder.Services.AddSingleton<WebhookReplayCache>();
 builder.Services.AddSingleton<StudioPresenceRegistry>();
 builder.Services.AddSingleton<StudioRealtimeNotifier>();
 builder.Services.AddSingleton<Muonroi.Tenancy.Abstractions.Interfaces.ITenantIdResolver,
@@ -201,6 +348,11 @@ builder.Services.AddScoped<Muonroi.Integration.Abstractions.IConnectorCredential
 Muonroi.Integration.Connectors.Registration.ConnectorRegistration
     .AddMBuiltInConnectors(builder.Services);
 builder.Services.AddSingleton<INotificationSender, MuonroiConnectorNotificationSender>();
+// P1: Excel/CSV import-export + Zalo/Telegram channels on the same vault.
+builder.Services.AddScoped<DataExchangeService>();
+builder.Services.AddHttpClient(NotifyChannelService.HttpClientName,
+    c => c.Timeout = TimeSpan.FromSeconds(15));
+builder.Services.AddScoped<NotifyChannelService>();
 builder.Services.AddHostedService<WorkflowSchedulerService>();
 // SaaS batch: demo-session isolation + billing/quota + org units.
 // Building-block seams: Muonroi.Quota (store/tracker/presets),
@@ -294,18 +446,48 @@ app.UseMiddleware<CorrelationMiddleware>();
 // See docs/BUILDING-BLOCK-ADOPTION.md.
 {
     UserAuthService tenantAuth = app.Services.GetRequiredService<UserAuthService>();
+    ISystemExecutionContextAccessor executionContext =
+        app.Services.GetRequiredService<ISystemExecutionContextAccessor>();
     app.Use(async (context, next) =>
     {
         UserAuthService.SessionUser? session = tenantAuth.Resolve(context);
         Muonroi.Tenancy.Core.TenantContext.CurrentTenantId =
             session is { IsHostAdmin: false } ? session.TenantId : null;
+        // Building-block execution context (tenant/user/permissions claims):
+        // the Runtime file store partitions rulesets by this tenant and
+        // RulesEngineService resolves canary routing from it.
+        if (session is not null)
+        {
+            executionContext.Set(new SystemExecutionContext(
+                tenantId: session.IsHostAdmin ? "default" : session.TenantId,
+                userId: session.Id.ToString(),
+                username: session.Email,
+                correlationId: context.TraceIdentifier,
+                accessToken: null, apiKey: null, isAuthenticated: true,
+                permissions: session.PermissionsList,
+                sourceType: "studio-session"));
+        }
         try { await next(); }
-        finally { Muonroi.Tenancy.Core.TenantContext.CurrentTenantId = null; }
+        finally
+        {
+            Muonroi.Tenancy.Core.TenantContext.CurrentTenantId = null;
+            executionContext.Clear();
+        }
     });
 }
 app.UseCors();
-app.UseSwagger();
-app.UseSwaggerUI();
+// Swagger is a public API map: Development only by default (MSEC004
+// posture gate). Set Swagger:Enabled=true to expose it elsewhere on purpose.
+// The UI links to the always-available /api-docs.html instead of /swagger,
+// so production never shows a dead Swagger link; /api/info below only
+// advertises /swagger when it is actually served.
+bool swaggerEnabled = app.Environment.IsDevelopment() ||
+    builder.Configuration.GetValue("Swagger:Enabled", false);
+if (swaggerEnabled)
+{
+    app.UseSwagger();
+    app.UseSwaggerUI();
+}
 
 // Protection for admin/mutating endpoints: signed-in user session OR ApiKey.
 // Gate on when ApiKey configured or Auth:RequireUserForMutations=true; off by
@@ -417,12 +599,17 @@ if (licensedWebEnabled)
     app.MapRuleEngineRuntimeWeb(); // maps controllers + tracing + SignalR hub
 else
     app.MapControllers();
-app.MapHub<StudioHub>("/hubs/studio");
-app.MapGet("/health", () => Results.Ok(new { status = "Healthy", service = "muonroi-rule-engine" }));
+app.MapHub<StudioHub>("/hubs/studio")
+    .WithMetadata(new Muonroi.AspNetCore.Attributes.AuthorizePermissionAttribute(
+        MuonroiRuleEngine.Api.Services.Permissions.DashboardView));
+app.MapGet("/health", () => Results.Ok(new { status = "Healthy", service = "muonroi-rule-engine" }))
+    .WithMetadata(new Muonroi.Core.Abstractions.SecurityTesting.MPublicEndpointAttribute(
+        "Liveness probe for the reverse proxy / container healthcheck; no data."));
 app.MapGet("/api/info", () => Results.Ok(new
 {
     service = "Muonroi E-commerce Pricing Rule Engine",
-    swagger = "/swagger",
+    apiDocs = "/api-docs.html",
+    swagger = swaggerEnabled ? "/swagger" : null,
     health = "/health",
     catalog = "/api/rules/catalog",
     studio = "/studio.html",
@@ -430,8 +617,28 @@ app.MapGet("/api/info", () => Results.Ok(new
     licenseStatus = "/api/license/status",
     uiContract = "/api/ui/contract",
     uiActivationStatus = "/api/ui/activation-status",
-    auth = "/api/auth/login"
-}));
+    auth = "/api/auth/login",
+    ruleDepth = "/api/rule-depth/capabilities"
+})).WithMetadata(new Muonroi.Core.Abstractions.SecurityTesting.MPublicEndpointAttribute(
+    "Public service index for the landing page; links only, no tenant data."));
+
+// Angular host (deployed separately, not in this repo) lives under /app;
+// SPA deep links fall back to its index.html when present.
+app.MapFallback("/app/{*path}", async context =>
+{
+    var index = Path.Combine(app.Environment.WebRootPath ?? "wwwroot", "app", "index.html");
+    if (File.Exists(index))
+    {
+        context.Response.ContentType = "text/html";
+        context.Response.Headers.CacheControl = "no-cache";
+        await context.Response.SendFileAsync(index);
+    }
+    else
+    {
+        context.Response.StatusCode = StatusCodes.Status404NotFound;
+    }
+}).WithMetadata(new Muonroi.Core.Abstractions.SecurityTesting.MPublicEndpointAttribute(
+    "Angular SPA shell + static assets; no tenant data, API calls authenticate separately."));
 
 await app.RunAsync();
 

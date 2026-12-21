@@ -8,8 +8,8 @@ public sealed class Shop
     public string TenantId { get; set; } = string.Empty;
     public string ShopName { get; set; } = string.Empty;
     public string BrandColor { get; set; } = "#0c6b6b";
-    public string Currency { get; set; } = "USD";
-    public decimal HighValueThreshold { get; set; } = 1000m;
+    public string Currency { get; set; } = "VND";
+    public decimal HighValueThreshold { get; set; } = 500_000m;
     public decimal MaxDiscountRate { get; set; } = 0.40m;
     public int ReviewRiskScoreThreshold { get; set; } = 60;
     /// <summary>SaaS edition for this tenant (seeded from the verified
@@ -229,7 +229,7 @@ public sealed class OrgUnit
 }
 
 /// <summary>One subscription per tenant (billing). Plan mirrors Shop.Edition
-/// (Free|Pro|Enterprise); Provider is "simulated" until a real Stripe adapter
+/// (Free|Pro|Enterprise); Provider is "simulated" until a real chuyển khoản/VNPay/MoMo adapter
 /// lands behind Muonroi.Billing.Abstractions.IBillingProvider.</summary>
 public sealed class Subscription
 {
@@ -248,15 +248,16 @@ public sealed class Subscription
     public DateTime UpdatedAt { get; set; } = DateTime.UtcNow;
 }
 
-/// <summary>Simulated (or future Stripe) invoice. Amount in USD; simulated
-/// invoices are clearly labelled and never charge a real card.</summary>
+/// <summary>Simulated (or future chuyển khoản/VNPay/MoMo) invoice. Amount in VND
+/// (BillingService.Currency); simulated invoices are clearly labelled
+/// and never charge a real card.</summary>
 public sealed class BillingInvoice
 {
     public int Id { get; set; }
     public string TenantId { get; set; } = "default";
     public string Plan { get; set; } = "Free";
     public decimal Amount { get; set; }
-    public string Currency { get; set; } = "USD";
+    public string Currency { get; set; } = "VND";
     /// <summary>paid | open | void</summary>
     public string Status { get; set; } = "paid";
     public string Provider { get; set; } = "simulated";
@@ -297,7 +298,8 @@ public sealed class GeneratedPdfFile
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
 }
 
-/// <summary>Per-tenant vault credential (http-header | smtp | slack-webhook).
+/// <summary>Per-tenant vault credential (http-header | smtp | slack-webhook |
+/// telegram-bot | zalo-oa).
 /// Secret values are AES-256-GCM encrypted JSON (see VaultCrypto); only
 /// name/type/last4 metadata is ever returned by the API.</summary>
 public sealed class TenantCredential
@@ -305,7 +307,7 @@ public sealed class TenantCredential
     public int Id { get; set; }
     public string TenantId { get; set; } = "default";
     public string Name { get; set; } = string.Empty;
-    /// <summary>http-header | smtp | slack-webhook</summary>
+    /// <summary>http-header | smtp | slack-webhook | telegram-bot | zalo-oa</summary>
     public string Type { get; set; } = "http-header";
     /// <summary>base64(nonce || tag || ciphertext) of the JSON value dictionary.</summary>
     public string EncryptedValues { get; set; } = string.Empty;
@@ -313,6 +315,33 @@ public sealed class TenantCredential
     public string Last4 { get; set; } = string.Empty;
     public string CreatedByEmail { get; set; } = string.Empty;
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+}
+
+/// <summary>
+/// Control-plane state for dynamic rulesets (docs/RULE-ENGINE-DEPTH-PLAN.md
+/// §1): approval lifecycle + canary targeting per ruleset version. The
+/// ruleset payload itself lives in the building-block IRuleSetStore
+/// (signed file store); this table only carries the governance metadata the
+/// package keeps in its Postgres RuleEngineDbContext.
+/// Status: draft | pending | approved | rejected | active.
+/// CanaryTenantId/CanaryPercent: when set on an approved version, that
+/// tenant (or that percentage of tenants, deterministic hash) executes this
+/// version instead of the active one.
+/// </summary>
+public sealed class RuleSetControlRecord
+{
+    public int Id { get; set; }
+    public string TenantId { get; set; } = "default";
+    public string WorkflowName { get; set; } = string.Empty;
+    public int Version { get; set; }
+    public string Status { get; set; } = "draft";
+    public string SubmittedBy { get; set; } = string.Empty;
+    public string DecidedBy { get; set; } = string.Empty;
+    public string DecisionReason { get; set; } = string.Empty;
+    public string? CanaryTenantId { get; set; }
+    public int? CanaryPercent { get; set; }
+    public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+    public DateTime UpdatedAt { get; set; } = DateTime.UtcNow;
 }
 
 public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(options)
@@ -331,9 +360,11 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
     public DbSet<AuditLog> AuditLogs => Set<AuditLog>();
     public DbSet<GeneratedPdfFile> GeneratedPdfFiles => Set<GeneratedPdfFile>();
     public DbSet<TenantCredential> TenantCredentials => Set<TenantCredential>();
+    public DbSet<NotifyDelivery> NotifyDeliveries => Set<NotifyDelivery>();
     public DbSet<OrgUnit> OrgUnits => Set<OrgUnit>();
     public DbSet<Subscription> Subscriptions => Set<Subscription>();
     public DbSet<BillingInvoice> BillingInvoices => Set<BillingInvoice>();
+    public DbSet<RuleSetControlRecord> RuleSetControls => Set<RuleSetControlRecord>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -357,8 +388,11 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
         modelBuilder.Entity<GeneratedPdfFile>().HasIndex(f => new { f.TenantId, f.CreatedAt });
         modelBuilder.Entity<TenantCredential>().HasIndex(c => new { c.TenantId, c.Name }).IsUnique();
         modelBuilder.Entity<TenantCredential>().HasIndex(c => new { c.TenantId, c.Type });
+        modelBuilder.Entity<NotifyDelivery>().HasIndex(d => new { d.TenantId, d.CreatedAt });
         modelBuilder.Entity<OrgUnit>().HasIndex(o => new { o.TenantId, o.ParentId });
         modelBuilder.Entity<Subscription>().HasIndex(s => s.TenantId).IsUnique();
         modelBuilder.Entity<BillingInvoice>().HasIndex(i => new { i.TenantId, i.CreatedAt });
+        modelBuilder.Entity<RuleSetControlRecord>()
+            .HasIndex(r => new { r.TenantId, r.WorkflowName, r.Version }).IsUnique();
     }
 }

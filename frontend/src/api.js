@@ -110,19 +110,26 @@ export function initApiKeyField() {
     if (v) sessionStorage.setItem('muonroi-api-key', v); else sessionStorage.removeItem('muonroi-api-key');
     if (status) status.textContent = v ? 'Đã áp dụng khoá cho phiên này — không cần lưu.' : '';
   });
-  // Proactive check: /api/studio/logs is ApiKey-protected when the server
-  // has ApiKey configured, so it doubles as a lightweight key probe.
+  // Honest probe: the server answers configured/valid for exactly this
+  // key (no login session is sent, so a signed-in browser can never make
+  // a fake key look valid, and "server has no ApiKey" is reported as
+  // not-verified instead of "valid").
   input.addEventListener('blur', async () => {
     const v = input.value.trim();
     if (!v || !status) return;
-    status.textContent = 'Đang kiểm tra khoá…';
+    status.textContent = 'Đang kiểm chứng khoá với máy chủ…';
     try {
-      await createMuonroiClient({baseUrl: location.origin, apiKey: v, locale: 'vi'}).logs({take: 1});
-      status.textContent = 'Khoá hợp lệ (hoặc máy chủ chưa bật bảo vệ ApiKey).';
-    } catch (e) {
-      status.textContent = e?.status
-        ? 'Khoá chưa đúng: dán giá trị ApiKey trong Render → Environment (không phải AgentApiKey).'
-        : 'Chưa kiểm tra được khoá (mạng/máy chủ). Khoá vẫn áp dụng cho phiên này.';
+      const res = await fetch('/api/studio/api-key/status',
+        {headers: {'X-Api-Key': v}});
+      if (!res.ok) throw new Error('probe ' + res.status);
+      const probe = await res.json();
+      status.textContent = !probe.configured
+        ? 'Máy chủ chưa bật ApiKey nên khoá này không được kiểm chứng và không cần thiết — cứ đăng nhập như bình thường, bạn có thể xoá khoá khỏi ô này.'
+        : probe.valid
+          ? 'Đã kiểm chứng với máy chủ: khoá ApiKey đúng.'
+          : 'Máy chủ từ chối khoá này: đây không phải ApiKey của máy chủ. Hãy dán đúng giá trị biến môi trường ApiKey (không phải AgentApiKey, không phải mật khẩu đăng nhập).';
+    } catch {
+      status.textContent = 'Chưa kiểm chứng được khoá với máy chủ (mạng/máy chủ chưa phản hồi) — chưa thể nói khoá đúng hay sai.';
     }
   });
 }
@@ -131,8 +138,7 @@ export function initApiKeyField() {
 export function handleApiKeyError(e, action) {
   if (e?.status !== 401) { toast(action + ': ' + e.message); return; }
   if (!authToken()) {
-    toast(action + ': bạn cần đăng nhập trước (bấm “Đăng nhập” ở góc trên, ' +
-      'có sẵn tài khoản demo để thử ngay), rồi thử lại.', 8000);
+    toast(action + ': bạn cần đăng nhập trước (bấm “Dùng thử ngay” hoặc “Đăng nhập” ở góc trên), rồi thử lại.', 8000);
     document.getElementById('loginBtn')?.click();
     return;
   }
@@ -142,7 +148,7 @@ export function handleApiKeyError(e, action) {
   if (details) { details.open = true; details.classList.add('api-key-highlight');
     setTimeout(() => details.classList.remove('api-key-highlight'), 4000);
     details.scrollIntoView({behavior: 'smooth', block: 'center'}); }
-  if (status) status.textContent = 'Khoá chưa đúng: dán giá trị ApiKey trong Render → Environment (không phải AgentApiKey).';
+  if (status) status.textContent = 'Khoá chưa đúng: dán giá trị ApiKey trong biến môi trường của máy chủ (không phải AgentApiKey).';
   input?.focus(); input?.select();
 }
 
@@ -161,18 +167,18 @@ export async function loadUiActivation() {
     ]);
     if (license) window.__muonroiLicense = license;
     badge.textContent = status.scope === 'ui-components'
-      ? `License: ${status.tier} · UI components mở`
-      : 'License: Free (OSS)';
+      ? `Bản quyền hệ thống: ${status.tier}`
+      : 'Bản quyền hệ thống: Miễn phí';
     badge.title = status.scope === 'ui-components'
-      ? 'License hợp lệ — component UI thương mại được mở bằng token kích hoạt ngắn hạn'
-      : 'Chưa có license thương mại — Studio chạy bản OSS đầy đủ';
+      ? 'Bản quyền hệ thống hợp lệ (khác với gói đăng ký của shop)'
+      : 'Chưa có bản quyền thương mại — Studio vẫn dùng đầy đủ tính năng cơ bản';
     // Activation token requires login; anonymous visitors only see the badge.
     if (authToken()) {
       window.__muonroiActivation = (await sdk.activationToken()).raw;
     } else {
       window.__muonroiActivation = undefined;
       if (status.scope === 'ui-components')
-        badge.title = 'Đăng nhập để kích hoạt component UI thương mại cho shop của bạn';
+        badge.title = 'Đăng nhập để kích hoạt bản quyền hệ thống cho shop của bạn';
     }
-  } catch { badge.textContent = 'License: Free (OSS)'; }
+  } catch { badge.textContent = 'Bản quyền hệ thống: Miễn phí'; }
 }

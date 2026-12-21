@@ -9,7 +9,7 @@ public sealed class PricingResponse
     public Guid ExecutionId { get; set; }
     public string Kind { get; set; } = "quote"; // quote | order
     public string TenantId { get; set; } = string.Empty;
-    public string Currency { get; set; } = "USD";
+    public string Currency { get; set; } = "VND";
     /// <summary>approve | review | reject</summary>
     public string Decision { get; set; } = string.Empty;
     public decimal Subtotal { get; set; }

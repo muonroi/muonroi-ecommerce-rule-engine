@@ -27,7 +27,7 @@ public sealed class StudioIntegrationTests(ApiFactory factory) : IClassFixture<A
     {
         tenantId = "default",
         customer = new { id = "c1", name = "An Nguyen", tier = "vip", loyaltyYears = 6 },
-        items = new[] { new { sku = "SKU1", name = "Laptop", category = "electronics", unitPrice = 600m, quantity = 1, stock = 5 } },
+        items = new[] { new { sku = "SKU1", name = "Laptop", category = "electronics", unitPrice = 600_000m, quantity = 1, stock = 5 } },
         couponCode = "WELCOME10", region = "VN-HCM", country = "VN"
     };
 
@@ -69,10 +69,12 @@ public sealed class StudioIntegrationTests(ApiFactory factory) : IClassFixture<A
         HttpResponseMessage res = await _client.PostAsJsonAsync("/api/studio/workflows/simulate", payload);
         Assert.Equal(HttpStatusCode.OK, res.StatusCode);
         JsonElement body = await res.Content.ReadFromJsonAsync<JsonElement>();
-        Assert.Equal(432.00m, body.GetProperty("baseline").GetProperty("grandTotal").GetDecimal());
-        // 10% of 600 = 60 less merchandise, plus 8% tax on that = 64.80 less total.
-        Assert.Equal(367.20m, body.GetProperty("result").GetProperty("grandTotal").GetDecimal());
-        Assert.Equal(-64.80m, body.GetProperty("deltaVsBaseline").GetDecimal());
+        Assert.Equal(432_000m, body.GetProperty("baseline").GetProperty("grandTotal").GetDecimal());
+        Assert.Equal("review", body.GetProperty("baseline").GetProperty("decision").GetString());
+        // 10% of 600.000đ = 60.000đ less merchandise, plus 8% tax on that
+        // = 64.800đ less total.
+        Assert.Equal(367_200m, body.GetProperty("result").GetProperty("grandTotal").GetDecimal());
+        Assert.Equal(-64_800m, body.GetProperty("deltaVsBaseline").GetDecimal());
         Assert.True(body.GetProperty("executionOrder").GetArrayLength() >= 10);
     }
 
@@ -157,7 +159,7 @@ public sealed class StudioIntegrationTests(ApiFactory factory) : IClassFixture<A
         Assert.Equal(HttpStatusCode.OK, res.StatusCode);
         JsonElement body = await res.Content.ReadFromJsonAsync<JsonElement>();
         Assert.Equal(2, body.GetProperty("matchedCount").GetInt32()); // 2 seeded VIP customers
-        Assert.Equal(60m, body.GetProperty("estimatedCost").GetDecimal()); // 2 * 200 * 15%
+        Assert.Equal(150000m, body.GetProperty("estimatedCost").GetDecimal()); // 2 * 500.000đ * 15% (VND basket)
         Assert.Equal("VIP15", body.GetProperty("couponCodePreview").GetString());
     }
 
@@ -259,15 +261,15 @@ public sealed class StudioUnitTests
         var req = new PricingRequest
         {
             Customer = new CustomerInput { Id = "c1", Name = name, Tier = tier },
-            Items = [new CartItemInput { Sku = "SKU1", Name = "Laptop", UnitPrice = 600, Quantity = 1, Stock = 5 }],
+            Items = [new CartItemInput { Sku = "SKU1", Name = "Laptop", UnitPrice = 600_000, Quantity = 1, Stock = 5 }],
             CouponCode = "WELCOME10"
         };
         var res = new PricingResponse
         {
-            Decision = "approve", Subtotal = 600, DiscountAmount = 150, CouponDiscountAmount = 50,
-            ShippingFee = 0, TaxRate = 0.08m, TaxAmount = 32, GrandTotal = 432, Currency = "USD"
+            Decision = "review", Subtotal = 600_000, DiscountAmount = 150_000, CouponDiscountAmount = 50_000,
+            ShippingFee = 0, TaxRate = 0.08m, TaxAmount = 32_000, GrandTotal = 432_000, Currency = "VND"
         };
-        var shop = new ShopSettings("default", "Muonroi Store", "#0c6b6b", "USD", 1000, 0.4m, 60);
+        var shop = new ShopSettings("default", "Muonroi Store", "#0c6b6b", "VND", 500_000, 0.4m, 60);
         return (req, res, shop);
     }
 

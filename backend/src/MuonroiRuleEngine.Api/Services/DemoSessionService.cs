@@ -2,6 +2,7 @@ using System.Security.Cryptography;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using MuonroiRuleEngine.Api.Data;
+using MuonroiRuleEngine.Api.Domain;
 
 namespace MuonroiRuleEngine.Api.Services;
 
@@ -51,7 +52,9 @@ public sealed class DemoSessionService(
             TenantId = tenantId,
             ShopName = "Shop dùng thử của bạn",
             BrandColor = "#0c6b6b",
-            Currency = "USD",
+            // Guest/trial workspaces use Vietnamese đồng scale end to end.
+            Currency = "VND",
+            HighValueThreshold = VndMoney.HighValueThreshold,
             Edition = "Free",
             SubscriptionStatus = "trialing",
             IsActive = true,
@@ -109,20 +112,22 @@ public sealed class DemoSessionService(
         {
             TenantId = tenantId, Entity = entity, DataJson = Json(data)
         });
-        Record("products", new { name = "Laptop Pro 14", sku = "SKU1", price = 600, stock = 5, category = "electronics" });
-        Record("products", new { name = "Summer Dress", sku = "DRS1", price = 180, stock = 10, category = "fashion" });
-        Record("products", new { name = "Wireless Mouse", sku = "SKU7", price = 25, stock = 100, category = "electronics" });
-        Record("customers", new { name = "An Nguyen", email = "an@example.com", tier = "vip", totalSpent = 5200, lastOrderDays = 3 });
-        Record("customers", new { name = "Binh Tran", email = "binh@example.com", tier = "standard", totalSpent = 240, lastOrderDays = 45 });
-        Record("customers", new { name = "Chi Le", email = "chi@example.com", tier = "gold", totalSpent = 1800, lastOrderDays = 10 });
-        Record("orders", new { customerName = "An Nguyen", total = 600, quantity = 1, status = "new" });
-        Record("promotions", new { code = "WELCOME10", discountPercent = 10, active = true });
+        // Sample data in VND scale (600.000đ laptop, etc.) with the
+        // currency carried on each money record for display.
+        Record("products", new { name = "Laptop Pro 14", sku = "SKU1", price = 600000, currency = "VND", stock = 5, category = "electronics" });
+        Record("products", new { name = "Váy mùa hè", sku = "DRS1", price = 180000, currency = "VND", stock = 10, category = "fashion" });
+        Record("products", new { name = "Chuột không dây", sku = "SKU7", price = 250000, currency = "VND", stock = 100, category = "electronics" });
+        Record("customers", new { name = "An Nguyen", email = "an@example.com", tier = "vip", totalSpent = 5200000, currency = "VND", lastOrderDays = 3 });
+        Record("customers", new { name = "Binh Tran", email = "binh@example.com", tier = "standard", totalSpent = 240000, currency = "VND", lastOrderDays = 45 });
+        Record("customers", new { name = "Chi Le", email = "chi@example.com", tier = "gold", totalSpent = 1800000, currency = "VND", lastOrderDays = 10 });
+        Record("orders", new { customerName = "An Nguyen", total = 600000, currency = "VND", quantity = 1, status = "new" });
+        Record("promotions", new { code = "WELCOME10", discountPercent = 10, maxDiscount = 50000, currency = "VND", active = true });
 
         db.Promotions.Add(new PromotionRule
         {
             TenantId = tenantId, Code = "WELCOME10",
-            Description = "10% off, cap 50", DiscountType = "Percent",
-            Value = 0.10m, MaxDiscountAmount = 50m
+            Description = "Giảm 10%, tối đa 50.000đ", DiscountType = "Percent",
+            Value = 0.10m, MaxDiscountAmount = 50000m
         });
         foreach (var table in SeedData.BuildTables())
         {

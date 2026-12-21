@@ -171,7 +171,7 @@ public sealed class WorkflowSimulationService(
         decimal Merchandise()
         {
             decimal rate = Math.Min(tierRate + extraRate + generatedRate, shop.MaxDiscountRate);
-            decimal discount = decimal.Round(subtotal * rate, 2);
+            decimal discount = VndMoney.Round(subtotal * rate);
             return Math.Max(0m, subtotal - discount - couponAmount - customDiscount);
         }
 
@@ -190,7 +190,7 @@ public sealed class WorkflowSimulationService(
             else switch (node.Type)
             {
                 case "cart":
-                    text = $"Giỏ hàng {subtotal:N2} {shop.Currency} ({request.Items.Sum(i => i.Quantity)} sản phẩm).";
+                    text = $"Giỏ hàng {VndMoney.Format(subtotal, shop.Currency)} ({request.Items.Sum(i => i.Quantity)} sản phẩm).";
                     delta = subtotal;
                     break;
                 case "stock":
@@ -199,12 +199,12 @@ public sealed class WorkflowSimulationService(
                     break;
                 case "tier":
                     text = tierRate > 0
-                        ? $"Hạng {request.Customer.Tier}: giảm {tierRate:P0}."
-                        : $"Hạng {request.Customer.Tier}: chưa có giảm giá theo hạng.";
-                    delta = -decimal.Round(subtotal * tierRate, 2);
+                        ? $"Hạng {PricingLabels.Tier(request.Customer.Tier)}: giảm {VndMoney.Percent(tierRate)}."
+                        : $"Hạng {PricingLabels.Tier(request.Customer.Tier)}: chưa có giảm giá theo hạng.";
+                    delta = -VndMoney.Round(subtotal * tierRate);
                     break;
                 case "generatedDiscount":
-                    text = "Rule tự sinh (source-generated) đã chạy trong engine thật.";
+                    text = "Quy tắc giảm giá tự động đã chạy trong hệ thống tính giá thật.";
                     break;
                 case "decisionTable":
                 {
@@ -224,8 +224,8 @@ public sealed class WorkflowSimulationService(
                     else
                     {
                         text = couponAmount > 0
-                            ? $"Coupon {request.CouponCode}: giảm {couponAmount:N2} {shop.Currency}."
-                            : $"Coupon {request.CouponCode ?? "(không có)"}: không áp dụng được.";
+                            ? $"Mã giảm giá {request.CouponCode}: giảm {VndMoney.Format(couponAmount, shop.Currency)}."
+                            : $"Mã giảm giá {request.CouponCode ?? "(không có)"}: không áp dụng được.";
                         delta = -couponAmount;
                     }
                     break;
@@ -248,12 +248,12 @@ public sealed class WorkflowSimulationService(
                     {
                         decimal amount = mode == "fixed"
                             ? Math.Min(value, subtotal)
-                            : decimal.Round(subtotal * value / 100m, 2);
+                            : VndMoney.Round(subtotal * value / 100m);
                         customDiscount += amount;
                         delta = -amount;
                         text = mode == "fixed"
-                            ? $"Giảm cố định {amount:N2} {shop.Currency}."
-                            : $"Giảm thêm {value:0.##}% = {amount:N2} {shop.Currency}.";
+                            ? $"Giảm cố định {VndMoney.Format(amount, shop.Currency)}."
+                            : $"Giảm thêm {value:0.##}% = {VndMoney.Format(amount, shop.Currency)}.";
                         explanations.Add($"Bước '{node.Label}': {text}");
                     }
                     break;
@@ -266,19 +266,19 @@ public sealed class WorkflowSimulationService(
                     if (mode == "flat" && flatFee > 0)
                     {
                         shipping = flatFee;
-                        text = $"Phí vận chuyển cố định {shipping:N2} {shop.Currency}.";
+                        text = $"Phí vận chuyển cố định {VndMoney.Format(shipping, shop.Currency)}.";
                     }
                     else if (threshold > 0 && Merchandise() >= threshold)
                     {
                         shipping = 0m;
-                        text = $"Miễn phí vận chuyển vì đơn từ {threshold:N2} {shop.Currency}.";
+                        text = $"Miễn phí vận chuyển vì đơn từ {VndMoney.Format(threshold, shop.Currency)}.";
                         explanations.Add(text);
                     }
                     else
                     {
                         text = shipping == 0
                             ? "Miễn phí vận chuyển theo bảng giá/coupon."
-                            : $"Phí vận chuyển {shipping:N2} {shop.Currency}.";
+                            : $"Phí vận chuyển {VndMoney.Format(shipping, shop.Currency)}.";
                     }
                     delta = shipping;
                     break;
@@ -292,7 +292,7 @@ public sealed class WorkflowSimulationService(
                         text = $"Thuế suất tuỳ chỉnh {pct:0.##}%.";
                         explanations.Add(text);
                     }
-                    else text = $"Thuế suất {taxRate:P0} theo quốc gia {request.Country}.";
+                    else text = $"Thuế suất {VndMoney.Percent(taxRate)} theo quốc gia {request.Country}.";
                     break;
                 }
                 case "risk":
@@ -321,16 +321,17 @@ public sealed class WorkflowSimulationService(
 
         // Recompute totals with FINAL_PRICING formulas.
         decimal totalRate = Math.Min(tierRate + extraRate + generatedRate, shop.MaxDiscountRate);
-        decimal discountAmount = decimal.Round(subtotal * totalRate, 2);
+        decimal discountAmount = VndMoney.Round(subtotal * totalRate);
         decimal merchandise = Math.Max(0m, subtotal - discountAmount - couponAmount - customDiscount);
-        decimal taxAmount = decimal.Round(merchandise * taxRate, 2);
+        decimal taxAmount = VndMoney.Round(merchandise * taxRate);
         decimal grandTotal = merchandise + shipping + taxAmount;
         bool hardReject = baseline.Decision == "reject";
-        bool requiresReview = baseline.RiskScore >= riskThreshold || grandTotal >= shop.HighValueThreshold;
+        // Same rule as FINAL_PRICING: threshold on pre-discount subtotal.
+        bool requiresReview = baseline.RiskScore >= riskThreshold || subtotal >= shop.HighValueThreshold;
         string decision = hardReject ? "reject" : requiresReview ? "review" : "approve";
-        if (!hardReject && grandTotal >= shop.HighValueThreshold &&
+        if (!hardReject && subtotal >= shop.HighValueThreshold &&
             !explanations.Any(e => e.Contains("giá trị cao")))
-            explanations.Add($"Đơn giá trị cao (>= {shop.HighValueThreshold:N2} {shop.Currency}) — cần duyệt.");
+            explanations.Add($"Đơn giá trị cao: tạm tính {VndMoney.Format(subtotal, shop.Currency)} đạt ngưỡng duyệt tay {VndMoney.Format(shop.HighValueThreshold, shop.Currency)} — cần duyệt tay trước khi xác nhận.");
 
         response.Result = new PricingResponse
         {
@@ -356,7 +357,7 @@ public sealed class WorkflowSimulationService(
             DurationMs = baseline.DurationMs,
             EvaluatedAt = baseline.EvaluatedAt
         };
-        response.DeltaVsBaseline = decimal.Round(grandTotal - baseline.GrandTotal, 2);
+        response.DeltaVsBaseline = VndMoney.Round(grandTotal - baseline.GrandTotal);
         response.NodeEffects = effects;
         response.Explanations = explanations;
         response.PdfDocumentType = pdfType;
@@ -386,9 +387,8 @@ public sealed class WorkflowSimulationService(
         };
         DecisionTableExecutionResult result = await tableExecutor.ExecuteAsync(table, inputs, ct);
         if (!result.Matched || result.Outputs.Count == 0)
-            return ($"Bảng '{tableId}' không khớp dòng nào.", null);
+            return ("Bảng quyết định không khớp dòng nào.", null);
         var outputs = result.Outputs[0].Outputs;
-        string row = result.MatchedRowIds.FirstOrDefault() ?? "-";
         decimal Val(string key) => outputs.TryGetValue(key, out object? v) && v is not null
             ? Convert.ToDecimal(v, CultureInfo.InvariantCulture) : 0m;
 
@@ -396,22 +396,22 @@ public sealed class WorkflowSimulationService(
         {
             decimal rate = Val("extraDiscountRate");
             setExtraRate(rate);
-            return ($"Bảng '{tableId}' (dòng {row}): giảm thêm {rate:P0}.",
-                -decimal.Round(subtotal * rate, 2));
+            return ($"Bảng quyết định: giảm thêm {VndMoney.Percent(rate)} theo hạng khách và giá trị đơn.",
+                -VndMoney.Round(subtotal * rate));
         }
         if (outputs.ContainsKey("shippingFee"))
         {
             decimal fee = Val("shippingFee");
             setShipping(fee);
-            return ($"Bảng '{tableId}' (dòng {row}): phí vận chuyển {fee:N2}.", fee);
+            return ($"Bảng quyết định: phí vận chuyển {VndMoney.Format(fee)}.", fee);
         }
         if (outputs.ContainsKey("taxRate"))
         {
             decimal rate = Val("taxRate");
             setTaxRate(rate);
-            return ($"Bảng '{tableId}' (dòng {row}): thuế suất {rate:P0}.", null);
+            return ($"Bảng quyết định: thuế suất {VndMoney.Percent(rate)}.", null);
         }
-        return ($"Bảng '{tableId}' (dòng {row}) đã chạy.", null);
+        return ("Bảng quyết định đã chạy.", null);
     }
 
     private static HashSet<string> ReachableNodeIds(WorkflowGraph graph, List<WorkflowNode> ordered)

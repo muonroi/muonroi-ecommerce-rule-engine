@@ -13,7 +13,7 @@ namespace MuonroiRuleEngine.Api.Services;
 ///    ITenantQuotaStore, and checked through ITenantQuotaTracker.
 ///  - Checkout is SIMULATED (clearly labelled in UI/API): it records a
 ///    BillableEvent through IBillingProvider (record-only default) and
-///    writes a simulated invoice. A Stripe adapter later replaces the
+///    writes a simulated invoice. A chuyển khoản/VNPay/MoMo adapter later replaces the
 ///    provider + webhook handler without changing this surface.
 /// </summary>
 public sealed class BillingService(
@@ -23,22 +23,45 @@ public sealed class BillingService(
     IBillingProvider billingProvider,
     IUsageAggregator usageAggregator)
 {
-    public sealed record Plan(string Key, string NameVi, decimal MonthlyPriceUsd,
+    /// <summary>All plan prices/invoices are VND (single currency surface;
+    /// the Studio shows 0 ₫ / 449.000 ₫ / 2.490.000 ₫ per month).</summary>
+    public const string Currency = "VND";
+
+    public sealed record Plan(string Key, string NameVi, decimal MonthlyPriceVnd,
         int MaxWorkflows, int MaxUsers, int MaxRunsPerMonth, TenantTier Tier,
         string[] FeaturesVi);
 
     public static readonly Plan[] Plans =
     [
         new("Free", "Miễn phí", 0m, 5, 3, 100, TenantTier.Free,
-            ["5 quy trình", "3 người dùng", "100 lần chạy/tháng", "Thiết kế PDF cơ bản"]),
-        new("Pro", "Pro", 19m, 50, 20, 5_000, TenantTier.Professional,
-            ["50 quy trình", "20 người dùng", "5.000 lần chạy/tháng",
+            ["5 quy trình", "3 người dùng", "100 lượt chạy/tháng", "Thiết kế PDF cơ bản"]),
+        new("Pro", "Pro", 449_000m, 50, 20, 5_000, TenantTier.Professional,
+            ["50 quy trình", "20 người dùng", "5.000 lượt chạy/tháng",
              "Khoá kết nối email/Slack", "Phòng ban & phân quyền"]),
-        new("Enterprise", "Enterprise", 99m, int.MaxValue, int.MaxValue,
+        new("Enterprise", "Enterprise", 2_490_000m, int.MaxValue, int.MaxValue,
             int.MaxValue, TenantTier.Enterprise,
-            ["Không giới hạn quy trình/người dùng/lần chạy",
+            ["Không giới hạn quy trình/người dùng/lượt chạy",
              "Đăng nhập thay mặt có kiểm toán", "Hỗ trợ ưu tiên"])
     ];
+
+    /// <summary>Single display label for a tenant's plan, e.g.
+    /// "Miễn phí (dùng thử)" for a guest trial, "Pro" otherwise. The plan
+    /// always comes from the subscription/edition — never from the server
+    /// license tier, which is labelled separately (licenseTier).</summary>
+    public static string PlanLabelVi(string? edition, string? subscriptionStatus,
+        bool isDemoSession = false)
+    {
+        Plan plan = PlanFor(edition);
+        bool trial = isDemoSession ||
+            string.Equals(subscriptionStatus, "trialing",
+                StringComparison.OrdinalIgnoreCase);
+        return trial ? $"{plan.NameVi} (dùng thử)" : plan.NameVi;
+    }
+
+    public static bool IsTrial(string? subscriptionStatus,
+        bool isDemoSession = false) =>
+        isDemoSession || string.Equals(subscriptionStatus, "trialing",
+            StringComparison.OrdinalIgnoreCase);
 
     public static Plan PlanFor(string? edition) =>
         Plans.FirstOrDefault(p => p.Key.Equals(
@@ -121,7 +144,7 @@ public sealed class BillingService(
         {
             "workflow" => $"số quy trình ({usage.Workflows}/{plan.MaxWorkflows})",
             "user" => $"số người dùng ({usage.Users}/{plan.MaxUsers})",
-            _ => $"số lần chạy trong tháng ({usage.RunsThisMonth}/{plan.MaxRunsPerMonth})"
+            _ => $"số lượt chạy trong tháng ({usage.RunsThisMonth}/{plan.MaxRunsPerMonth})"
         };
         return new QuotaCheck(false,
             $"Shop của bạn đã dùng hết hạn mức {what} của gói {plan.NameVi}. " +
@@ -140,7 +163,19 @@ public sealed class BillingService(
     {
         Subscription? sub = await db.Subscriptions
             .FirstOrDefaultAsync(s => s.TenantId == shop.TenantId, ct);
-        if (sub is not null) return sub;
+        if (sub is not null)
+        {
+            // One source of truth: an admin edition change (shop.Edition)
+            // and the subscription plan must never disagree in the UI.
+            string editionKey = PlanFor(shop.Edition).Key;
+            if (!string.Equals(sub.Plan, editionKey, StringComparison.Ordinal))
+            {
+                sub.Plan = editionKey;
+                sub.UpdatedAt = DateTime.UtcNow;
+                await db.SaveChangesAsync(ct);
+            }
+            return sub;
+        }
         sub = new Subscription
         {
             TenantId = shop.TenantId,
@@ -161,7 +196,7 @@ public sealed class BillingService(
     /// <summary>
     /// SIMULATED checkout: no card, no external call. Switches the plan,
     /// writes a simulated paid invoice (when price &gt; 0) and records the
-    /// billable event via IBillingProvider. Stripe-ready: a real adapter
+    /// billable event via IBillingProvider. Payment-ready (chuyển khoản/VNPay/MoMo): a real adapter
     /// would create a Checkout Session here and confirm via webhook.
     /// </summary>
     public async Task<CheckoutResult> SimulatedCheckoutAsync(
@@ -181,12 +216,12 @@ public sealed class BillingService(
         shop.SubscriptionEndsAt = sub.CurrentPeriodEnd;
 
         BillingInvoice? invoice = null;
-        if (plan.MonthlyPriceUsd > 0)
+        if (plan.MonthlyPriceVnd > 0)
         {
             invoice = new BillingInvoice
             {
                 TenantId = shop.TenantId, Plan = plan.Key,
-                Amount = plan.MonthlyPriceUsd, Currency = "USD",
+                Amount = plan.MonthlyPriceVnd, Currency = Currency,
                 Status = "paid", Provider = "simulated",
                 ProviderRef = $"sim_{Guid.NewGuid():N}"[..20],
                 PeriodStart = sub.CurrentPeriodStart,
@@ -199,7 +234,7 @@ public sealed class BillingService(
             shop.TenantId, QuotaType.TotalWorkflows, 1, DateTimeOffset.UtcNow), ct);
         Usage usage = await SyncQuotaAsync(shop.TenantId, plan, ct);
         var pricing = new PricingPlan(plan.Tier,
-            new Dictionary<QuotaType, decimal>(), plan.MonthlyPriceUsd);
+            new Dictionary<QuotaType, decimal>(), plan.MonthlyPriceVnd);
         IReadOnlyList<UsageLineItem> preview = await usageAggregator.AggregateAsync(
             shop.TenantId, pricing, usage.PeriodStart, usage.PeriodEnd, ct);
         return new CheckoutResult(sub, invoice, preview);

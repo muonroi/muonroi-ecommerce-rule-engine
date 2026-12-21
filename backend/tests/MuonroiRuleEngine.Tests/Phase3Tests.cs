@@ -277,9 +277,9 @@ public sealed class Phase3IntegrationTests(Phase3Factory factory) : IClassFixtur
         string webhookPath = savedBody.GetProperty("webhookPath").GetString()!;
         Assert.StartsWith("/api/hooks/", webhookPath);
 
-        // total < 100 -> condition false -> HTTP + notify skipped, end ran.
+        // total 50.000đ < 500.000đ -> condition false -> notify skipped, end ran.
         HttpResponseMessage hook = await _client.PostAsJsonAsync(webhookPath,
-            new { name = "Khách nhỏ", email = "nho@example.com", total = 50 });
+            new { name = "Khách nhỏ", email = "nho@example.com", total = 50000 });
         Assert.Equal(HttpStatusCode.OK, hook.StatusCode);
         JsonElement hookBody = await hook.Content.ReadFromJsonAsync<JsonElement>();
         Assert.Equal("success", hookBody.GetProperty("status").GetString());
@@ -288,11 +288,13 @@ public sealed class Phase3IntegrationTests(Phase3Factory factory) : IClassFixtur
         JsonElement detail = await _client.GetFromJsonAsync<JsonElement>($"/api/studio/runs/{runId}");
         Assert.Equal("webhook", detail.GetProperty("triggerType").GetString());
         var steps = detail.GetProperty("steps").EnumerateArray().ToList();
-        Assert.Contains(steps, s => s.GetProperty("nodeType").GetString() == "http-request" &&
+        Assert.Contains(steps, s => s.GetProperty("nodeType").GetString() == "notification" &&
                                     s.GetProperty("status").GetString() == "skipped");
+        Assert.DoesNotContain(steps, s =>
+            s.GetProperty("nodeType").GetString() == "http-request");
         Assert.Contains(steps, s => s.GetProperty("nodeType").GetString() == "webhook-trigger" &&
                                     s.GetProperty("status").GetString() == "ran");
-        Assert.Equal(50m, detail.GetProperty("input").GetProperty("total").GetDecimal());
+        Assert.Equal(50000m, detail.GetProperty("input").GetProperty("total").GetDecimal());
 
         JsonElement runs = await _client.GetFromJsonAsync<JsonElement>("/api/studio/runs?tenantId=default");
         Assert.Contains(runs.EnumerateArray(), r => r.GetProperty("id").GetGuid() == runId);
@@ -311,7 +313,7 @@ public sealed class Phase3IntegrationTests(Phase3Factory factory) : IClassFixtur
             new
             {
                 tenantId = "default", name = "Chạy tay test", graph,
-                record = new { name = "An", email = "an@example.com", total = 50 }
+                record = new { name = "An", email = "an@example.com", total = 50000 }
             });
         Assert.Equal(HttpStatusCode.OK, res.StatusCode);
         JsonElement body = await res.Content.ReadFromJsonAsync<JsonElement>();
@@ -319,7 +321,7 @@ public sealed class Phase3IntegrationTests(Phase3Factory factory) : IClassFixtur
         Guid runId = body.GetProperty("runId").GetGuid();
         JsonElement detail = await _client.GetFromJsonAsync<JsonElement>($"/api/studio/runs/{runId}");
         Assert.Equal("manual", detail.GetProperty("triggerType").GetString());
-        Assert.True(detail.GetProperty("steps").GetArrayLength() >= 5);
+        Assert.True(detail.GetProperty("steps").GetArrayLength() >= 4);
     }
 
     [Fact]
@@ -486,7 +488,9 @@ public sealed class Phase3IntegrationTests(Phase3Factory factory) : IClassFixtur
             AgentRequest(HttpMethod.Get, $"/api/agent/runs/{runId}"));
         JsonElement detail = await detailRes.Content.ReadFromJsonAsync<JsonElement>();
         Assert.Equal("agent", detail.GetProperty("createdBy").GetString());
-        Assert.True(detail.GetProperty("steps").GetArrayLength() >= 5);
+        // Automation template is now webhook -> condition -> notify -> end
+        // (no example.com HTTP step), so 4 steps.
+        Assert.True(detail.GetProperty("steps").GetArrayLength() >= 4);
     }
 
     [Fact]
@@ -504,9 +508,19 @@ public sealed class Phase3IntegrationTests(Phase3Factory factory) : IClassFixtur
     [Fact]
     public async Task LogsEndpoint_ReturnsMaskedStructuredEntries()
     {
-        // Exercise something that logs, then read the viewer endpoint.
+        // Anonymous is 401 now (P0: tenant-isolated log viewer).
+        HttpResponseMessage anon = await _client.GetAsync("/api/studio/logs?take=50");
+        Assert.Equal(HttpStatusCode.Unauthorized, anon.StatusCode);
+        // Host admin sees all tenants' entries, still masked.
         await _client.GetAsync("/api/studio/workflow-templates");
-        JsonElement logs = await _client.GetFromJsonAsync<JsonElement>("/api/studio/logs?take=50");
+        JsonElement login = await (await _client.PostAsJsonAsync("/api/auth/login",
+            new { email = "host@muonroi.com", password = "Host@12345" }))
+            .Content.ReadFromJsonAsync<JsonElement>();
+        using var req = new HttpRequestMessage(HttpMethod.Get, "/api/studio/logs?take=50");
+        req.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue(
+            "Bearer", login.GetProperty("token").GetString());
+        JsonElement logs = await (await _client.SendAsync(req))
+            .Content.ReadFromJsonAsync<JsonElement>();
         Assert.True(logs.GetProperty("count").GetInt32() > 0);
         string raw = logs.GetRawText();
         Assert.DoesNotContain("test-agent-key", raw);
@@ -583,7 +597,9 @@ public sealed class LoggingMaskingTests
         logger.Log(Microsoft.Extensions.Logging.LogLevel.Information, 0,
             new[] { new KeyValuePair<string, object?>("ApiKey", "sk-secret-value") },
             null, (state, _) => "agent called with apiKey=sk-secret-value");
-        var entries = buffer.Query(null, null, 10);
+        // Untagged entry: host scope (allTenants) only — tenant queries
+        // must not see it (P0 log isolation).
+        var entries = buffer.Query(null, null, 10, allTenants: true);
         Assert.Single(entries);
         Assert.DoesNotContain("sk-secret-value", entries[0].Message);
         Assert.DoesNotContain("sk-secret-value",

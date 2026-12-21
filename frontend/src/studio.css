@@ -319,3 +319,86 @@ body.focus-mode #pdfPreview{height:calc(100dvh - 300px)!important;min-height:360
 .run-live-steps{margin:6px 0 0;padding-left:18px;line-height:1.7}
 .rt-banner{background:#fef3c7;border:1px solid #f59e0b;color:#78350f;border-radius:12px;
   padding:12px 14px;margin-bottom:12px;line-height:1.55}
+
+/* ── P0 UX: một lớp điều hướng + nhúng + toast ── */
+/* Sidebar là lớp điều hướng duy nhất; hàng tab giữ trong DOM để đồng bộ
+   trạng thái nhưng không hiển thị (standalone lẫn embed). */
+.tabs{display:none!important}
+/* Hero/thẻ bắt đầu + hướng dẫn + trợ giúp chỉ ở màn Tổng quan (landing),
+   không lặp lại trên mọi mục. */
+body:not([data-active-tab="dashboard"]) .hero,
+body:not([data-active-tab="dashboard"]) .demo-row,
+body:not([data-active-tab="dashboard"]) .landing,
+body:not([data-active-tab="dashboard"]) .help-section{display:none}
+body:not([data-active-tab="dashboard"]) #guidePanel{display:none!important}
+.landing{max-width:1680px;margin:16px auto 0;padding:0 14px}
+.landing h1{margin:0 0 6px;font-size:28px;color:var(--brand-dark)}
+.landing p{margin:0;color:var(--muted);line-height:1.55;max-width:760px}
+header.studio-bar{padding:10px 22px}
+.studio-bar-text{margin:0;opacity:.92;font-size:14px}
+/* Embed (?embed=1): host bọc khung ngoài — ẩn chrome trùng lặp, giữ thanh
+   đăng nhập gọn để vẫn dùng thử/đăng nhập được trong khung. */
+html.embed-mode .tabs,body.embed-mode .tabs{display:none!important}
+body.embed-mode .studio-bar-text,body.embed-mode #licenseBadge,
+body.embed-mode .landing,html.embed-mode .studio-bar-text,
+html.embed-mode #licenseBadge,html.embed-mode .landing{display:none}
+body.embed-mode header.studio-bar{background:transparent;color:var(--text);
+  padding:8px 14px;justify-content:flex-end}
+body.embed-mode .badge{background:var(--soft);border-color:var(--border);color:var(--brand-dark)}
+body.embed-mode .icon-btn{border-color:var(--brand);color:var(--brand-dark)}
+body.embed-mode main{padding:0 8px 18px}
+body.embed-mode .hero,body.embed-mode .demo-row{padding:0 8px}
+body.embed-mode #guidePanel{margin-left:8px;margin-right:8px}
+/* Focus mode cũng ẩn landing/demo/help để chỉ còn editor. */
+body.focus-mode .landing,body.focus-mode .demo-row,
+body.focus-mode .help-section{display:none!important}
+/* Toast có nút đóng */
+#toast{display:flex;align-items:center;gap:12px;text-align:left}
+.toast-close{border:0;background:rgba(255,255,255,.16);color:#fff;border-radius:8px;
+  width:34px;height:34px;font-size:20px;line-height:1;cursor:pointer;flex:0 0 auto}
+.toast-close:hover{background:rgba(255,255,255,.3)}
+.advanced-card summary{cursor:pointer;padding:4px 0}
+.advanced-card>summary{font-size:16px}
+
+/* ── Island trong shell Angular (?embed=1): shell giữ banner dùng thử,
+   sidebar/topbar và nút đăng xuất duy nhất; island chỉ còn nội dung tab. ── */
+html.embed mu-app-shell{--mu-sidebar-width:0px;min-height:0}
+html.embed mu-app-shell::part(sidebar),html.embed mu-app-shell::part(topbar){display:none}
+html.embed header.studio-bar,html.embed .hero,html.embed .demo-row,html.embed .tabs,
+html.embed .help-section{display:none}
+html.embed main{padding-top:14px}
+html.embed .guide{margin-top:14px}
+
+/* ── Dark mode đồng bộ shell Angular (class app-dark trên <html>).
+   Biến --mu-* kế thừa vào shadow DOM của Web Components OSS. ── */
+html.app-dark{--brand:#2dd4bf;--brand-dark:#5eead4;--bg:#0f1a1a;--card:#162626;
+  --text:#e6f2f2;--muted:#9fb8b8;--ok:#4ade80;--warn:#fbbf24;--bad:#f87171;
+  --border:#2b4444;--soft:#1d3535;color-scheme:dark}
+html.app-dark body{background:var(--bg);color:var(--text)}
+html.app-dark mu-node-palette,html.app-dark mu-workflow-canvas,
+html.app-dark mu-properties-panel,html.app-dark mu-app-shell{
+  --mu-surface:var(--card);--mu-sidebar-bg:#0a2e2e}
+html.app-dark .hero-card,html.app-dark .tab.active,html.app-dark .modal,
+html.app-dark .btn.secondary,html.app-dark .seg,html.app-dark .choice-card,
+html.app-dark .stat-card,html.app-dark .palette-item,html.app-dark .control,
+html.app-dark .field-item,html.app-dark .wizard-step,html.app-dark .band{
+  background:var(--card);color:var(--text)}
+html.app-dark input,html.app-dark select,html.app-dark textarea{
+  background:#10201f;color:var(--text);border-color:var(--border)}
+html.app-dark .tab{background:#1d3535;color:var(--text)}
+html.app-dark .tab.active{color:var(--brand-dark)}
+html.app-dark .guide,html.app-dark .locked-panel{background:#2a2410;border-color:#6b5a1e}
+html.app-dark .ai-banner{background:#2a2410;border-color:#6b5a1e}
+html.app-dark .publish-info{background:#123324;border-color:#1f5c3d}
+html.app-dark .auth-demo code,html.app-dark .publish-info code,
+html.app-dark .agent-prompt{background:#10201f;color:var(--text)}
+html.app-dark th,html.app-dark td{border-bottom-color:var(--border)}
+html.app-dark .trace li,html.app-dark .step-timeline li{background:#122524}
+html.app-dark .step-timeline pre{background:#0c1a19}
+html.app-dark .run-badge.ok{background:#123324}
+html.app-dark .run-badge.error{background:#3d1714}
+html.app-dark .run-badge.skipped{background:#223636}
+html.app-dark .validation .error{background:#3d1714;color:#fca5a5}
+html.app-dark .validation .warning{background:#33270c;color:#fcd34d}
+html.app-dark .chip:hover{background:#274747}
+html.app-dark #toast{background:#e6f2f2;color:#10201f}

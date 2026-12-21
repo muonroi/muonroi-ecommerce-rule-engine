@@ -55,7 +55,7 @@ public sealed class PdfDocumentService(IMPdfService pdf)
 
     private static string Esc(string? s) => WebUtility.HtmlEncode(s ?? string.Empty);
     private static string Money(decimal v, string currency) =>
-        v.ToString("N2", CultureInfo.InvariantCulture) + " " + currency;
+        VndMoney.Format(v, currency);
 
     private static string BuildDocument(string title, string docNo, PricingRequest req,
         PricingResponse res, ShopSettings shop, bool includeTrace)
@@ -104,10 +104,10 @@ public sealed class PdfDocumentService(IMPdfService pdf)
         </tbody></table>
         <table class="totals">
           <tr><td>Tạm tính</td><td class="num">{{Money(res.Subtotal, res.Currency)}}</td></tr>
-          <tr><td>Giảm giá ({{res.TotalDiscountRate:P0}})</td><td class="num">-{{Money(res.DiscountAmount, res.Currency)}}</td></tr>
+          <tr><td>Giảm giá ({{VndMoney.Percent(res.TotalDiscountRate)}})</td><td class="num">-{{Money(res.DiscountAmount, res.Currency)}}</td></tr>
           <tr><td>Coupon</td><td class="num">-{{Money(res.CouponDiscountAmount, res.Currency)}}</td></tr>
           <tr><td>Vận chuyển</td><td class="num">{{Money(res.ShippingFee, res.Currency)}}</td></tr>
-          <tr><td>Thuế ({{res.TaxRate:P0}})</td><td class="num">{{Money(res.TaxAmount, res.Currency)}}</td></tr>
+          <tr><td>Thuế ({{VndMoney.Percent(res.TaxRate)}})</td><td class="num">{{Money(res.TaxAmount, res.Currency)}}</td></tr>
           <tr class="grand"><td>Tổng cộng</td><td class="num">{{Money(res.GrandTotal, res.Currency)}}</td></tr>
         </table>
         <div style="clear: both;"></div>

@@ -6,11 +6,24 @@ using MuonroiRuleEngine.Api.Data;
 namespace MuonroiRuleEngine.Api.Services;
 
 /// <summary>Outcome of a real notification send attempt. Error text is
-/// user-facing Vietnamese and never contains secret values.</summary>
-public sealed record NotificationSendResult(bool Success, string? Error)
+/// user-facing Vietnamese and never contains secret values.
+/// <paramref name="CheckKind"/> only matters for credential tests and
+/// keeps them honest: "live-connection" (SMTP really connected),
+/// "live-message" (Slack really received a test message) or
+/// "format-only" (http-header: decrypt + format checked, NOTHING was
+/// called, so a wrong key still passes — the UI must not present it as
+/// a verified connection).</summary>
+public sealed record NotificationSendResult(
+    bool Success, string? Error, string? CheckKind = null)
 {
-    public static NotificationSendResult Ok() => new(true, null);
-    public static NotificationSendResult Fail(string error) => new(false, error);
+    public static NotificationSendResult Ok(string? checkKind = null) =>
+        new(true, null, checkKind);
+    public static NotificationSendResult Fail(string error, string? checkKind = null) =>
+        new(false, error, checkKind);
+
+    /// <summary>True only when a live system actually accepted the
+    /// credential during the test.</summary>
+    public bool Verified => Success && CheckKind is "live-connection" or "live-message";
 }
 
 /// <summary>
@@ -132,19 +145,32 @@ public sealed class MuonroiConnectorNotificationSender(
                 };
                 bool ok = await connector.TestConnectionAsync(context, ct);
                 return ok
-                    ? NotificationSendResult.Ok()
+                    ? NotificationSendResult.Ok("live-connection")
                     : NotificationSendResult.Fail(
                         $"Không kết nối được tới máy chủ SMTP của “{credential.Name}”. " +
-                        "Hãy kiểm tra máy chủ và cổng (thường là 587).");
+                        "Hãy kiểm tra máy chủ và cổng (thường là 587).", "live-connection");
             }
             case CredentialVaultService.TypeSlackWebhook:
+            {
                 // Slack has no ping endpoint: a test is a real message.
-                return await SendSlackAsync(tenantId, credential, values,
+                NotificationSendResult sent = await SendSlackAsync(tenantId, credential, values,
                     "Muonroi Studio: tin nhắn kiểm tra kết nối Slack thành công.", ct);
+                return sent with { CheckKind = "live-message" };
+            }
             default:
-                // http-header: nothing to call; decrypt + format already
-                // validated when the credential was created.
-                return NotificationSendResult.Ok();
+            {
+                // http-header / telegram-bot / zalo-oa: no side-effect-free
+                // ping (a Telegram/Zalo test would message a real person —
+                // use "Gửi thử" in Kênh thông báo for that), so a test only
+                // proves the stored value decrypts and is well-formed.
+                string? validation = CredentialVaultService.ValidateValues(
+                    credential.Type,
+                    values.ToDictionary(kv => kv.Key, kv => (string?)kv.Value),
+                    out _);
+                return validation is null
+                    ? NotificationSendResult.Ok("format-only")
+                    : NotificationSendResult.Fail(validation, "format-only");
+            }
         }
     }
 

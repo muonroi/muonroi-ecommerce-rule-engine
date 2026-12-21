@@ -45,7 +45,7 @@ public sealed class AgentController(
             return StatusCode(StatusCodes.Status503ServiceUnavailable, new
             {
                 error = "Agent API chưa được bật. Admin cần đặt biến môi trường AgentApiKey " +
-                        "(Render → Environment) rồi agent gửi header X-Api-Key khớp với khoá đó."
+                        "trên máy chủ, rồi agent gửi header X-Api-Key khớp với khoá đó."
             });
         string provided = Request.Headers["X-Api-Key"].ToString();
         bool match = provided.Length == expected.Length &&
@@ -104,7 +104,7 @@ public sealed class AgentController(
                 new { method = "POST", path = "/api/agent/workflows/{id}/run",
                       description = "Chạy thật với {facts:{...}}, ghi lịch sử từng bước" },
                 new { method = "GET", path = "/api/agent/runs/{id}",
-                      description = "Chi tiết một lần chạy (từng bước ran/skipped/error)" }
+                      description = "Chi tiết một lượt chạy (từng bước ran/skipped/error)" }
             },
             graphSchema = new
             {
@@ -140,7 +140,9 @@ public sealed class AgentController(
             {
                 draftByDefault = "publish:false (mặc định) tạo bản nháp; người dùng duyệt trong Studio rồi xuất bản. " +
                                  "Chỉ gửi publish:true khi người dùng đã đồng ý rõ ràng.",
-                guards = "SSRF guard cho HTTP node, webhook tối đa 256 KB, secret bị che trong lịch sử; " +
+                guards = "SSRF guard cho HTTP node, webhook tối đa 256 KB, secret bị che (••••••••) trong mọi " +
+                         "phản hồi workflow/JSON/lịch sử và bản nhân bản không kế thừa secret; webhook nhận ký " +
+                         "HMAC X-Muonroi-Signature + X-Muonroi-Timestamp (chống replay) hoặc header X-Webhook-Secret cũ; " +
                          "thông báo gửi email/Slack thật khi shop có khoá vault tương ứng, chưa có thì ghi hộp thư đi."
             },
             nodes = NodeCatalog.All.Select(d => new
@@ -197,7 +199,7 @@ public sealed class AgentController(
             Id = "coupon", Type = "createCoupon", Label = "Tạo coupon VIP10", Order = 20,
             X = 340, Y = 80,
             Config = JsonSerializer.Deserialize<Dictionary<string, JsonElement>>(
-                """{"code":"VIP10","percent":10,"maxDiscount":100}""")!
+                """{"code":"VIP10","percent":10,"maxDiscount":100000}""")!
         });
         graph.Nodes[2].X = 640;
         graph.Nodes[3].X = 920;
@@ -321,7 +323,7 @@ public sealed class AgentController(
         if (Guard() is { } error) return error;
         var all = await db.Workflows.AsNoTracking()
             .Where(w => w.TenantId == tenantId).OrderByDescending(w => w.Version).ToListAsync(ct);
-        return Ok(all.GroupBy(w => w.Name).Select(g => g.First()).Select(StudioController.WorkflowDto));
+        return Ok(all.GroupBy(w => w.Name).Select(g => g.First()).Select(w => StudioController.WorkflowDto(w)));
     }
 
     [HttpGet("workflows/{id:int}")]
@@ -397,7 +399,7 @@ public sealed class AgentController(
         if (Guard() is { } error) return error;
         WorkflowRun? run = await db.WorkflowRuns.AsNoTracking()
             .Include(r => r.Steps).FirstOrDefaultAsync(r => r.Id == id, ct);
-        if (run is null) return NotFound(new { error = "Không tìm thấy lần chạy này." });
+        if (run is null) return NotFound(new { error = "Không tìm thấy lượt chạy này." });
         return Ok(new
         {
             run.Id, run.WorkflowId, run.WorkflowName, run.WorkflowVersion,

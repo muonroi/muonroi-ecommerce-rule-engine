@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Muonroi.RuleEngine.DecisionTable.Models;
+using MuonroiRuleEngine.Api.Domain;
 
 namespace MuonroiRuleEngine.Api.Data;
 
@@ -18,13 +19,15 @@ public static class SeedData
             await SeedShopsAsync(db, ct);
         }
         await SeedStudioDefaultsAsync(db, ct);
+        await SeedHitPolicyTablesAsync(db, ct);
+        await NormalizeVndAsync(db, ct);
         await SeedDemoUserAsync(db, ct);
     }
 
     /// <summary>
     /// EnsureCreated does not add tables to an existing database, so create the
     /// phase-2 Studio tables explicitly (idempotent) for upgraded local DBs.
-    /// Render's ephemeral disk starts fresh, but local Docker volumes persist.
+    /// A fresh database starts empty, but local Docker volumes persist.
     /// </summary>
     private static async Task EnsureStudioTablesAsync(AppDbContext db, CancellationToken ct)
     {
@@ -61,6 +64,7 @@ public static class SeedData
         await EnsureRoadmapSchemaAsync(db, postgres, id, dt, ct);
         await EnsureVaultSchemaAsync(db, id, dt, ct);
         await EnsureSaasSchemaAsync(db, postgres, id, dt, ct);
+        await EnsureRuleDepthSchemaAsync(db, id, dt, ct);
     }
 
     /// <summary>Roadmap additive schema: admin write ops (suspend flags,
@@ -103,6 +107,12 @@ public static class SeedData
                 ON "TenantCredentials" ("TenantId", "Name");
             CREATE INDEX IF NOT EXISTS "IX_TenantCredentials_TenantId_Type"
                 ON "TenantCredentials" ("TenantId", "Type");
+            CREATE TABLE IF NOT EXISTS "NotifyDeliveries" (
+                {id}, "TenantId" TEXT NOT NULL, "Channel" TEXT NOT NULL,
+                "Status" TEXT NOT NULL, "TargetId" TEXT NOT NULL,
+                "Message" TEXT NOT NULL, "Detail" TEXT NULL, "CreatedAt" {dt} NOT NULL);
+            CREATE INDEX IF NOT EXISTS "IX_NotifyDeliveries_Tenant_Created"
+                ON "NotifyDeliveries" ("TenantId", "CreatedAt");
             """, ct);
 #pragma warning restore EF1002
     }
@@ -333,17 +343,19 @@ public static class SeedData
                 TenantId = "default", Entity = entity,
                 DataJson = JsonSerializer.Serialize(data, JsonOptions)
             });
-            Add("products", new { name = "Laptop Pro 14", sku = "SKU1", price = 600, stock = 5, category = "electronics" });
-            Add("products", new { name = "Summer Dress", sku = "DRS1", price = 180, stock = 10, category = "fashion" });
-            Add("products", new { name = "Wireless Mouse", sku = "SKU7", price = 25, stock = 100, category = "electronics" });
-            Add("customers", new { name = "An Nguyen", email = "an@example.com", tier = "vip", totalSpent = 5200, lastOrderDays = 3 });
-            Add("customers", new { name = "Binh Tran", email = "binh@example.com", tier = "standard", totalSpent = 240, lastOrderDays = 45 });
-            Add("customers", new { name = "Chi Le", email = "chi@example.com", tier = "gold", totalSpent = 1800, lastOrderDays = 10 });
-            Add("customers", new { name = "Dung Pham", email = "dung@example.com", tier = "vip", totalSpent = 9100, lastOrderDays = 90 });
-            Add("customers", new { name = "Em Hoang", email = "em@example.com", tier = "silver", totalSpent = 640, lastOrderDays = 20 });
-            Add("orders", new { customerName = "An Nguyen", total = 600, quantity = 1, status = "new" });
-            Add("orders", new { customerName = "Chi Le", total = 360, quantity = 2, status = "paid" });
-            Add("promotions", new { code = "WELCOME10", discountPercent = 10, active = true });
+            // Sample data on VND scale: the 600.000đ laptop order crosses
+            // the 500.000đ manual-review threshold on the first try.
+            Add("products", new { name = "Laptop Pro 14", sku = "SKU1", price = 600000, currency = "VND", stock = 5, category = "electronics" });
+            Add("products", new { name = "Váy mùa hè", sku = "DRS1", price = 180000, currency = "VND", stock = 10, category = "fashion" });
+            Add("products", new { name = "Chuột không dây", sku = "SKU7", price = 250000, currency = "VND", stock = 100, category = "electronics" });
+            Add("customers", new { name = "An Nguyen", email = "an@example.com", tier = "vip", totalSpent = 5200000, currency = "VND", lastOrderDays = 3 });
+            Add("customers", new { name = "Binh Tran", email = "binh@example.com", tier = "standard", totalSpent = 240000, currency = "VND", lastOrderDays = 45 });
+            Add("customers", new { name = "Chi Le", email = "chi@example.com", tier = "gold", totalSpent = 1800000, currency = "VND", lastOrderDays = 10 });
+            Add("customers", new { name = "Dung Pham", email = "dung@example.com", tier = "vip", totalSpent = 9100000, currency = "VND", lastOrderDays = 90 });
+            Add("customers", new { name = "Em Hoang", email = "em@example.com", tier = "silver", totalSpent = 640000, currency = "VND", lastOrderDays = 20 });
+            Add("orders", new { customerName = "An Nguyen", total = 600000, currency = "VND", quantity = 1, status = "new" });
+            Add("orders", new { customerName = "Chi Le", total = 360000, currency = "VND", quantity = 2, status = "paid" });
+            Add("promotions", new { code = "WELCOME10", discountPercent = 10, maxDiscount = 50000, currency = "VND", active = true });
         }
         await db.SaveChangesAsync(ct);
     }
@@ -391,19 +403,80 @@ public static class SeedData
         await db.SaveChangesAsync(ct);
     }
 
+    /// <summary>
+    /// VND unification for databases seeded before the switch: shops still
+    /// on USD, coupon caps/minimums on dollar scale (&lt; 1.000), decision
+    /// tables with legacy thresholds/fees, and the seeded sample records
+    /// are moved to đồng scale in place. Idempotent: rows already on VND
+    /// scale are untouched, so tenant-customised VND values survive.
+    /// </summary>
+    internal static async Task NormalizeVndAsync(AppDbContext db, CancellationToken ct)
+    {
+        foreach (Shop shop in await db.Shops.Where(s => s.Currency == "USD").ToListAsync(ct))
+        {
+            shop.Currency = "VND";
+            shop.HighValueThreshold = VndMoney.HighValueThreshold;
+        }
+
+        var descriptions = new Dictionary<string, string>
+        {
+            ["WELCOME10"] = "Giảm 10%, tối đa 50.000đ",
+            ["SALE20"] = "Giảm 20% cho đơn từ 200.000đ, tối đa 100.000đ",
+            ["FREESHIP"] = "Miễn phí vận chuyển",
+            ["VIPONLY"] = "Chỉ hạng VIP: giảm 15%, tối đa 200.000đ",
+            ["FASHION15"] = "Giảm 15% danh mục Thời trang, tối đa 75.000đ"
+        };
+        foreach (PromotionRule promo in await db.Promotions
+                     .Where(p => (p.MaxDiscountAmount != null && p.MaxDiscountAmount < 1000m)
+                                 || (p.MinSubtotal > 0 && p.MinSubtotal < 1000m)
+                                 || p.Description.Contains("off"))
+                     .ToListAsync(ct))
+        {
+            if (promo.MaxDiscountAmount is { } cap && cap < 1000m)
+                promo.MaxDiscountAmount = cap * 1000m;
+            if (promo.MinSubtotal is > 0 and < 1000m)
+                promo.MinSubtotal *= 1000m;
+            if (descriptions.TryGetValue(promo.Code, out string? description))
+                promo.Description = description;
+        }
+
+        // Legacy decision tables carry dollar thresholds/fees (">= 500",
+        // "2.99"); replace those seeded tables with the VND versions.
+        var fresh = BuildTables().Concat(BuildHitPolicyTables())
+            .ToDictionary(t => t.Id, StringComparer.OrdinalIgnoreCase);
+        foreach (DecisionTableRecord record in await db.DecisionTables.ToListAsync(ct))
+        {
+            // Expressions serialize with escaped '>' (\\u003E= 500), so
+            // match on the closing quote: "= 500\"" is legacy, while
+            // "= 500000\"" (VND) does not contain it.
+            bool legacy = record.TableJson.Contains("= 500\"") ||
+                          record.TableJson.Contains("= 1000\"") ||
+                          record.TableJson.Contains("2.99") ||
+                          record.TableJson.Contains("4.99");
+            if (!legacy || !fresh.TryGetValue(record.TableId, out DecisionTable? table))
+                continue;
+            record.Name = table.Name;
+            record.TableJson = JsonSerializer.Serialize(table, JsonOptions);
+            record.Version++;
+            record.UpdatedAt = DateTime.UtcNow;
+        }
+
+        await db.SaveChangesAsync(ct);
+    }
+
     internal static async Task SeedShopsAsync(AppDbContext db, CancellationToken ct)
     {
 
         db.Shops.AddRange(
-            new Shop { TenantId = "default", ShopName = "Muonroi Store", BrandColor = "#0c6b6b", Currency = "USD", HighValueThreshold = 1000m, MaxDiscountRate = 0.40m, ReviewRiskScoreThreshold = 60, Edition = "Enterprise" },
-            new Shop { TenantId = "fashion-shop", ShopName = "Fashion Shop", BrandColor = "#7c3aed", Currency = "USD", HighValueThreshold = 500m, MaxDiscountRate = 0.30m, ReviewRiskScoreThreshold = 50, Edition = "Enterprise" });
+            new Shop { TenantId = "default", ShopName = "Muonroi Store", BrandColor = "#0c6b6b", Currency = "VND", HighValueThreshold = VndMoney.HighValueThreshold, MaxDiscountRate = 0.40m, ReviewRiskScoreThreshold = 60, Edition = "Enterprise" },
+            new Shop { TenantId = "fashion-shop", ShopName = "Fashion Shop", BrandColor = "#7c3aed", Currency = "VND", HighValueThreshold = VndMoney.HighValueThreshold, MaxDiscountRate = 0.30m, ReviewRiskScoreThreshold = 50, Edition = "Enterprise" });
 
         db.Promotions.AddRange(
-            new PromotionRule { TenantId = "default", Code = "WELCOME10", Description = "10% off, cap 50", DiscountType = "Percent", Value = 0.10m, MaxDiscountAmount = 50m },
-            new PromotionRule { TenantId = "default", Code = "SALE20", Description = "20% off orders >= 200, cap 100", DiscountType = "Percent", Value = 0.20m, MaxDiscountAmount = 100m, MinSubtotal = 200m },
-            new PromotionRule { TenantId = "default", Code = "FREESHIP", Description = "Free shipping", DiscountType = "FreeShipping", Value = 0m },
-            new PromotionRule { TenantId = "default", Code = "VIPONLY", Description = "VIP only 15% off", DiscountType = "Percent", Value = 0.15m, MaxDiscountAmount = 200m, RequiredTier = "vip" },
-            new PromotionRule { TenantId = "fashion-shop", Code = "FASHION15", Description = "15% off fashion", DiscountType = "Percent", Value = 0.15m, MaxDiscountAmount = 75m, Category = "fashion" });
+            new PromotionRule { TenantId = "default", Code = "WELCOME10", Description = "Giảm 10%, tối đa 50.000đ", DiscountType = "Percent", Value = 0.10m, MaxDiscountAmount = 50_000m },
+            new PromotionRule { TenantId = "default", Code = "SALE20", Description = "Giảm 20% cho đơn từ 200.000đ, tối đa 100.000đ", DiscountType = "Percent", Value = 0.20m, MaxDiscountAmount = 100_000m, MinSubtotal = 200_000m },
+            new PromotionRule { TenantId = "default", Code = "FREESHIP", Description = "Miễn phí vận chuyển", DiscountType = "FreeShipping", Value = 0m },
+            new PromotionRule { TenantId = "default", Code = "VIPONLY", Description = "Chỉ hạng VIP: giảm 15%, tối đa 200.000đ", DiscountType = "Percent", Value = 0.15m, MaxDiscountAmount = 200_000m, RequiredTier = "vip" },
+            new PromotionRule { TenantId = "fashion-shop", Code = "FASHION15", Description = "Giảm 15% danh mục Thời trang, tối đa 75.000đ", DiscountType = "Percent", Value = 0.15m, MaxDiscountAmount = 75_000m, Category = "fashion" });
 
         foreach (DecisionTable table in BuildTables())
         {
@@ -433,6 +506,125 @@ public static class SeedData
         OutputCells = outputs.Select((e, i) => new DecisionTableCell { ColumnId = outCols[i].Id, Expression = e }).ToList()
     };
 
+    /// <summary>Rule-depth additive schema: ruleset control-plane state
+    /// (approval + canary). Idempotent CREATE IF NOT EXISTS for live Postgres.</summary>
+    private static async Task EnsureRuleDepthSchemaAsync(
+        AppDbContext db, string id, string dt, CancellationToken ct)
+    {
+#pragma warning disable EF1002
+        await db.Database.ExecuteSqlRawAsync($"""
+            CREATE TABLE IF NOT EXISTS "RuleSetControls" (
+                {id}, "TenantId" TEXT NOT NULL, "WorkflowName" TEXT NOT NULL,
+                "Version" INTEGER NOT NULL, "Status" TEXT NOT NULL,
+                "SubmittedBy" TEXT NOT NULL, "DecidedBy" TEXT NOT NULL,
+                "DecisionReason" TEXT NOT NULL, "CanaryTenantId" TEXT NULL,
+                "CanaryPercent" INTEGER NULL,
+                "CreatedAt" {dt} NOT NULL, "UpdatedAt" {dt} NOT NULL);
+            CREATE UNIQUE INDEX IF NOT EXISTS "IX_RuleSetControls_Tenant_Workflow_Version"
+                ON "RuleSetControls" ("TenantId", "WorkflowName", "Version");
+            """, ct);
+#pragma warning restore EF1002
+    }
+
+    /// <summary>Hit-policy demo tables (docs/RULE-ENGINE-DEPTH-PLAN.md §2),
+    /// seeded idempotently into the default tenant on every startup so an
+    /// existing live DB gains them without a reseed. Existing rows (possibly
+    /// edited by an admin) are never overwritten.</summary>
+    internal static async Task SeedHitPolicyTablesAsync(AppDbContext db, CancellationToken ct)
+    {
+        foreach (DecisionTable table in BuildHitPolicyTables())
+        {
+            bool exists = await db.DecisionTables.AnyAsync(
+                t => t.TenantId == "default" && t.TableId == table.Id, ct);
+            if (exists) continue;
+            db.DecisionTables.Add(new DecisionTableRecord
+            {
+                TenantId = "default",
+                TableId = table.Id,
+                Name = table.Name,
+                TableJson = JsonSerializer.Serialize(table, JsonOptions),
+                Version = table.Version
+            });
+        }
+        await db.SaveChangesAsync(ct);
+    }
+
+    public static IReadOnlyList<DecisionTable> BuildHitPolicyTables()
+    {
+        // CollectSum: stack every applicable promotion discount.
+        var pIn = new[] { Col("tier", "string"), Col("subtotal", "number"), Col("couponCount", "number") };
+        var pOut = new[] { Col("stackedDiscountRate", "number") };
+        var stacking = new DecisionTable
+        {
+            Id = "promotion-stacking", Name = "Promotion stacking (CollectSum)",
+            Description = "Cộng dồn mọi mức giảm khớp: hạng khách + đơn lớn + nhiều coupon",
+            HitPolicy = HitPolicy.CollectSum,
+            InputColumns = [.. pIn], OutputColumns = [.. pOut],
+            Rows =
+            [
+                Row("vip", 1, ["\"vip\"", "-", "-"], ["0.10"], pIn, pOut),
+                Row("gold", 2, ["\"gold\"", "-", "-"], ["0.05"], pIn, pOut),
+                Row("big-order", 3, ["-", ">= 500000", "-"], ["0.03"], pIn, pOut),
+                Row("multi-coupon", 4, ["-", "-", ">= 2"], ["0.02"], pIn, pOut)
+            ]
+        };
+
+        // Collect: every risk flag that applies.
+        var rIn = new[] { Col("subtotal", "number"), Col("couponCount", "number"), Col("ordersLastHour", "number") };
+        var rOut = new[] { Col("riskFlag", "string"), Col("riskPoints", "number") };
+        var riskFlags = new DecisionTable
+        {
+            Id = "risk-flags", Name = "Risk flags (Collect)",
+            Description = "Gom mọi cờ rủi ro khớp để duyệt tay",
+            HitPolicy = HitPolicy.Collect,
+            InputColumns = [.. rIn], OutputColumns = [.. rOut],
+            Rows =
+            [
+                Row("high-value", 1, [">= 500000", "-", "-"], ["\"high-value\"", "40"], rIn, rOut),
+                Row("coupon-heavy", 2, ["-", ">= 3", "-"], ["\"coupon-heavy\"", "30"], rIn, rOut),
+                Row("order-burst", 3, ["-", "-", ">= 8"], ["\"order-burst\"", "50"], rIn, rOut)
+            ]
+        };
+
+        // Priority: lowest Order wins (package semantics) — express carrier
+        // preference by row order.
+        var sIn = new[] { Col("region", "string"), Col("subtotal", "number") };
+        var sOut = new[] { Col("carrier", "string"), Col("shippingFee", "number") };
+        var shippingPriority = new DecisionTable
+        {
+            Id = "shipping-priority", Name = "Carrier priority (Priority)",
+            Description = "Ưu tiên hãng vận chuyển theo thứ tự dòng (dòng trên thắng)",
+            HitPolicy = HitPolicy.Priority,
+            InputColumns = [.. sIn], OutputColumns = [.. sOut],
+            Rows =
+            [
+                Row("express-hcm", 1, ["\"VN-HCM\"", ">= 200000"], ["\"express\"", "0"], sIn, sOut),
+                Row("standard-hcm", 2, ["\"VN-HCM\"", "-"], ["\"standard\"", "30000"], sIn, sOut),
+                Row("standard-any", 3, ["-", "-"], ["\"standard\"", "49000"], sIn, sOut)
+            ]
+        };
+
+        // Unique: exactly one coupon class may match; overlapping rows are a
+        // data error the engine must surface.
+        var cIn = new[] { Col("couponType", "string") };
+        var cOut = new[] { Col("couponDiscountRate", "number") };
+        var couponUnique = new DecisionTable
+        {
+            Id = "coupon-unique", Name = "Coupon class (Unique)",
+            Description = "Mỗi loại coupon khớp đúng một dòng",
+            HitPolicy = HitPolicy.Unique,
+            InputColumns = [.. cIn], OutputColumns = [.. cOut],
+            Rows =
+            [
+                Row("welcome", 1, ["\"welcome\""], ["0.10"], cIn, cOut),
+                Row("sale", 2, ["\"sale\""], ["0.20"], cIn, cOut),
+                Row("vip", 3, ["\"vip\""], ["0.15"], cIn, cOut)
+            ]
+        };
+
+        return [stacking, riskFlags, shippingPriority, couponUnique];
+    }
+
     public static IReadOnlyList<DecisionTable> BuildTables()
     {
         // 1) Extra discount by tier x subtotal (FEEL cells, First hit policy)
@@ -440,15 +632,15 @@ public static class SeedData
         var dOut = new[] { Col("extraDiscountRate", "number") };
         var discount = new DecisionTable
         {
-            Id = "discount-pricing", Name = "Extra discount by tier and subtotal",
-            Description = "FEEL decision table, First hit policy", HitPolicy = HitPolicy.First,
+            Id = "discount-pricing", Name = "Giảm thêm theo hạng khách và giá trị đơn",
+            Description = "Bảng quyết định (FEEL): dòng khớp đầu tiên thắng; ngưỡng theo VNĐ", HitPolicy = HitPolicy.First,
             InputColumns = [.. dIn], OutputColumns = [.. dOut],
             Rows =
             [
-                Row("vip-big", 1, ["\"vip\"", ">= 500"], ["0.05"], dIn, dOut),
-                Row("gold-mid", 2, ["\"gold\"", ">= 300"], ["0.03"], dIn, dOut),
-                Row("silver-mid", 3, ["\"silver\"", ">= 200"], ["0.02"], dIn, dOut),
-                Row("any-huge", 4, ["-", ">= 1000"], ["0.02"], dIn, dOut),
+                Row("vip-big", 1, ["\"vip\"", ">= 500000"], ["0.05"], dIn, dOut),
+                Row("gold-mid", 2, ["\"gold\"", ">= 300000"], ["0.03"], dIn, dOut),
+                Row("silver-mid", 3, ["\"silver\"", ">= 200000"], ["0.02"], dIn, dOut),
+                Row("any-huge", 4, ["-", ">= 1000000"], ["0.02"], dIn, dOut),
                 Row("default", 5, ["-", "-"], ["0"], dIn, dOut)
             ]
         };
@@ -458,19 +650,19 @@ public static class SeedData
         var sOut = new[] { Col("shippingFee", "number") };
         var shipping = new DecisionTable
         {
-            Id = "shipping-pricing", Name = "Shipping fee by region and subtotal",
-            Description = "Free shipping thresholds per region", HitPolicy = HitPolicy.First,
+            Id = "shipping-pricing", Name = "Phí vận chuyển theo khu vực và giá trị đơn",
+            Description = "Ngưỡng miễn phí vận chuyển theo khu vực (VNĐ)", HitPolicy = HitPolicy.First,
             InputColumns = [.. sIn], OutputColumns = [.. sOut],
             Rows =
             [
-                Row("hcm-free", 1, ["\"VN-HCM\"", ">= 100"], ["0"], sIn, sOut),
-                Row("hcm-paid", 2, ["\"VN-HCM\"", "-"], ["2.99"], sIn, sOut),
-                Row("hn-free", 3, ["\"VN-HN\"", ">= 150"], ["0"], sIn, sOut),
-                Row("hn-paid", 4, ["\"VN-HN\"", "-"], ["3.99"], sIn, sOut),
-                Row("intl-free", 5, ["\"INTL\"", ">= 500"], ["0"], sIn, sOut),
-                Row("intl-paid", 6, ["\"INTL\"", "-"], ["29.99"], sIn, sOut),
-                Row("default", 7, ["-", ">= 200"], ["0"], sIn, sOut),
-                Row("default-paid", 8, ["-", "-"], ["4.99"], sIn, sOut)
+                Row("hcm-free", 1, ["\"VN-HCM\"", ">= 100000"], ["0"], sIn, sOut),
+                Row("hcm-paid", 2, ["\"VN-HCM\"", "-"], ["30000"], sIn, sOut),
+                Row("hn-free", 3, ["\"VN-HN\"", ">= 150000"], ["0"], sIn, sOut),
+                Row("hn-paid", 4, ["\"VN-HN\"", "-"], ["40000"], sIn, sOut),
+                Row("intl-free", 5, ["\"INTL\"", ">= 500000"], ["0"], sIn, sOut),
+                Row("intl-paid", 6, ["\"INTL\"", "-"], ["299000"], sIn, sOut),
+                Row("default", 7, ["-", ">= 200000"], ["0"], sIn, sOut),
+                Row("default-paid", 8, ["-", "-"], ["49000"], sIn, sOut)
             ]
         };
 
@@ -479,8 +671,8 @@ public static class SeedData
         var tOut = new[] { Col("taxRate", "number") };
         var tax = new DecisionTable
         {
-            Id = "tax-pricing", Name = "Tax rate by country",
-            Description = "VAT/sales-tax rate lookup", HitPolicy = HitPolicy.First,
+            Id = "tax-pricing", Name = "Thuế suất theo quốc gia",
+            Description = "Tra thuế VAT theo quốc gia giao hàng", HitPolicy = HitPolicy.First,
             InputColumns = [.. tIn], OutputColumns = [.. tOut],
             Rows =
             [

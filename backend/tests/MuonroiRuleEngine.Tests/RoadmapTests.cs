@@ -288,7 +288,7 @@ public sealed class RoadmapTests(AuthzFactory factory) : IClassFixture<AuthzFact
             {
                 graph = DecisionTableGraph(), tenantId = "default",
                 entity = "orders", operation = "Create",
-                record = new { name = "An Nguyen", tier = "vip", total = 600 }
+                record = new { name = "An Nguyen", tier = "vip", total = 600000 } // VND: vip-big >= 500.000đ
             });
         Assert.Equal(HttpStatusCode.OK, res.StatusCode);
         JsonElement body = await JsonAsync(res);
@@ -297,7 +297,7 @@ public sealed class RoadmapTests(AuthzFactory factory) : IClassFixture<AuthzFact
         Assert.Equal(0.05m, record.GetProperty("extraDiscountRate").GetDecimal());
         Assert.True(record.GetProperty("decisionTableMatched").GetBoolean());
         Assert.Equal("vip-big", record.GetProperty("decisionTableRow").GetString());
-        Assert.Equal(570m, record.GetProperty("finalPrice").GetDecimal());
+        Assert.Equal(570000m, record.GetProperty("finalPrice").GetDecimal());
         JsonElement tableStep = body.GetProperty("trace").EnumerateArray()
             .First(t => t.GetProperty("type").GetString() == "decisionTable");
         Assert.Equal(0.05m, tableStep.GetProperty("output")

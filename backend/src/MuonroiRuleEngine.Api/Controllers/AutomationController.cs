@@ -1,7 +1,7 @@
-using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using System.ComponentModel.DataAnnotations;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using MuonroiRuleEngine.Api.Data;
@@ -13,7 +13,10 @@ namespace MuonroiRuleEngine.Api.Controllers;
 /// <summary>
 /// Phase 3 automation APIs:
 ///  - POST /api/hooks/{workflowKey}: public webhook trigger (unguessable key,
-///    optional X-Webhook-Secret). Only published workflows with a
+///    optional secret). Signed requests (X-Muonroi-Signature HMAC-SHA256 +
+///    X-Muonroi-Timestamp, replay-rejected) are the recommended auth; the
+///    legacy X-Webhook-Secret header is still accepted. See
+///    docs/WEBHOOK-SECURITY.md. Only published workflows with a
 ///    webhook-trigger node respond; payload becomes input facts.
 ///  - GET /api/studio/runs[/{id}]: per-step execution history.
 ///  - POST /api/studio/runs/manual: "Chạy thật ngay" (ApiKey-protected like
@@ -22,7 +25,7 @@ namespace MuonroiRuleEngine.Api.Controllers;
 [ApiController]
 public sealed partial class AutomationController(
     AppDbContext db, WorkflowRunService runService, TenantScope tenantScope,
-    BillingService billing,
+    BillingService billing, WebhookReplayCache replayCache,
     Muonroi.Logging.Abstractions.IMLog<AutomationController> log) : ControllerBase
 {
     private const int MaxWebhookPayloadBytes = 256 * 1024;
@@ -49,23 +52,53 @@ public sealed partial class AutomationController(
         if (graph is null || trigger is null)
             return NotFound(new { error = "Quy trình này không nhận webhook." });
 
-        string? secret = DynamicWorkflowEngine.GetString(trigger, "secret");
-        if (!string.IsNullOrEmpty(secret))
-        {
-            // Constant-time compare over SHA-256 digests so neither the
-            // secret length nor a matching prefix leaks through timing.
-            string provided = Request.Headers["X-Webhook-Secret"].ToString();
-            bool match = CryptographicOperations.FixedTimeEquals(
-                SHA256.HashData(Encoding.UTF8.GetBytes(provided)),
-                SHA256.HashData(Encoding.UTF8.GetBytes(secret)));
-            if (!match)
-                return Unauthorized(new { error = "Thiếu hoặc sai khoá bí mật webhook (X-Webhook-Secret)." });
-        }
-
+        // Body first (capped): the HMAC signature covers the raw bytes, so
+        // auth needs them. 256 KB cap keeps unauthenticated reads bounded.
         string body = await ReadBodyCappedAsync(ct);
         if (body.Length > MaxWebhookPayloadBytes)
             return StatusCode(StatusCodes.Status413PayloadTooLarge,
                 new { error = "Dữ liệu gửi tới webhook quá lớn (tối đa 256 KB)." });
+
+        string? secret = DynamicWorkflowEngine.GetString(trigger, "secret");
+        if (!string.IsNullOrEmpty(secret))
+        {
+            string signature = Request.Headers[WebhookSignature.SignatureHeader].ToString();
+            if (!string.IsNullOrWhiteSpace(signature))
+            {
+                // Signed request: signature + fresh timestamp + no replay.
+                // A bad signature never downgrades to the legacy check.
+                WebhookSignature.Verdict verdict = WebhookSignature.Verify(
+                    secret,
+                    Request.Headers[WebhookSignature.TimestampHeader].ToString(),
+                    signature, body, DateTimeOffset.UtcNow, replayCache,
+                    scope: workflowKey);
+                if (verdict != WebhookSignature.Verdict.Ok)
+                    return Unauthorized(new
+                    {
+                        error = verdict switch
+                        {
+                            WebhookSignature.Verdict.MissingTimestamp =>
+                                "Thiếu header X-Muonroi-Timestamp (thời gian gửi, dạng unix giây) đi kèm chữ ký webhook.",
+                            WebhookSignature.Verdict.StaleTimestamp =>
+                                "X-Muonroi-Timestamp lệch quá 5 phút so với giờ máy chủ. Hãy đồng bộ giờ và ký lại với thời gian mới.",
+                            WebhookSignature.Verdict.Replay =>
+                                "Chữ ký webhook này đã được dùng rồi (chống gửi lại/replay). Mỗi lần gửi hãy ký lại với X-Muonroi-Timestamp mới.",
+                            _ =>
+                                "Chữ ký webhook (X-Muonroi-Signature) không khớp. Hãy ký HMAC-SHA256 bằng khoá bí mật trên chuỗi \"<timestamp>.<nội dung JSON gốc>\"."
+                        }
+                    });
+            }
+            else if (!WebhookSignature.LegacySecretMatches(
+                         secret,
+                         Request.Headers[WebhookSignature.LegacySecretHeader].ToString()))
+            {
+                return Unauthorized(new
+                {
+                    error = "Thiếu hoặc sai khoá bí mật webhook. Gửi header X-Webhook-Secret, " +
+                            "hoặc an toàn hơn: ký HMAC với X-Muonroi-Signature + X-Muonroi-Timestamp."
+                });
+            }
+        }
 
         Dictionary<string, object?> facts = PayloadToFacts(body);
         // Payload size + source only — never the payload itself (may hold PII/secrets).
@@ -153,7 +186,7 @@ public sealed partial class AutomationController(
     [HttpGet("api/studio/runs")]
     public async Task<IActionResult> Runs(
         [FromQuery] string tenantId = "default", [FromQuery] int? workflowId = null,
-        [FromQuery] int take = 50, CancellationToken ct = default)
+        [FromQuery][Range(1, 200)] int take = 50, CancellationToken ct = default)
     {
         TenantScope.Result scope = await tenantScope.ResolveAsync(db, HttpContext, tenantId, ct);
         if (!scope.Ok) return scope.Error!;
@@ -172,7 +205,7 @@ public sealed partial class AutomationController(
         WorkflowRun? run = await db.WorkflowRuns.AsNoTracking()
             .Include(r => r.Steps)
             .FirstOrDefaultAsync(r => r.Id == id, ct);
-        if (run is null) return NotFound(new { error = "Không tìm thấy lần chạy này." });
+        if (run is null) return NotFound(new { error = "Không tìm thấy lượt chạy này." });
         IActionResult? rowError = await tenantScope.CheckRowAsync(db, HttpContext, run.TenantId, ct);
         if (rowError is not null) return rowError;
         return Ok(new
@@ -258,7 +291,7 @@ public sealed class AiBuilderController(AiWorkflowBuilder builder) : ControllerB
         envVars = new[] { "AI_API_KEY", "AI_BASE_URL", "AI_MODEL" },
         note = builder.IsConfigured
             ? "AI đã bật: mô tả bằng lời, AI dựng bản nháp để bạn duyệt."
-            : "Chưa bật AI trong app. Admin thêm AI_API_KEY vào Render → Environment " +
+            : "Chưa bật AI trong app. Admin đặt biến môi trường AI_API_KEY trên máy chủ " +
               "(tuỳ chọn AI_BASE_URL, AI_MODEL), hoặc nhờ agent bên ngoài qua Agent API."
     });
 
@@ -289,7 +322,9 @@ public sealed class AiBuilderController(AiWorkflowBuilder builder) : ControllerB
             name = result.Name,
             description = result.Description,
             explanation = result.Explanation,
-            graph = result.Graph,
+            // An AI-invented secret must not become a real one: mask it,
+            // the owner sets their own before publishing.
+            graph = result.Graph is null ? null : GraphSecretRedactor.Redact(result.Graph),
             errors = result.Errors.Select(e => new { code = e.Code, message = e.Message, nodeId = e.NodeId, field = e.Field }),
             warnings = result.Warnings.Select(e => new { code = e.Code, message = e.Message, nodeId = e.NodeId, field = e.Field }),
             error = result.Error,
@@ -299,33 +334,106 @@ public sealed class AiBuilderController(AiWorkflowBuilder builder) : ControllerB
 }
 
 /// <summary>
-/// In-Studio log viewer over the masked ring buffer. Protected by the same
-/// optional ApiKey middleware as admin endpoints (open only when no ApiKey
-/// is configured, e.g. local dev — set ApiKey on Render for the public demo).
+/// In-Studio log viewer over the masked ring buffer. Login is ALWAYS
+/// required (401 anonymous, even when no ApiKey is configured): a tenant
+/// session only sees entries tagged with its own tenant, the host admin
+/// (or a valid ApiKey) sees everything including untagged system entries.
 /// </summary>
 [ApiController]
 [Route("api/studio/logs")]
-public sealed class LogsController(MuonroiRuleEngine.Api.Logging.LogRingBuffer buffer) : ControllerBase
+public sealed class LogsController(
+    MuonroiRuleEngine.Api.Logging.LogRingBuffer buffer,
+    AppDbContext db, UserAuthService auth, IConfiguration configuration)
+    : ControllerBase
 {
     [HttpGet]
-    public IActionResult Get(
+    public async Task<IActionResult> Get(
         [FromQuery] string? level = null, [FromQuery] string? q = null,
-        [FromQuery] int take = 100)
+        [FromQuery][Range(1, 500)] int take = 100, CancellationToken ct = default)
     {
-        var entries = buffer.Query(level, q, take);
+        string? apiKey = configuration["ApiKey"];
+        bool apiKeyOk = !string.IsNullOrWhiteSpace(apiKey) &&
+            string.Equals(Request.Headers["X-Api-Key"], apiKey,
+                StringComparison.Ordinal);
+        string? tenantId = null;
+        bool allTenants = apiKeyOk;
+        if (!apiKeyOk)
+        {
+            UserAuthService.FreshSession fresh =
+                await auth.ResolveFreshAsync(db, HttpContext, ct);
+            if (!fresh.Ok)
+                return StatusCode(fresh.Status, new
+                {
+                    error = fresh.Status == StatusCodes.Status401Unauthorized
+                        ? "Bạn cần đăng nhập để xem nhật ký hệ thống. " +
+                          "Hãy đăng nhập ở Muonroi Studio — có sẵn tài khoản demo để thử ngay."
+                        : fresh.Error
+                });
+            UserAuthService.SessionUser user = fresh.User!;
+            if (!user.Has(Permissions.SettingsManage))
+                return StatusCode(StatusCodes.Status403Forbidden, new
+                {
+                    error = $"Tài khoản của bạn chưa có quyền {Permissions.SettingsManage}. " +
+                            "Hãy nhờ quản trị shop (Admin) thực hiện hoặc cấp quyền."
+                });
+            allTenants = user.IsHostAdmin;
+            tenantId = user.TenantId;
+        }
+        var entries = buffer.Query(level, q, take, tenantId, allTenants);
         return Ok(new
         {
             count = entries.Count,
-            note = "Nhật ký trong bộ nhớ (500 dòng gần nhất, đã che khoá bí mật). " +
-                   "Máy chủ ngủ/khởi động lại sẽ xoá — log ECS đầy đủ nằm ở Render Logs.",
+            tenantId = allTenants ? null : tenantId,
+            scope = allTenants ? "all-tenants" : "own-tenant",
+            note = "Nhật ký trong bộ nhớ (500 dòng gần nhất, đã che khoá bí mật), " +
+                   (allTenants
+                       ? "hiển thị mọi shop (quản trị hệ thống). "
+                       : "chỉ hiển thị nhật ký của shop bạn. ") +
+                   "Khởi động lại máy chủ sẽ xoá bộ nhớ đệm này — nhật ký đầy đủ " +
+                   "nằm ở log ECS trên máy chủ.",
             entries = entries.Select(e => new
             {
                 timeUtc = e.TimeUtc,
                 level = e.Level,
                 category = e.Category,
                 message = e.Message,
+                tenantId = e.TenantId,
                 properties = e.Properties
             })
+        });
+    }
+}
+
+/// <summary>
+/// Honest ApiKey probe for the Studio "Nâng cao: khoá API" field. The old
+/// probe reused the logs endpoint, which could report a fake key as fine
+/// whenever the server had no ApiKey configured (or a session was present).
+/// This endpoint answers exactly two booleans — is an ApiKey configured on
+/// the server, and does the presented X-Api-Key match it (constant-time) —
+/// and nothing else. It is the same yes/no oracle any ApiKey-protected
+/// endpoint already provides; no key material or tenant data is returned.
+/// </summary>
+[ApiController]
+[Route("api/studio/api-key")]
+public sealed class ApiKeyStatusController(IConfiguration configuration) : ControllerBase
+{
+    [HttpGet("status")]
+    public IActionResult Status()
+    {
+        string? configured = configuration["ApiKey"];
+        bool isConfigured = !string.IsNullOrWhiteSpace(configured);
+        string provided = Request.Headers["X-Api-Key"].ToString();
+        bool valid = isConfigured && WebhookSignature.LegacySecretMatches(
+            configured!, provided);
+        return Ok(new
+        {
+            configured = isConfigured,
+            valid,
+            note = !isConfigured
+                ? "Máy chủ chưa bật ApiKey: khoá nhập vào không được kiểm chứng và không cần thiết — hãy đăng nhập như bình thường."
+                : valid
+                    ? "Đã kiểm chứng với máy chủ: khoá ApiKey đúng."
+                    : "Máy chủ từ chối khoá này: đây không phải ApiKey của máy chủ (lưu ý: không phải AgentApiKey, cũng không phải mật khẩu đăng nhập)."
         });
     }
 }

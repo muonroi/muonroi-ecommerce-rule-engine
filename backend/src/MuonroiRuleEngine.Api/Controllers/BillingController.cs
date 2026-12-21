@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.Json;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
@@ -9,9 +10,11 @@ namespace MuonroiRuleEngine.Api.Controllers;
 /// <summary>
 /// Billing &amp; plans (Studio “Gói &amp; thanh toán”). Checkout is SIMULATED
 /// and labelled as such everywhere: no card is collected and no external
-/// payment call happens. The Stripe-ready seam is
-/// POST /api/billing/webhook/stripe (signature verification TODO when a real
-/// Stripe adapter + webhook secret are configured) plus the
+/// payment call happens. When real payment opens it will be Vietnamese
+/// rails — chuyển khoản ngân hàng / VNPay / MoMo (not Stripe). The seam is
+/// POST /api/billing/webhook/payment (signature verification TODO when a
+/// real VNPay/MoMo/bank adapter + webhook secret are configured; the old
+/// webhook/stripe path stays as a legacy alias) plus the
 /// Muonroi.Billing.Abstractions.IBillingProvider record-only rail.
 /// </summary>
 [ApiController]
@@ -23,9 +26,14 @@ public sealed class BillingController(
 {
     public sealed record CheckoutRequest(string? Plan);
 
+    /// <summary>Vietnamese VND amount, e.g. 449.000đ (no decimals).</summary>
+    private static string VndText(decimal amount) =>
+        amount.ToString("N0", CultureInfo.GetCultureInfo("vi-VN")) + "đ";
+
     private static object PlanDto(BillingService.Plan p) => new
     {
-        key = p.Key, nameVi = p.NameVi, monthlyPriceUsd = p.MonthlyPriceUsd,
+        key = p.Key, nameVi = p.NameVi, monthlyPriceVnd = p.MonthlyPriceVnd,
+        currency = BillingService.Currency,
         maxWorkflows = p.MaxWorkflows == int.MaxValue ? (int?)null : p.MaxWorkflows,
         maxUsers = p.MaxUsers == int.MaxValue ? (int?)null : p.MaxUsers,
         maxRunsPerMonth = p.MaxRunsPerMonth == int.MaxValue ? (int?)null : p.MaxRunsPerMonth,
@@ -76,8 +84,10 @@ public sealed class BillingController(
     public IActionResult Plans() => Ok(new
     {
         simulated = true,
+        currency = BillingService.Currency,
         note = "Thanh toán đang ở chế độ giả lập để dùng thử: chưa thu tiền thật, " +
-               "không cần thẻ. Khi nối Stripe thật, nút nâng gói sẽ chuyển tới trang thanh toán của Stripe.",
+               "không cần thẻ. Khi mở thu tiền thật, thanh toán qua chuyển khoản ngân hàng, " +
+               "VNPay hoặc MoMo; giá đã gồm hay chưa gồm VAT sẽ ghi rõ tại trang gói.",
         plans = BillingService.Plans.Select(PlanDto)
     });
 
@@ -88,10 +98,12 @@ public sealed class BillingController(
         var (user, shop, error) = await RequireShopAsync(Permissions.DashboardView, ct);
         if (error is not null) return error;
         Subscription sub = await billing.EnsureSubscriptionAsync(shop!, ct);
-        BillingService.Plan plan = BillingService.PlanFor(shop!.Edition);
-        BillingService.Usage usage = await billing.UsageAsync(shop.TenantId, ct);
+        // Subscription plan is the single source of truth (EnsureSubscription
+        // syncs it with the shop edition); never the license tier.
+        BillingService.Plan plan = BillingService.PlanFor(sub.Plan);
+        BillingService.Usage usage = await billing.UsageAsync(shop!.TenantId, ct);
         var invoices = await db.BillingInvoices.AsNoTracking()
-            .Where(i => i.TenantId == shop.TenantId)
+            .Where(i => i.TenantId == shop!.TenantId)
             .OrderByDescending(i => i.Id).Take(24).ToListAsync(ct);
         return Ok(new
         {
@@ -107,6 +119,9 @@ public sealed class BillingController(
                 cancelAtPeriodEnd = sub.CancelAtPeriodEnd
             },
             plan = PlanDto(plan),
+            planLabelVi = BillingService.PlanLabelVi(
+                sub.Plan, sub.Status, shop!.IsDemoSession),
+            isTrial = BillingService.IsTrial(sub.Status, shop!.IsDemoSession),
             usage = new
             {
                 workflows = usage.Workflows, users = usage.Users,
@@ -142,8 +157,8 @@ public sealed class BillingController(
         return Ok(new
         {
             simulated = true,
-            message = plan.MonthlyPriceUsd > 0
-                ? $"Đã nâng lên gói {plan.NameVi} (thanh toán giả lập ${plan.MonthlyPriceUsd}/tháng — " +
+            message = plan.MonthlyPriceVnd > 0
+                ? $"Đã nâng lên gói {plan.NameVi} (thanh toán giả lập {VndText(plan.MonthlyPriceVnd)}/tháng — " +
                   "chưa thu tiền thật, không cần thẻ)."
                 : $"Đã chuyển về gói {plan.NameVi}.",
             subscription = new
@@ -179,13 +194,16 @@ public sealed class BillingController(
     }
 
     /// <summary>
-    /// Stripe webhook STUB (Stripe-ready): accepts the event shape and logs
-    /// the type, but does not mutate subscriptions until a real Stripe
-    /// adapter with signature verification (Billing:StripeWebhookSecret) is
-    /// configured. Never trust unsigned payloads in production.
+    /// Payment webhook STUB for the future Vietnamese rails (chuyển khoản
+    /// ngân hàng / VNPay / MoMo): accepts the event shape and logs the type,
+    /// but does not mutate subscriptions until a real adapter with signature
+    /// verification (Billing:PaymentWebhookSecret) is configured. Never
+    /// trust unsigned payloads in production. webhook/stripe is a legacy
+    /// alias kept only so old integrations/tests do not break.
     /// </summary>
+    [HttpPost("webhook/payment")]
     [HttpPost("webhook/stripe")]
-    public async Task<IActionResult> StripeWebhook(CancellationToken ct)
+    public async Task<IActionResult> PaymentWebhook(CancellationToken ct)
     {
         string raw;
         using (var reader = new StreamReader(Request.Body))
@@ -202,14 +220,15 @@ public sealed class BillingController(
             return BadRequest(new { error = "Payload webhook chưa đúng JSON." });
         }
         bool secretConfigured =
-            !string.IsNullOrWhiteSpace(configuration["Billing:StripeWebhookSecret"]);
-        log.Info("Stripe webhook stub received event {EventType}; signature verification " +
+            !string.IsNullOrWhiteSpace(configuration["Billing:PaymentWebhookSecret"]);
+        log.Info("Payment webhook stub received event {EventType}; signature verification " +
                  "configured: {Configured} (stub: no subscription mutation)",
             eventType ?? "unknown", secretConfigured);
         return Ok(new
         {
             received = true, stub = true, eventType,
-            note = "Webhook stub: chưa nối Stripe thật nên sự kiện chỉ được ghi nhận, " +
+            note = "Webhook stub: chưa nối cổng thanh toán thật (chuyển khoản/VNPay/MoMo) " +
+                   "nên sự kiện chỉ được ghi nhận, " +
                    "chưa thay đổi subscription."
         });
     }
@@ -233,14 +252,18 @@ public sealed class BillingController(
         DateTime monthStart = new(DateTime.UtcNow.Year, DateTime.UtcNow.Month, 1,
             0, 0, 0, DateTimeKind.Utc);
         decimal mrr = shops.Where(s => !s.IsDemoSession)
-            .Sum(s => BillingService.PlanFor(s.Edition).MonthlyPriceUsd);
+            .Sum(s => BillingService.PlanFor(s.Edition).MonthlyPriceVnd);
         return Ok(new
         {
             simulated = true,
             note = "Doanh thu giả lập (chưa nối cổng thanh toán thật).",
-            mrrSimulatedUsd = mrr,
-            revenueThisMonthSimulatedUsd = invoices
-                .Where(i => i.Status == "paid" && i.CreatedAt >= monthStart)
+            currency = BillingService.Currency,
+            mrrSimulatedVnd = mrr,
+            // VND invoices only: legacy simulated USD rows (pre-VND
+            // unification) must not pollute the VND revenue total.
+            revenueThisMonthSimulatedVnd = invoices
+                .Where(i => i.Status == "paid" && i.CreatedAt >= monthStart
+                    && i.Currency == BillingService.Currency)
                 .Sum(i => i.Amount),
             subscriptions = shops.Select(s =>
             {
@@ -252,7 +275,8 @@ public sealed class BillingController(
                     status = sub?.Status ?? s.SubscriptionStatus,
                     isDemoSession = s.IsDemoSession,
                     demoExpiresAt = s.DemoExpiresAt,
-                    monthlyPriceUsd = BillingService.PlanFor(s.Edition).MonthlyPriceUsd,
+                    monthlyPriceVnd = BillingService.PlanFor(s.Edition).MonthlyPriceVnd,
+                    currency = BillingService.Currency,
                     currentPeriodEnd = sub?.CurrentPeriodEnd
                 };
             }),
