@@ -100,6 +100,9 @@ function syncFocusUi(focus) {
       : `${icon('maximize', 15)} Toàn màn hình / Tập trung`;
   }
   if (focus && focusTab === 'workflow') fitToView();
+  // Host ngoài (Angular shell) ẩn/hiện sidebar+topbar theo focus của island.
+  if (isEmbed && window.parent !== window)
+    window.parent.postMessage({type: 'muonroi:focus-changed', focus}, window.location.origin);
 }
 function setStudioFocus(focus) {
   const shell = $('appShell');
@@ -121,6 +124,12 @@ async function toggleFocusMode(tab) {
 function initFocusMode() {
   const shell = $('appShell');
   $('wfFocus').addEventListener('click', () => toggleFocusMode('workflow'));
+  // Host gửi Esc từ shell ngoài: thoát focus, syncFocusUi báo ngược lại.
+  window.addEventListener('message', e => {
+    if (e.origin !== window.location.origin) return;
+    if (e.data?.type === 'muonroi:set-focus' && !e.data.focus && studioFocus)
+      setStudioFocus(false);
+  });
   shell?.addEventListener('focus-change', e => {
     if (isEmbed) {
       // Esc trong shell tắt focus của shell: bật lại ngay để sidebar/
