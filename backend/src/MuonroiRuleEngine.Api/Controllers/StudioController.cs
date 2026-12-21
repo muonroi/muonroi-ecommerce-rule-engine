@@ -56,6 +56,11 @@ public sealed class StudioController(
               description = "Ví dụ: lặp qua từng món hàng (dữ liệu mẫu items=[100,200,300], total=600), " +
                             "hai nhánh kiểm tra gộp lại, rồi gọi quy trình con tính phí đóng gói.",
               graph = StudioDefaults.AdvancedFlowTemplate() },
+        new { key = "rule-depth", title = "Chống lạm dụng coupon (CEP) + cộng dồn khuyến mãi",
+              description = "Ví dụ: khách thử coupon ≥5 lần/10 phút thì chặn (CEP); " +
+                            "khuyến mãi cộng dồn theo bảng CollectSum; kiểm tra bằng JavaScript sandbox; " +
+                            "dựng thông báo bằng Liquid. Dữ liệu mẫu: customerId, tier=vip, subtotal=600, couponCount=2.",
+              graph = StudioDefaults.RuleDepthTemplate() },
         new { key = "blank", title = "Trang trắng",
               description = "Bắt đầu từ đầu, tự kéo thả các bước.",
               graph = StudioDefaults.BlankTemplate() }

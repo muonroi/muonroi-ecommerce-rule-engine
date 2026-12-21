@@ -14,6 +14,9 @@
     <PackageReference Include="Muonroi.RuleEngine.Testing" Version="3.0.0" />
   </ItemGroup>
   <ItemGroup>
+    <None Include="Golden\*.json" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+  <ItemGroup>
     <ProjectReference Include="..\..\src\MuonroiRuleEngine.Api\MuonroiRuleEngine.Api.csproj" />
   </ItemGroup>
 </Project>

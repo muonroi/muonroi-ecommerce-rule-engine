@@ -26,6 +26,17 @@ using Microsoft.AspNetCore.SignalR;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Muonroi.SignalR.SignalR;
 using MuonroiRuleEngine.Api.Hubs;
+using Muonroi.AuthZ.Authorization;
+using Muonroi.AuthZ.Extensions;
+using Muonroi.Caching.Abstractions.Distributed;
+using Muonroi.Caching.Memory.MultiLevel;
+using Muonroi.Caching.Redis.Redis;
+using Muonroi.Core.Abstractions.Configuration;
+using Muonroi.RuleEngine.Abstractions;
+using Muonroi.RuleEngine.Abstractions.Rules;
+using Muonroi.RuleEngine.DecisionTable.Stores;
+using Muonroi.RuleEngine.Runtime.Rules;
+using Muonroi.Templating.Scriban;
 
 WebApplicationBuilder builder = WebApplication.CreateBuilder(args);
 
@@ -81,6 +92,90 @@ if (licenseActive)
 else
     builder.Services.AddSingleton(preVerifiedLicense);
 builder.Services.AddSingleton(licenseMaterial);
+// ── Rule-engine depth (docs/RULE-ENGINE-DEPTH-PLAN.md) ──────────────────
+// Dynamic ruleset Runtime: signed file store + hot-reload cache + change
+// notifier. Registered BEFORE the licensed .Web surfaces (Runtime.Web calls
+// AddRuleEngineStore again internally; its TryAdd registrations keep ours).
+// Signing key derives from server config only (never committed/printed).
+{
+    string signingSeed = builder.Configuration["RuleStore:SigningKey"]
+        ?? builder.Configuration["ApiKey"]
+        ?? "muonroi-demo-ruleset-signing-seed";
+    byte[] signingKey = System.Security.Cryptography.SHA256.HashData(
+        System.Text.Encoding.UTF8.GetBytes(signingSeed));
+    builder.Services.AddSingleton<IRuleSetSigner>(new HmacSha256RuleSetSigner(signingKey));
+    // Dry-run context registry: "facts" = dictionary context (Studio record).
+    builder.Services.AddSingleton(sp =>
+    {
+        var registry = new MRuleContextJsonRegistry(
+            sp.GetService<Muonroi.Core.Abstractions.Ecosystem.IMEcosystemRegistry>());
+        registry.AddRuleContext<Dictionary<string, object?>>("facts");
+        return registry;
+    });
+    string rulesetRoot = builder.Configuration["RuleStore:RootPath"]
+        ?? (Directory.Exists("/data")
+            ? "/data/rulesets"
+            : Path.Combine(AppContext.BaseDirectory, "rulesets"));
+    builder.Services.AddRuleEngineStore(builder.Configuration,
+        configure: options =>
+        {
+            options.RootPath = rulesetRoot;
+            options.UseContentRoot = false;
+            options.RequireSignature = true;
+            options.EnableRuntimeCache = true;
+        },
+        configureControlPlane: options =>
+        {
+            options.EnableCanary = true;
+            options.NotifyOnStateChange = true;
+        });
+    // Canary routing for RulesEngineService (DB-backed adapter; the package
+    // implementation needs the Postgres RuleEngineDbContext).
+    builder.Services.AddScoped<ICanaryRolloutService, DbCanaryRolloutService>();
+    // Scriban template engine backs the Liquid runtime adapter.
+    builder.Services.AddScribanTemplating();
+    // Caching: multi-level memory always; Redis IMCacheService when enabled
+    // in config AND license active (AddRedis throws without Licensed+ proof).
+    // Otherwise the in-memory IMCacheService adapter keeps AuthZ working
+    // (upstream: Redis is the only IMCacheService implementation).
+    builder.Services.AddMultiLevelCaching(builder.Configuration);
+    var redisConfigs = new RedisConfigs();
+    builder.Configuration.GetSection(RedisConfigs.DefaultSectionName).Bind(redisConfigs);
+    bool redisEnabled = redisConfigs.Enable && licenseActive &&
+                        !string.IsNullOrWhiteSpace(redisConfigs.Host);
+    if (redisEnabled)
+    {
+        redisConfigs.AbortOnConnectFail = false;
+        if (string.IsNullOrWhiteSpace(redisConfigs.KeyPrefix))
+            redisConfigs.KeyPrefix = "muonroi-demo:";
+        builder.Services.AddRedis(builder.Configuration, redisConfigs);
+    }
+    else
+    {
+        builder.Services.AddSingleton<IMCacheService, InMemoryMCacheService>();
+    }
+    // Rule-driven AuthZ in shadow mode (session gate stays authoritative).
+    builder.Services.AddMAuthorizationRuleEngine();
+    // Upstream lifetime bug: AddMAuthorizationRuleEngine registers the
+    // evaluator as Singleton but it consumes the scoped
+    // IMRuleOrchestrator<AuthorizationRuleContext> — DI validation
+    // (Development/tests) fails. Re-register the same implementation scoped.
+    ServiceDescriptor? authzDescriptor = builder.Services
+        .FirstOrDefault(d => d.ServiceType == typeof(IAuthorizationPolicyEvaluator));
+    if (authzDescriptor?.ImplementationType is { } authzImpl)
+    {
+        builder.Services.Remove(authzDescriptor);
+        builder.Services.AddScoped(typeof(IAuthorizationPolicyEvaluator), authzImpl);
+    }
+    // StudioPermissionRule is picked up by AddRulesFromAssemblies below
+    // (assembly scan registers every IRule<T>); registering it explicitly
+    // too would duplicate the rule code in the AuthZ orchestrator.
+    builder.Services.AddScoped<AuthzShadowService>();
+    builder.Services.AddSingleton<CepAbuseService>();
+    builder.Services.AddScoped<RuntimeNodeExecutor>();
+    builder.Services.AddScoped<RuleDepthService>();
+}
+
 // Licensed .Web surfaces register only with a valid Licensed+ tier AND explicit opt-in.
 bool licensedWebEnabled =
     string.Equals(Environment.GetEnvironmentVariable("MUONROI_ENABLE_LICENSED_WEB"), "true",
@@ -139,6 +234,21 @@ builder.Services.AddScoped<TraceCollector>();
 // No Postgres/SqlServer connection string => in-memory store registration;
 // this app persists tables itself in SQLite and feeds the executor (see PLAN.md).
 builder.Services.AddDecisionTableEngine();
+// Unify decision-table storage: DB-backed IDecisionTableStore (cached via
+// IMCacheService) replaces the package in-memory store, so Studio nodes, the
+// Runtime decision-table adapter and licensed DecisionTable.Web controllers
+// all see the same tables. AddDecisionTableEngine/AddDecisionTableWeb use
+// AddSingleton for the store, so remove + re-register scoped (needs DbContext).
+foreach (ServiceDescriptor d in builder.Services
+             .Where(d => d.ServiceType == typeof(IDecisionTableStore)).ToList())
+    builder.Services.Remove(d);
+builder.Services.AddScoped<IDecisionTableStore, DbDecisionTableStore>();
+// Decorating executor: Collect*/OutputOrder aggregation workaround applies to
+// Runtime adapter + DecisionTable.Web too, not only Studio call sites.
+foreach (ServiceDescriptor d in builder.Services
+             .Where(d => d.ServiceType == typeof(IDecisionTableExecutor)).ToList())
+    builder.Services.Remove(d);
+builder.Services.AddSingleton<IDecisionTableExecutor, HitPolicyDecisionTableExecutor>();
 
 // Muonroi PDF engine: HTML -> PDF pipeline, governance policy from PdfConfigs section.
 builder.Services.AddPdf(builder.Configuration);
@@ -294,13 +404,33 @@ app.UseMiddleware<CorrelationMiddleware>();
 // See docs/BUILDING-BLOCK-ADOPTION.md.
 {
     UserAuthService tenantAuth = app.Services.GetRequiredService<UserAuthService>();
+    ISystemExecutionContextAccessor executionContext =
+        app.Services.GetRequiredService<ISystemExecutionContextAccessor>();
     app.Use(async (context, next) =>
     {
         UserAuthService.SessionUser? session = tenantAuth.Resolve(context);
         Muonroi.Tenancy.Core.TenantContext.CurrentTenantId =
             session is { IsHostAdmin: false } ? session.TenantId : null;
+        // Building-block execution context (tenant/user/permissions claims):
+        // the Runtime file store partitions rulesets by this tenant and
+        // RulesEngineService resolves canary routing from it.
+        if (session is not null)
+        {
+            executionContext.Set(new SystemExecutionContext(
+                tenantId: session.IsHostAdmin ? "default" : session.TenantId,
+                userId: session.Id.ToString(),
+                username: session.Email,
+                correlationId: context.TraceIdentifier,
+                accessToken: null, apiKey: null, isAuthenticated: true,
+                permissions: session.PermissionsList,
+                sourceType: "studio-session"));
+        }
         try { await next(); }
-        finally { Muonroi.Tenancy.Core.TenantContext.CurrentTenantId = null; }
+        finally
+        {
+            Muonroi.Tenancy.Core.TenantContext.CurrentTenantId = null;
+            executionContext.Clear();
+        }
     });
 }
 app.UseCors();
@@ -430,7 +560,8 @@ app.MapGet("/api/info", () => Results.Ok(new
     licenseStatus = "/api/license/status",
     uiContract = "/api/ui/contract",
     uiActivationStatus = "/api/ui/activation-status",
-    auth = "/api/auth/login"
+    auth = "/api/auth/login",
+    ruleDepth = "/api/rule-depth/capabilities"
 }));
 
 await app.RunAsync();

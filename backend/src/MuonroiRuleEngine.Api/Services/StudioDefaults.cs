@@ -330,4 +330,48 @@ public static class StudioDefaults
             new() { From = "notify", To = "end" }
         ]
     };
+
+    /// <summary>Rule-depth demo: CEP coupon-abuse guard + decision-table
+    /// hit policy (CollectSum stacking) + JavaScript sandbox + Liquid text.
+    /// Sample facts: customerId, couponCode, tier=vip, subtotal=600,
+    /// couponCount=2, name. Run repeatedly with the same customerId to see
+    /// the CEP branch flip after 5 attempts in 10 minutes.</summary>
+    public static WorkflowGraph RuleDepthTemplate() => new()
+    {
+        Workflow = "rule-depth-demo",
+        Metadata = new() { ["schema"] = "mui.engine.v2", ["templateType"] = "automation" },
+        Nodes =
+        [
+            Node("start", "trigger", "Bắt đầu", 10, 40, 260, new { triggerKind = "manual" }),
+            Node("cep", "cepCheck", "Chống lạm dụng coupon (CEP)", 20, 300, 260,
+                new { cepKind = "coupon", customerField = "customerId" }),
+            Node("block", "validation", "Chặn khi lạm dụng", 30, 580, 120,
+                new { field = "cepFlagged", operator_ = "eq", value = "true",
+                      message = "Khách thử coupon quá nhiều lần trong 10 phút — tạm chặn để kiểm tra." }),
+            Node("stack", "decisionTable", "Cộng dồn khuyến mãi (CollectSum)", 40, 580, 400,
+                new { tableId = "promotion-stacking", hitPolicy = "CollectSum",
+                      inputMapping = "tier=tier\nsubtotal=subtotal\ncouponCount=couponCount" }),
+            Node("code", "code", "Kiểm tra bằng JavaScript (sandbox)", 50, 880, 400,
+                new { expression = "stackedDiscountRate > 0",
+                      outputFields = "finalDiscount = subtotal * stackedDiscountRate" }),
+            Node("text", "liquid", "Dựng nội dung thông báo (Liquid)", 60, 1180, 400,
+                new { template = "Xin chào {{ name }}, bạn được giảm {{ finaldiscount }} cho đơn {{ subtotal }}.",
+                      outputField = "messageText" }),
+            Node("notify", "notification", "Gửi thông báo", 70, 1480, 400,
+                new { channel = "email", message = "{messageText}" }),
+            Node("end", "end", "Kết thúc", 80, 1740, 260)
+        ],
+        Edges =
+        [
+            new() { From = "start", To = "cep" },
+            new() { From = "cep", To = "block", Kind = "true" },
+            new() { From = "cep", To = "stack", Kind = "false" },
+            new() { From = "block", To = "end" },
+            new() { From = "stack", To = "code" },
+            new() { From = "code", To = "text", Kind = "true" },
+            new() { From = "code", To = "end", Kind = "false" },
+            new() { From = "text", To = "notify" },
+            new() { From = "notify", To = "end" }
+        ]
+    };
 }

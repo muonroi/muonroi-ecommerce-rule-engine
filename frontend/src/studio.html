@@ -145,6 +145,16 @@
         Mục nào bạn không có quyền, hệ thống sẽ nói rõ bằng tiếng Việt — dữ liệu luôn được máy chủ kiểm tra lại.</p>
       <div id="adminBody"><p class="muted">Đang kiểm tra đăng nhập…</p></div>
     </div>
+    <div class="card">
+      <div class="dash-toolbar">
+        <h2>Ruleset động &amp; kiểm soát phát hành</h2>
+      </div>
+      <p class="muted">Quy trình đã xuất bản thành ruleset động chạy trên Muonroi Runtime
+        (ký số, nạp nóng không cần khởi động lại). Tại đây bạn duyệt phiên bản chờ duyệt,
+        kích hoạt/rollback, chạy thử canary cho một phần tenant, sinh kịch bản kiểm thử
+        tự động và đối chiếu phân quyền AuthZ.</p>
+      <div id="ruleDepthBody"><p class="muted">Đang kiểm tra đăng nhập…</p></div>
+    </div>
   </section>
 
   <!-- ═══════════ WORKFLOW TAB ═══════════ -->
@@ -157,6 +167,7 @@
         <button class="btn secondary" data-template="automation">Automation webhook</button>
         <button class="btn secondary" data-template="schedule">Theo lịch</button>
         <button class="btn secondary" data-template="advanced" title="Luồng nâng cao: lặp + gộp nhánh + quy trình con">Luồng nâng cao</button>
+        <button class="btn secondary" data-template="rule-depth" title="CEP chống lạm dụng coupon + cộng dồn khuyến mãi + JavaScript sandbox + Liquid">Chống lạm dụng (CEP)</button>
         <button class="btn secondary" data-template="blank">Trang trắng</button>
         <button class="btn primary" id="wfCreateNew"><span data-icon="plus" data-icon-size="15"></span> Tạo workflow mới</button>
         <button class="btn" id="wfAiBuild"><span data-icon="sparkles" data-icon-size="15"></span> AI dựng giúp</button>

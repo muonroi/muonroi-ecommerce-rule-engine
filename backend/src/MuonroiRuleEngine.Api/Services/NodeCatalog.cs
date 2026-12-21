@@ -228,8 +228,71 @@ public static class NodeCatalog
                 F("inputMapping", "text", false,
                     "Ghép cột của bảng với trường dữ liệu, mỗi dòng một cặp dạng cotBang=truongDuLieu " +
                     "(ví dụ subtotal=total). Để trống nếu tên cột trùng tên trường dữ liệu.",
-                    "", "tier=tier\nsubtotal=total")
+                    "", "tier=tier\nsubtotal=total"),
+                F("hitPolicy", "string", false,
+                    "Khi nhiều dòng cùng khớp thì lấy kết quả thế nào? Để trống để dùng chính sách của bảng.",
+                    "", "",
+                    [
+                        O("", "Theo chính sách của bảng", "Use the table policy"),
+                        O("First", "Dòng khớp đầu tiên", "First matching row"),
+                        O("Unique", "Duy nhất một dòng (nhiều dòng là lỗi)", "Exactly one row (more is an error)"),
+                        O("Collect", "Gom mọi dòng khớp", "Collect all matching rows"),
+                        O("Priority", "Ưu tiên cao nhất (dòng trên thắng)", "Highest priority (top row wins)"),
+                        O("OutputOrder", "Gom theo thứ tự dòng", "Collect in row order"),
+                        O("CollectSum", "Cộng dồn các dòng khớp", "Sum matching rows"),
+                        O("CollectMin", "Nhỏ nhất trong các dòng khớp", "Minimum of matching rows"),
+                        O("CollectMax", "Lớn nhất trong các dòng khớp", "Maximum of matching rows"),
+                        O("CollectCount", "Đếm số dòng khớp", "Count matching rows")
+                    ])
             ], Next),
+        new("code", "Mã JavaScript (sandbox)", "Luồng nâng cao",
+            "Chạy biểu thức JavaScript trong hộp cát an toàn (Jint) trên dữ liệu hiện tại; " +
+            "kết quả đúng/sai rẽ nhánh Đúng/Sai. Không truy cập được hệ thống bên ngoài.",
+            [
+                F("expression", "text", true,
+                    "Biểu thức JavaScript dùng tên trường dữ liệu, ví dụ total > 100 && tier === 'vip'.",
+                    "total > 100", "total >= 500 && couponCount <= 2"),
+                F("outputFields", "text", false,
+                    "Trường ghi thêm khi kết quả Đúng, mỗi dòng dạng tenTruong=bieuThucJS (ví dụ fee = total * 0.02).",
+                    "", "packingFee=total * 0.02")
+            ], Branches),
+        new("feel", "Điều kiện FEEL", "Luồng nâng cao",
+            "Điều kiện dạng FEEL (chuẩn DMN) trên dữ liệu hiện tại; rẽ nhánh Đúng/Sai. " +
+            "Ví dụ: total >= 100 and tier = \"vip\".",
+            [
+                F("expression", "text", true,
+                    "Biểu thức FEEL dùng tên trường dữ liệu, ví dụ subtotal >= 500 and tier = \"gold\".",
+                    "total >= 100", "subtotal >= 500 and tier = \"gold\""),
+                F("outputFields", "text", false,
+                    "Trường ghi thêm khi kết quả Đúng, mỗi dòng dạng tenTruong=giaTriFEEL.",
+                    "", "discountRate=0.05")
+            ], Branches),
+        new("liquid", "Mẫu Liquid (văn bản)", "Xử lý dữ liệu",
+            "Dựng văn bản từ mẫu Liquid/Scriban và dữ liệu hiện tại, ghi vào một trường " +
+            "để bước sau dùng (ví dụ nội dung thông báo).",
+            [
+                F("template", "text", true,
+                    "Mẫu văn bản, chèn dữ liệu bằng {{ tentruong }} (tên trường viết thường toàn bộ, ví dụ finalDiscount thành {{ finaldiscount }}). Ví dụ: Xin chào {{ name }}, đơn của bạn là {{ total }}.",
+                    "Xin chào {{ name }}, tổng đơn {{ total }}.",
+                    "Khách {{ name }} ({{ tier }}) — tổng {{ total }}"),
+                F("outputField", "string", false,
+                    "Trường chứa văn bản đã dựng.",
+                    "liquidOutput", "messageText")
+            ], Next),
+        new("cepCheck", "Chống lạm dụng (CEP)", "Kiểm tra & rẽ nhánh",
+            "Theo dõi tần suất theo thời gian thực (CEP): khách thử coupon hoặc đặt đơn " +
+            "quá nhiều lần trong ít phút sẽ đi nhánh Đúng (cảnh báo) để chặn/duyệt tay.",
+            [
+                F("cepKind", "string", true, "Theo dõi hành vi nào?",
+                    "coupon", "coupon",
+                    [
+                        O("coupon", "Thử coupon (≥5 lần / 10 phút)", "Coupon attempts (5+ in 10 min)"),
+                        O("order", "Đặt đơn (≥8 đơn / 5 phút)", "Orders (8+ in 5 min)")
+                    ]),
+                F("customerField", "string", false,
+                    "Trường chứa mã khách hàng để theo dõi.",
+                    "customerId", "customerId")
+            ], Branches),
         new("setField", "Đặt / biến đổi trường", "Xử lý dữ liệu",
             "Đặt một trường bằng công thức an toàn (số, tên trường, cộng trừ nhân chia và ngoặc) hoặc chữ trong nháy đơn.",
             [
@@ -481,6 +544,10 @@ public static class NodeCatalog
         ["segment"] = ("Pick customer segment", "Like a condition, for campaigns (for example VIP customers only)."),
         ["validation"] = ("Validate & block", "When the condition matches, blocks saving and shows an error to the user."),
         ["decisionTable"] = ("Decision table", "Looks up a real decision table (discount, shipping, tax...) with the current data; table outputs are written back for later steps."),
+        ["code"] = ("JavaScript code (sandbox)", "Runs a JavaScript expression in the Jint sandbox over the current data; truthy/falsy takes the True/False branch. No external system access."),
+        ["feel"] = ("FEEL condition", "DMN FEEL boolean expression over the current data; takes the True/False branch. Example: total >= 100 and tier = \"vip\"."),
+        ["liquid"] = ("Liquid template (text)", "Renders text from a Liquid/Scriban template and the current data into a field for later steps (for example a notification body)."),
+        ["cepCheck"] = ("Abuse guard (CEP)", "Real-time frequency tracking (CEP): a customer trying coupons or placing orders too often in a few minutes takes the True (alert) branch for blocking/manual review."),
         ["setField"] = ("Set / transform field", "Sets a field with a safe formula (numbers, field names, arithmetic and parentheses) or a quoted string."),
         ["discount"] = ("Campaign discount", "Campaign discount percentage and an assumed basket to estimate cost."),
         ["http-request"] = ("Call external API (HTTP)", "Calls a real REST API. URL, headers and body insert data with {{field}}; secrets via a vault credential or {{env:NAME}}. Results land in httpStatus, httpBody and http_<field>. Internal addresses are blocked."),
@@ -593,6 +660,20 @@ public static class NodeCatalog
             "Results taken back from the sub-workflow, one pair per line as currentName=childName. Empty = take all child results."),
         ["onChildError"] = ("Khi quy trình con lỗi", "On sub-workflow error",
             "Stop the main workflow or continue with the next step."),
-        ["reviewThreshold"] = ("Ngưỡng cần duyệt", "Review threshold", "Risk score threshold needing manual approval.")
+        ["reviewThreshold"] = ("Ngưỡng cần duyệt", "Review threshold", "Risk score threshold needing manual approval."),
+        ["hitPolicy"] = ("Khi nhiều dòng khớp", "Hit policy",
+            "How matching rows combine. Empty uses the table's own policy."),
+        ["expression"] = ("Biểu thức", "Expression",
+            "Expression over the current data fields."),
+        ["outputFields"] = ("Trường ghi thêm", "Output fields",
+            "Fields written when the result is True, one per line as field=expression."),
+        ["template"] = ("Mẫu văn bản", "Template",
+            "Text template; insert data with {{ field }}."),
+        ["outputField"] = ("Trường chứa kết quả", "Output field",
+            "Field that receives the rendered text."),
+        ["cepKind"] = ("Hành vi theo dõi", "Tracked behaviour",
+            "Which behaviour frequency to track."),
+        ["customerField"] = ("Trường mã khách", "Customer field",
+            "Field holding the customer id to track.")
     };
 }

@@ -14,6 +14,8 @@ public sealed class ApiFactory : WebApplicationFactory<Program>
     {
         builder.UseSetting("ConnectionStrings:AppDb", $"Data Source={_dbPath}");
         builder.UseSetting("Schedule:Enabled", "false");
+        builder.UseSetting("RuleStore:RootPath",
+            Path.Combine(Path.GetTempPath(), $"muonroi-rulesets-{Guid.NewGuid():N}"));
         builder.UseEnvironment("Development");
     }
     protected override void Dispose(bool disposing)

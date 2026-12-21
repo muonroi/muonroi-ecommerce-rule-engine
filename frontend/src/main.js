@@ -15,6 +15,7 @@ import { $, debounce, toast } from './util.js';
 import { buildWithAi, closeWizard, finishWizard, openAiModal, openWizard, renderWizardStep } from './wizard-ai.js';
 import { loadMyWorkflows, loadSavedWorkflows, loadTemplate, openSavedWorkflow, saveWorkflow } from './workflows.js';
 import { loadBilling } from './billing.js';
+import { loadRuleDepth } from './rule-depth.js';
 import { initRealtime, setPresenceContext } from './realtime.js';
 import { icon } from './icons.js';
 
@@ -32,7 +33,7 @@ export function switchTab(name) {
   if (name === 'workflow') refreshUiOptions(true); // fresh table/template options
   if (name === 'dashboard') loadDashboard();
   if (name === 'credentials') loadCredentials();
-  if (name === 'admin') loadAdmin();
+  if (name === 'admin') { loadAdmin(); loadRuleDepth(); }
   if (name === 'billing') loadBilling();
   if (name === 'outbox') loadOutbox();
   if (name === 'runs') loadRuns();

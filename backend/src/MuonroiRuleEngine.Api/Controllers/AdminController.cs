@@ -162,6 +162,7 @@ public sealed class AdminController(AppDbContext db, TenantScope tenantScope) : 
     public async Task<IActionResult> UpsertDecisionTable(
         string tableId, [FromBody] DecisionTable table,
         [FromServices] DecisionTableValidator validator,
+        [FromServices] Muonroi.Caching.Abstractions.Distributed.IMCacheService cache,
         [FromQuery] string tenantId = "default", CancellationToken ct = default)
     {
         TenantScope.Result scope = await tenantScope.ResolveAsync(db, HttpContext, tenantId, ct);
@@ -186,10 +187,13 @@ public sealed class AdminController(AppDbContext db, TenantScope tenantScope) : 
         existing.TableJson = JsonSerializer.Serialize(table, SeedData.JsonOptions);
         existing.UpdatedAt = DateTime.UtcNow;
         await db.SaveChangesAsync(ct);
+        await cache.RemoveAsync(DbDecisionTableStore.CacheKey(tenantId, tableId), ct);
+        await cache.RemoveAsync(DbDecisionTableStore.CacheKey("default", tableId), ct);
         return Ok(new { existing.TableId, existing.TenantId, existing.Version });
     }
 
-    public sealed record ExecuteTableInput(Dictionary<string, object?> Inputs);
+    public sealed record ExecuteTableInput(
+        Dictionary<string, object?> Inputs, string? HitPolicy = null);
 
     [HttpPost("decision-tables/{tableId}/execute")]
     public async Task<IActionResult> ExecuteDecisionTable(
@@ -221,13 +225,31 @@ public sealed class AdminController(AppDbContext db, TenantScope tenantScope) : 
                 }
                 : value;
         }
-        DecisionTableExecutionResult result = await executor.ExecuteAsync(table, facts, ct);
-        return Ok(new
+        // HitPolicyExecutor wraps the package executor (Collect*/OutputOrder
+        // workaround, Unique friendly error — docs/RULE-ENGINE-DEPTH-PLAN.md §2).
+        HitPolicy? policyOverride = Enum.TryParse<HitPolicy>(
+            input.HitPolicy, ignoreCase: true, out HitPolicy parsed) ? parsed : null;
+        var stopwatch = System.Diagnostics.Stopwatch.StartNew();
+        try
         {
-            tableId, record.Version, result.Matched, result.MatchedRowIds,
-            HitPolicy = result.HitPolicy.ToString(),
-            Outputs = result.Outputs.Select(o => new { o.RowId, o.Outputs }),
-            EvaluationMs = result.EvaluationTime.TotalMilliseconds
-        });
+            Services.HitPolicyExecutor.Result result =
+                await new Services.HitPolicyExecutor(executor)
+                    .ExecuteAsync(table, facts, policyOverride, ct);
+            stopwatch.Stop();
+            return Ok(new
+            {
+                tableId, record.Version, result.Matched, result.MatchedRowIds,
+                HitPolicy = result.Policy.ToString(),
+                HitPolicyLabelVi = Services.HitPolicyExecutor.LabelVi(result.Policy),
+                result.AggregatedByDemo,
+                Outputs = result.Rows,
+                AggregatedOutputs = result.Outputs,
+                EvaluationMs = stopwatch.Elapsed.TotalMilliseconds
+            });
+        }
+        catch (Services.HitPolicyExecutor.HitPolicyViolationException ex)
+        {
+            return UnprocessableEntity(new { error = ex.Message });
+        }
     }
 }

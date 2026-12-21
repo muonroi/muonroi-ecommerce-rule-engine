@@ -315,6 +315,33 @@ public sealed class TenantCredential
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
 }
 
+/// <summary>
+/// Control-plane state for dynamic rulesets (docs/RULE-ENGINE-DEPTH-PLAN.md
+/// §1): approval lifecycle + canary targeting per ruleset version. The
+/// ruleset payload itself lives in the building-block IRuleSetStore
+/// (signed file store); this table only carries the governance metadata the
+/// package keeps in its Postgres RuleEngineDbContext.
+/// Status: draft | pending | approved | rejected | active.
+/// CanaryTenantId/CanaryPercent: when set on an approved version, that
+/// tenant (or that percentage of tenants, deterministic hash) executes this
+/// version instead of the active one.
+/// </summary>
+public sealed class RuleSetControlRecord
+{
+    public int Id { get; set; }
+    public string TenantId { get; set; } = "default";
+    public string WorkflowName { get; set; } = string.Empty;
+    public int Version { get; set; }
+    public string Status { get; set; } = "draft";
+    public string SubmittedBy { get; set; } = string.Empty;
+    public string DecidedBy { get; set; } = string.Empty;
+    public string DecisionReason { get; set; } = string.Empty;
+    public string? CanaryTenantId { get; set; }
+    public int? CanaryPercent { get; set; }
+    public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+    public DateTime UpdatedAt { get; set; } = DateTime.UtcNow;
+}
+
 public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(options)
 {
     public DbSet<Shop> Shops => Set<Shop>();
@@ -334,6 +361,7 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
     public DbSet<OrgUnit> OrgUnits => Set<OrgUnit>();
     public DbSet<Subscription> Subscriptions => Set<Subscription>();
     public DbSet<BillingInvoice> BillingInvoices => Set<BillingInvoice>();
+    public DbSet<RuleSetControlRecord> RuleSetControls => Set<RuleSetControlRecord>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -360,5 +388,7 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
         modelBuilder.Entity<OrgUnit>().HasIndex(o => new { o.TenantId, o.ParentId });
         modelBuilder.Entity<Subscription>().HasIndex(s => s.TenantId).IsUnique();
         modelBuilder.Entity<BillingInvoice>().HasIndex(i => new { i.TenantId, i.CreatedAt });
+        modelBuilder.Entity<RuleSetControlRecord>()
+            .HasIndex(r => new { r.TenantId, r.WorkflowName, r.Version }).IsUnique();
     }
 }

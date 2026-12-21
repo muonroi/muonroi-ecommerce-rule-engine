@@ -40,6 +40,10 @@ export const NODE_DEFS = {
   loop:         {icon:'repeat', label:'Lặp qua danh sách', group:'Luồng nâng cao', desc:'Lặp từng mục, gom kết quả', generic:true},
   merge:        {icon:'merge', label:'Gộp nhánh (chờ hội tụ)', group:'Luồng nâng cao', desc:'Chờ các nhánh xong rồi gộp dữ liệu', generic:true},
   subWorkflow:  {icon:'layers', label:'Gọi quy trình con', group:'Luồng nâng cao', desc:'Chạy quy trình đã xuất bản khác như một bước', generic:true},
+  code:         {icon:'bot', label:'Mã JavaScript (sandbox)', group:'Luồng nâng cao', desc:'Biểu thức JS trong hộp cát Jint, rẽ nhánh Đúng/Sai', generic:true},
+  feel:         {icon:'branch', label:'Điều kiện FEEL', group:'Luồng nâng cao', desc:'Điều kiện FEEL (DMN), rẽ nhánh Đúng/Sai', generic:true},
+  liquid:       {icon:'note', label:'Mẫu Liquid (văn bản)', group:'Xử lý dữ liệu', desc:'Dựng văn bản từ mẫu và dữ liệu', generic:true},
+  cepCheck:     {icon:'shield', label:'Chống lạm dụng (CEP)', group:'Kiểm tra & rẽ nhánh', desc:'Cảnh báo khi khách thử coupon/đặt đơn quá nhanh', generic:true},
   end:          {icon:'flag', label:'Kết thúc', group:'Bắt đầu', desc:'Điểm kết thúc quy trình', generic:true}
 };
 export const LOCKED_TYPES = new Set(['cart','stock','generatedDiscount','final']);
@@ -51,7 +55,7 @@ export const OPERATORS = [['eq','Bằng'],['ne','Khác'],['gt','Lớn hơn'],['g
   ['lt','Nhỏ hơn'],['lte','Nhỏ hơn hoặc bằng'],['contains','Chứa'],['in','Nằm trong danh sách'],
   ['isEmpty','Trống'],['notEmpty','Không trống']];
 export const TRIGGER_TYPES = new Set(['trigger', 'webhook-trigger', 'schedule-trigger', 'cart']);
-export const BRANCH_TYPES = new Set(['condition', 'segment']);
+export const BRANCH_TYPES = new Set(['condition', 'segment', 'code', 'feel', 'cepCheck']);
 export const NO_OUTPUT_TYPES = new Set(['end', 'pdfOutput']);
 
 /* Built-in config-field metadata. Mirrors the BE NodeCatalog contract so the
@@ -83,8 +87,18 @@ export const CONFIG_FIELDS = {
   setField: [F('field','Trường cần đặt','string','price',[],true),
     F('formula','Công thức','string','price * 1.05',[],true)],
   decisionTable: [F('tableId','Bảng quyết định','string','discount-pricing',
-      ['discount-pricing','shipping-pricing','tax-pricing']),
-    F('inputMapping','Ánh xạ dữ liệu đầu vào (mỗi dòng: đầu-vào=dữ-liệu, vd subtotal=total)')],
+      ['discount-pricing','shipping-pricing','tax-pricing','promotion-stacking','risk-flags','shipping-priority','coupon-unique']),
+    F('inputMapping','Ghép cột với dữ liệu (mỗi dòng: cotBang=truongDuLieu)'),
+    F('hitPolicy','Khi nhiều dòng khớp','string','',
+      ['','First','Unique','Collect','Priority','OutputOrder','CollectSum','CollectMin','CollectMax','CollectCount'])],
+  code: [F('expression','Biểu thức JavaScript','string','total > 100',[],true),
+    F('outputFields','Trường ghi thêm khi Đúng (mỗi dòng: tenTruong=bieuThuc)')],
+  feel: [F('expression','Biểu thức FEEL','string','total >= 100',[],true),
+    F('outputFields','Trường ghi thêm khi Đúng (mỗi dòng: tenTruong=giaTri)')],
+  liquid: [F('template','Mẫu văn bản','string','Xin chào {{ name }}',[],true),
+    F('outputField','Trường chứa kết quả','string','liquidOutput')],
+  cepCheck: [F('cepKind','Hành vi theo dõi','string','coupon',['coupon','order'],true),
+    F('customerField','Trường mã khách','string','customerId')],
   discount: [F('percent','Giảm (%)','number',15), F('assumedBasket','Giỏ hàng giả định để ước tính','number',200)],
   'http-request': [F('credentialId','Khoá kết nối (header API)'),
     F('method','Cách gọi','string','GET',['GET','POST','PUT','DELETE'],true),
@@ -209,7 +223,11 @@ export function defaultConfig(type) {
     segment:{field:'tier', operator:'eq', value:'vip'},
     validation:{field:'price', operator:'lte', value:'0', message:'Giá phải lớn hơn 0.'},
     setField:{field:'price', formula:'price * 1.05'},
-    decisionTable:{tableId:'discount-pricing', inputMapping:''},
+    decisionTable:{tableId:'discount-pricing', inputMapping:'', hitPolicy:''},
+    code:{expression:'total > 100', outputFields:''},
+    feel:{expression:'total >= 100', outputFields:''},
+    liquid:{template:'Xin chào {{ name }}, tổng đơn {{ total }}.', outputField:'liquidOutput'},
+    cepCheck:{cepKind:'coupon', customerField:'customerId'},
     coupon:{code:'WELCOME10'}, customDiscount:{mode:'percent', value:10, minSubtotal:0, requiredTier:''},
     shipping:{mode:'threshold', freeShippingThreshold:300, flatFee:0},
     tax:{taxRatePercent:null}, risk:{reviewThreshold:null}, tier:{tierOverride:''},
@@ -277,6 +295,12 @@ export function sentenceFor(node) {
     }
     case 'loop': return `Lặp qua từng mục của ${c.sourceFact || 'danh sách'} (tối đa ${c.maxIterations || 50} vòng)${c.collectFact ? `, gom ${c.collectFact} vào ${c.resultFact || 'loopResults'}` : ''}`;
     case 'merge': return 'Chờ các nhánh hội tụ, gộp dữ liệu rồi đi tiếp';
+    case 'code': return `JavaScript (sandbox): ${c.expression || '(chưa có biểu thức)'} → nhánh Đúng/Sai`;
+    case 'feel': return `Điều kiện FEEL: ${c.expression || '(chưa có biểu thức)'} → nhánh Đúng/Sai`;
+    case 'liquid': return `Dựng văn bản Liquid vào ${c.outputField || 'liquidOutput'}`;
+    case 'cepCheck': return c.cepKind === 'order'
+      ? 'Cảnh báo khi khách đặt ≥8 đơn trong 5 phút (CEP)'
+      : 'Cảnh báo khi khách thử coupon ≥5 lần trong 10 phút (CEP)';
     case 'subWorkflow': return `Gọi quy trình con ${publishedWorkflowOptions().find(o => String(o.value) === String(c.workflowId))?.label || c.workflowId || '(chưa chọn)'}`;
     case 'webhook-trigger': return 'Khi hệ thống khác gửi dữ liệu tới địa chỉ webhook';
     case 'schedule-trigger': return `Tự chạy ${scheduleDescribe(c)} (giờ Việt Nam)`;
@@ -500,6 +524,17 @@ function nodeOutputFacts(node) {
         .map(name => ({name, label:`Kết quả quy trình con: ${name}`}));
       return mapped.length ? mapped
         : [{name:'subWorkflowName', label:'Tên quy trình con đã chạy'}];
+    }
+    case 'cepCheck':
+      return [{name:'cepCount', label:'Số lần trong cửa sổ CEP'},
+        {name:'cepFlagged', label:'Có cảnh báo lạm dụng hay không'},
+        {name:'cepThreshold', label:'Ngưỡng cảnh báo CEP'}];
+    case 'liquid':
+      return [{name:c.outputField || 'liquidOutput', label:'Văn bản đã dựng từ mẫu Liquid'}];
+    case 'code': case 'feel': {
+      return String(c.outputFields || '').split(/\n/)
+        .map(line => line.split('=')[0]?.trim()).filter(Boolean)
+        .map(name => ({name, label:`Trường ghi thêm: ${name}`}));
     }
     default: // condition/validation/segment/triggers/actions: no new facts
       return [];

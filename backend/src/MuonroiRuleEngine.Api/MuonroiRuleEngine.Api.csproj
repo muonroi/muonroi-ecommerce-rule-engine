@@ -48,6 +48,19 @@
          Services/StudioRealtime.cs bridge the filter to this app's session
          auth; see docs/REALTIME-FOCUS-BARCODE.md for the friction notes. -->
     <PackageReference Include="Muonroi.SignalR" Version="3.0.0" />
+    <!-- Rule-engine depth batch (docs/RULE-ENGINE-DEPTH-PLAN.md): dynamic
+         ruleset Runtime (hot-reload, signed file store, JS/FEEL/Liquid/
+         decision-table/sub-flow adapters), CEP windows, deterministic
+         Proliferation scenario generation, caching (memory + optional
+         Redis), Scriban template engine for the Liquid adapter, and
+         rule-driven AuthZ (shadow mode). -->
+    <PackageReference Include="Muonroi.RuleEngine.Runtime" Version="3.0.0" />
+    <PackageReference Include="Muonroi.RuleEngine.CEP" Version="3.0.0" />
+    <PackageReference Include="Muonroi.RuleEngine.Proliferation" Version="3.0.0" />
+    <PackageReference Include="Muonroi.Caching.Memory" Version="3.0.0" />
+    <PackageReference Include="Muonroi.Caching.Redis" Version="3.0.0" />
+    <PackageReference Include="Muonroi.Templating.Scriban" Version="3.0.0" />
+    <PackageReference Include="Muonroi.AuthZ" Version="3.0.0" />
   </ItemGroup>
   <!-- Muonroi.RuleEngine.DecisionTable.Web 3.0.0 declares a static web asset
        (css/decision-table-editor.css) that is missing from the nupkg; without

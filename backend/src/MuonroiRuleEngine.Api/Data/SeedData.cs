@@ -18,6 +18,7 @@ public static class SeedData
             await SeedShopsAsync(db, ct);
         }
         await SeedStudioDefaultsAsync(db, ct);
+        await SeedHitPolicyTablesAsync(db, ct);
         await SeedDemoUserAsync(db, ct);
     }
 
@@ -61,6 +62,7 @@ public static class SeedData
         await EnsureRoadmapSchemaAsync(db, postgres, id, dt, ct);
         await EnsureVaultSchemaAsync(db, id, dt, ct);
         await EnsureSaasSchemaAsync(db, postgres, id, dt, ct);
+        await EnsureRuleDepthSchemaAsync(db, id, dt, ct);
     }
 
     /// <summary>Roadmap additive schema: admin write ops (suspend flags,
@@ -432,6 +434,125 @@ public static class SeedData
         InputCells = inputs.Select((e, i) => new DecisionTableCell { ColumnId = inCols[i].Id, Expression = e }).ToList(),
         OutputCells = outputs.Select((e, i) => new DecisionTableCell { ColumnId = outCols[i].Id, Expression = e }).ToList()
     };
+
+    /// <summary>Rule-depth additive schema: ruleset control-plane state
+    /// (approval + canary). Idempotent CREATE IF NOT EXISTS for live Postgres.</summary>
+    private static async Task EnsureRuleDepthSchemaAsync(
+        AppDbContext db, string id, string dt, CancellationToken ct)
+    {
+#pragma warning disable EF1002
+        await db.Database.ExecuteSqlRawAsync($"""
+            CREATE TABLE IF NOT EXISTS "RuleSetControls" (
+                {id}, "TenantId" TEXT NOT NULL, "WorkflowName" TEXT NOT NULL,
+                "Version" INTEGER NOT NULL, "Status" TEXT NOT NULL,
+                "SubmittedBy" TEXT NOT NULL, "DecidedBy" TEXT NOT NULL,
+                "DecisionReason" TEXT NOT NULL, "CanaryTenantId" TEXT NULL,
+                "CanaryPercent" INTEGER NULL,
+                "CreatedAt" {dt} NOT NULL, "UpdatedAt" {dt} NOT NULL);
+            CREATE UNIQUE INDEX IF NOT EXISTS "IX_RuleSetControls_Tenant_Workflow_Version"
+                ON "RuleSetControls" ("TenantId", "WorkflowName", "Version");
+            """, ct);
+#pragma warning restore EF1002
+    }
+
+    /// <summary>Hit-policy demo tables (docs/RULE-ENGINE-DEPTH-PLAN.md §2),
+    /// seeded idempotently into the default tenant on every startup so an
+    /// existing live DB gains them without a reseed. Existing rows (possibly
+    /// edited by an admin) are never overwritten.</summary>
+    internal static async Task SeedHitPolicyTablesAsync(AppDbContext db, CancellationToken ct)
+    {
+        foreach (DecisionTable table in BuildHitPolicyTables())
+        {
+            bool exists = await db.DecisionTables.AnyAsync(
+                t => t.TenantId == "default" && t.TableId == table.Id, ct);
+            if (exists) continue;
+            db.DecisionTables.Add(new DecisionTableRecord
+            {
+                TenantId = "default",
+                TableId = table.Id,
+                Name = table.Name,
+                TableJson = JsonSerializer.Serialize(table, JsonOptions),
+                Version = table.Version
+            });
+        }
+        await db.SaveChangesAsync(ct);
+    }
+
+    public static IReadOnlyList<DecisionTable> BuildHitPolicyTables()
+    {
+        // CollectSum: stack every applicable promotion discount.
+        var pIn = new[] { Col("tier", "string"), Col("subtotal", "number"), Col("couponCount", "number") };
+        var pOut = new[] { Col("stackedDiscountRate", "number") };
+        var stacking = new DecisionTable
+        {
+            Id = "promotion-stacking", Name = "Promotion stacking (CollectSum)",
+            Description = "Cộng dồn mọi mức giảm khớp: hạng khách + đơn lớn + nhiều coupon",
+            HitPolicy = HitPolicy.CollectSum,
+            InputColumns = [.. pIn], OutputColumns = [.. pOut],
+            Rows =
+            [
+                Row("vip", 1, ["\"vip\"", "-", "-"], ["0.10"], pIn, pOut),
+                Row("gold", 2, ["\"gold\"", "-", "-"], ["0.05"], pIn, pOut),
+                Row("big-order", 3, ["-", ">= 500", "-"], ["0.03"], pIn, pOut),
+                Row("multi-coupon", 4, ["-", "-", ">= 2"], ["0.02"], pIn, pOut)
+            ]
+        };
+
+        // Collect: every risk flag that applies.
+        var rIn = new[] { Col("subtotal", "number"), Col("couponCount", "number"), Col("ordersLastHour", "number") };
+        var rOut = new[] { Col("riskFlag", "string"), Col("riskPoints", "number") };
+        var riskFlags = new DecisionTable
+        {
+            Id = "risk-flags", Name = "Risk flags (Collect)",
+            Description = "Gom mọi cờ rủi ro khớp để duyệt tay",
+            HitPolicy = HitPolicy.Collect,
+            InputColumns = [.. rIn], OutputColumns = [.. rOut],
+            Rows =
+            [
+                Row("high-value", 1, [">= 1000", "-", "-"], ["\"high-value\"", "40"], rIn, rOut),
+                Row("coupon-heavy", 2, ["-", ">= 3", "-"], ["\"coupon-heavy\"", "30"], rIn, rOut),
+                Row("order-burst", 3, ["-", "-", ">= 8"], ["\"order-burst\"", "50"], rIn, rOut)
+            ]
+        };
+
+        // Priority: lowest Order wins (package semantics) — express carrier
+        // preference by row order.
+        var sIn = new[] { Col("region", "string"), Col("subtotal", "number") };
+        var sOut = new[] { Col("carrier", "string"), Col("shippingFee", "number") };
+        var shippingPriority = new DecisionTable
+        {
+            Id = "shipping-priority", Name = "Carrier priority (Priority)",
+            Description = "Ưu tiên hãng vận chuyển theo thứ tự dòng (dòng trên thắng)",
+            HitPolicy = HitPolicy.Priority,
+            InputColumns = [.. sIn], OutputColumns = [.. sOut],
+            Rows =
+            [
+                Row("express-hcm", 1, ["\"VN-HCM\"", ">= 200"], ["\"express\"", "0"], sIn, sOut),
+                Row("standard-hcm", 2, ["\"VN-HCM\"", "-"], ["\"standard\"", "2.99"], sIn, sOut),
+                Row("standard-any", 3, ["-", "-"], ["\"standard\"", "4.99"], sIn, sOut)
+            ]
+        };
+
+        // Unique: exactly one coupon class may match; overlapping rows are a
+        // data error the engine must surface.
+        var cIn = new[] { Col("couponType", "string") };
+        var cOut = new[] { Col("couponDiscountRate", "number") };
+        var couponUnique = new DecisionTable
+        {
+            Id = "coupon-unique", Name = "Coupon class (Unique)",
+            Description = "Mỗi loại coupon khớp đúng một dòng",
+            HitPolicy = HitPolicy.Unique,
+            InputColumns = [.. cIn], OutputColumns = [.. cOut],
+            Rows =
+            [
+                Row("welcome", 1, ["\"welcome\""], ["0.10"], cIn, cOut),
+                Row("sale", 2, ["\"sale\""], ["0.20"], cIn, cOut),
+                Row("vip", 3, ["\"vip\""], ["0.15"], cIn, cOut)
+            ]
+        };
+
+        return [stacking, riskFlags, shippingPriority, couponUnique];
+    }
 
     public static IReadOnlyList<DecisionTable> BuildTables()
     {
