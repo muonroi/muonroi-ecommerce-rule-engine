@@ -18,6 +18,7 @@ public static class SeedData
             await SeedShopsAsync(db, ct);
         }
         await SeedStudioDefaultsAsync(db, ct);
+        await SeedDemoUserAsync(db, ct);
     }
 
     /// <summary>
@@ -46,6 +47,10 @@ public static class SeedData
             CREATE TABLE IF NOT EXISTS "Outbox" (
                 {id}, "TenantId" TEXT NOT NULL, "Kind" TEXT NOT NULL, "Recipient" TEXT NOT NULL,
                 "Subject" TEXT NOT NULL, "Body" TEXT NOT NULL, "CreatedAt" {dt} NOT NULL);
+            CREATE TABLE IF NOT EXISTS "Users" (
+                {id}, "Email" TEXT NOT NULL, "DisplayName" TEXT NOT NULL,
+                "PasswordHash" TEXT NOT NULL, "TenantId" TEXT NOT NULL, "CreatedAt" {dt} NOT NULL);
+            CREATE UNIQUE INDEX IF NOT EXISTS "IX_Users_Email" ON "Users" ("Email");
             """, ct);
 #pragma warning restore EF1002
         await EnsurePhase3SchemaAsync(db, postgres, id, dt, ct);
@@ -163,6 +168,25 @@ public static class SeedData
             Add("orders", new { customerName = "Chi Le", total = 360, quantity = 2, status = "paid" });
             Add("promotions", new { code = "WELCOME10", discountPercent = 10, active = true });
         }
+        await db.SaveChangesAsync(ct);
+    }
+
+    /// <summary>Intentionally public demo account so anyone can try the
+    /// Studio (documented in README + login screen). Real auth mechanism,
+    /// demo-grade credential: change/disable outside the public demo.</summary>
+    public const string DemoEmail = "demo@muonroi.com";
+    public const string DemoPassword = "Demo@12345";
+
+    private static async Task SeedDemoUserAsync(AppDbContext db, CancellationToken ct)
+    {
+        if (await db.Users.AnyAsync(u => u.Email == DemoEmail, ct)) return;
+        db.Users.Add(new AppUser
+        {
+            Email = DemoEmail,
+            DisplayName = "Tài khoản demo",
+            PasswordHash = Services.PasswordHasher.Hash(DemoPassword),
+            TenantId = "default"
+        });
         await db.SaveChangesAsync(ct);
     }
 

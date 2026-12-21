@@ -7,10 +7,25 @@
 import { createMuonroiClient } from '@muonroi/ui-engine-client';
 import { $, toast } from './util.js';
 
+/** User session (login) storage: sessionStorage only, cleared on logout. */
+export function authToken() {
+  return sessionStorage.getItem('muonroi-auth-token') || undefined;
+}
+export function setAuthSession(token, user) {
+  if (token) {
+    sessionStorage.setItem('muonroi-auth-token', token);
+    sessionStorage.setItem('muonroi-auth-user', JSON.stringify(user || {}));
+  } else {
+    sessionStorage.removeItem('muonroi-auth-token');
+    sessionStorage.removeItem('muonroi-auth-user');
+  }
+}
+
 /** Fresh client per call so an ApiKey typed into the field applies at once. */
 export function client() {
   return createMuonroiClient({
     baseUrl: location.origin,
+    authToken: authToken(),
     apiKey: $('apiKey')?.value.trim() || undefined,
     locale: 'vi'
   });
@@ -39,8 +54,12 @@ export async function api(path, options = {}) {
 /** Headers for the blob downloads that still use fetch directly
  *  (they need response headers such as X-Pdf-Page-Count). */
 export function apiHeaders() {
+  const headers = {'Content-Type': 'application/json'};
   const key = $('apiKey')?.value.trim();
-  return key ? {'Content-Type': 'application/json', 'X-Api-Key': key} : {'Content-Type': 'application/json'};
+  if (key) headers['X-Api-Key'] = key;
+  const token = authToken();
+  if (token) headers['Authorization'] = 'Bearer ' + token;
+  return headers;
 }
 
 // ApiKey field: applies immediately, kept only for this browser session.
@@ -75,8 +94,14 @@ export function initApiKeyField() {
 // 401 guidance: open + highlight the ApiKey field instead of a bare English error.
 export function handleApiKeyError(e, action) {
   if (e?.status !== 401) { toast(action + ': ' + e.message); return; }
-  toast(action + ': khoá ApiKey chưa đúng. Mở mục “Nâng cao: khoá API” ở cột trái, ' +
-    'dán giá trị ApiKey trong Render → Environment (không phải AgentApiKey), rồi thử lại.', 8000);
+  if (!authToken()) {
+    toast(action + ': bạn cần đăng nhập trước (bấm “Đăng nhập” ở góc trên, ' +
+      'có sẵn tài khoản demo để thử ngay), rồi thử lại.', 8000);
+    document.getElementById('loginBtn')?.click();
+    return;
+  }
+  toast(action + ': phiên đăng nhập đã hết hạn hoặc khoá ApiKey chưa đúng. ' +
+    'Hãy đăng nhập lại, hoặc mở mục “Nâng cao: khoá API” ở cột trái để dán ApiKey.', 8000);
   const details = $('apiKeyDetails'), input = $('apiKey'), status = $('apiKeyStatus');
   if (details) { details.open = true; details.classList.add('api-key-highlight');
     setTimeout(() => details.classList.remove('api-key-highlight'), 4000);
@@ -105,6 +130,13 @@ export async function loadUiActivation() {
     badge.title = status.scope === 'ui-components'
       ? 'License hợp lệ — component UI thương mại được mở bằng token kích hoạt ngắn hạn'
       : 'Chưa có license thương mại — Studio chạy bản OSS đầy đủ';
-    window.__muonroiActivation = (await sdk.activationToken()).raw;
+    // Activation token requires login; anonymous visitors only see the badge.
+    if (authToken()) {
+      window.__muonroiActivation = (await sdk.activationToken()).raw;
+    } else {
+      window.__muonroiActivation = undefined;
+      if (status.scope === 'ui-components')
+        badge.title = 'Đăng nhập để kích hoạt component UI thương mại cho shop của bạn';
+    }
   } catch { badge.textContent = 'License: Free (OSS)'; }
 }

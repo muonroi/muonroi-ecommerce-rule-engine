@@ -21,10 +21,9 @@ namespace MuonroiRuleEngine.Api.Services;
 ///   UiActivation__SigningKey). When unset, an ephemeral random per-process
 ///   key is generated and a warning logged once: tokens then invalidate on
 ///   restart / differ between instances — set the env var in production.
-/// - Issuance is unauthenticated in this demo (Studio itself is anonymous);
-///   the token only asserts tier/scope and protects nothing server-side yet.
-///   Gate POST /api/ui/activation-token behind app auth before relying on it
-///   for real entitlement enforcement.
+/// - Issuance requires a signed-in user (POST /api/ui/activation-token
+///   returns 401 when anonymous); the token carries that user's tenant and
+///   the server-verified license tier/features.
 /// </summary>
 public sealed class UiActivationTokenService
 {
@@ -95,7 +94,7 @@ public sealed class UiActivationTokenService
 
     /// <summary>Mint a 30-minute activation token (see class remarks for the
     /// soft-downgrade rule). Audited via IMLog without the token itself.</summary>
-    public ActivationResult Issue()
+    public ActivationResult Issue(string tenantId = "default", string subject = "ui")
     {
         bool licensed = Licensed;
         string tier = licensed ? _license.TrustedTier.ToString() : LicenseTier.Free.ToString();
@@ -110,9 +109,9 @@ public sealed class UiActivationTokenService
             new { alg = "HS256", typ = "JWT" }));
         string payload = Base64UrlEncode(JsonSerializer.SerializeToUtf8Bytes(new
         {
-            sub = "ui",
+            sub = subject,
             iss = Issuer,
-            tenant = "default",
+            tenant = tenantId,
             tier,
             features,
             scope,
@@ -122,7 +121,7 @@ public sealed class UiActivationTokenService
         string signingInput = $"{header}.{payload}";
         string signature = Base64UrlEncode(Sign(signingInput));
 
-        _log.Audit("ui.activation-token.issue", "UiActivation", "default",
+        _log.Audit("ui.activation-token.issue", "UiActivation", tenantId,
             isSuccess: true, previousStatus: null, newStatus: scope,
             extraData: new { tier, limited = !licensed, expiresInMinutes = LifetimeMinutes });
 
@@ -164,7 +163,9 @@ public sealed class UiActivationTokenService
             CryptographicOperations.FixedTimeEquals(providedSignature, expectedSignature);
         JsonElement root = payload.RootElement;
         bool issuerOk = root.TryGetProperty("iss", out JsonElement iss) &&
-                        iss.GetString() == Issuer;
+                        iss.GetString() == Issuer &&
+                        root.TryGetProperty("scope", out JsonElement scopeEl) &&
+                        scopeEl.GetString() is LicensedScope or OssScope;
         bool notExpired = root.TryGetProperty("exp", out JsonElement exp) &&
                           exp.TryGetInt64(out long expUnix) &&
                           expUnix > _time.GetUtcNow().ToUnixTimeSeconds();

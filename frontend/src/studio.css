@@ -240,3 +240,18 @@ th,td{border-bottom:1px solid #e3eaea;padding:9px 7px;text-align:left;vertical-a
 #configTitle{display:flex;align-items:center;gap:8px}
 h2 .icon{color:var(--brand-dark)}
 .log-table .log-msg{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:13px;word-break:break-word}
+
+/* User auth: header state + login modal */
+.auth-area{display:inline-flex;align-items:center;gap:8px;flex-wrap:wrap}
+.auth-modal{max-width:460px}
+.auth-modal form{display:flex;flex-direction:column;gap:12px;margin-top:14px}
+.auth-modal label{display:flex;flex-direction:column;gap:6px;font-weight:700;font-size:14px}
+.auth-modal input{padding:12px;border:1px solid var(--border);border-radius:10px;font:inherit;font-weight:400}
+.auth-demo{display:flex;flex-direction:column;gap:8px;background:var(--soft);
+  border:1px solid var(--border);border-radius:13px;padding:14px;margin-top:14px}
+.auth-demo code{background:#fff;padding:1px 6px;border-radius:6px}
+.auth-error{color:var(--bad);font-weight:700;margin:0;min-height:1em}
+.auth-submit{justify-content:center}
+.auth-switch{margin:14px 0 6px}
+.link-btn{border:0;background:transparent;color:var(--brand-dark);font:inherit;
+  font-weight:800;cursor:pointer;padding:4px 2px;text-decoration:underline}

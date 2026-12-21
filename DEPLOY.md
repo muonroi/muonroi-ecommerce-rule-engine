@@ -111,7 +111,9 @@ Put a reverse proxy (Caddy/Nginx) + HTTPS in front when going public.
 | `PORT` | 8080 in Docker | Bind port `0.0.0.0:$PORT` (injected by the host) |
 | `ConnectionStrings__AppDb` | SQLite `/tmp/...` in Docker | SQLite path or Postgres connection string |
 | `PdfConfigs__Policy__AllowModernLayout` | `true` | Enables flexbox for PDF templates |
-| `ApiKey` | empty = off (local) | When set: admin/mutation endpoints (e.g. `POST/DELETE /api/rule-definitions`, `PUT /api/decision-tables/*`, Studio save/run/logs) require the `X-Api-Key` header |
+| `ApiKey` | empty = off (local) | When set: admin/mutation endpoints require a signed-in user session **or** the `X-Api-Key` header |
+| `Auth__SigningKey` | falls back to `UiActivation__SigningKey` | HS256 signing key (≥32 chars) for user session JWTs; required in production |
+| `Auth__RequireUserForMutations` | `false` | `true`: mutation gate on even without `ApiKey` (login required) |
 | `AgentApiKey` | empty = falls back to `ApiKey` | Key for the Agent API (`/api/agent/*`); both empty → Agent API returns 503 |
 | `AI_API_KEY` | empty = in-app AI off | Enables the Studio AI builder; see `AI_BASE_URL` / `AI_MODEL` in README |
 | `UiActivation__SigningKey` | empty = per-process key | HS256 signing key (≥32 chars) for UI activation tokens; required in production |
@@ -134,6 +136,11 @@ Put a reverse proxy (Caddy/Nginx) + HTTPS in front when going public.
    tier/features/expiry, never the signature). Without a license the app
    still runs Free as normal.
 
-Public-demo security: keep `ApiKey` enabled; pricing/PDF endpoints are open
-so the demo UI works — add protection before putting real data behind it.
-CORS allows all origins for the demo.
+Public-demo security: keep `ApiKey` enabled (it also turns on the
+login-or-ApiKey mutation gate); pricing/PDF/simulate endpoints stay public
+so the demo works anonymously, while saving/publishing/running and
+`POST /api/ui/activation-token` require login. A demo account
+(`demo@muonroi.com` / `Demo@12345`, tenant `default`) is seeded for
+one-click try-out — change/disable it outside the public demo. See README
+"Authentication & public/protected boundary". CORS allows all origins for
+the demo.

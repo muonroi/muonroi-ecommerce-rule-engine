@@ -157,6 +157,7 @@ builder.Services.AddScoped<AiWorkflowBuilder>();
 // (stable ETag); activation signing key/ephemeral fallback lives in the service.
 builder.Services.AddSingleton<UiContractService>();
 builder.Services.AddSingleton<UiActivationTokenService>();
+builder.Services.AddSingleton<UserAuthService>();
 builder.Services.AddHostedService<WorkflowSchedulerService>();
 
 WebApplication app = builder.Build();
@@ -182,12 +183,18 @@ app.UseCors();
 app.UseSwagger();
 app.UseSwaggerUI();
 
-// Optional API-key protection for admin/mutating endpoints. Off by default for local
-// demo; set ApiKey (env: ApiKey=...) when hosting publicly. Pricing/PDF stay open
+// Protection for admin/mutating endpoints: signed-in user session OR ApiKey.
+// Gate on when ApiKey configured or Auth:RequireUserForMutations=true; off by
+// default for zero-setup local runs. Pricing/PDF/simulate stay public;
+// webhook + Agent API keep their own auth. See README auth boundary.
+// set ApiKey (env: ApiKey=...) when hosting publicly. Pricing/PDF stay open
 // so the demo UI works; protect them too if you expose real data.
 string? apiKey = builder.Configuration["ApiKey"];
-if (!string.IsNullOrWhiteSpace(apiKey))
+bool requireUserForMutations =
+    builder.Configuration.GetValue("Auth:RequireUserForMutations", false);
+if (!string.IsNullOrWhiteSpace(apiKey) || requireUserForMutations)
 {
+    UserAuthService userAuth = app.Services.GetRequiredService<UserAuthService>();
     app.Use(async (context, next) =>
     {
         string path = context.Request.Path.Value ?? "";
@@ -219,11 +226,16 @@ if (!string.IsNullOrWhiteSpace(apiKey))
              context.Request.Method is "POST") ||
             (context.Request.Path.StartsWithSegments("/api/dynamic") &&
              context.Request.Method is "POST" or "PUT" or "DELETE");
-        if (isAdminMutation &&
-            !string.Equals(context.Request.Headers["X-Api-Key"], apiKey, StringComparison.Ordinal))
+        bool apiKeyOk = !string.IsNullOrWhiteSpace(apiKey) &&
+            string.Equals(context.Request.Headers["X-Api-Key"], apiKey, StringComparison.Ordinal);
+        if (isAdminMutation && !apiKeyOk && userAuth.Resolve(context) is null)
         {
             context.Response.StatusCode = StatusCodes.Status401Unauthorized;
-            await context.Response.WriteAsJsonAsync(new { error = "Khoá ApiKey chưa đúng hoặc chưa được gửi (header X-Api-Key)." });
+            await context.Response.WriteAsJsonAsync(new
+            {
+                error = "Bạn cần đăng nhập (hoặc gửi khoá ApiKey) để thực hiện thao tác này. " +
+                        "Hãy đăng nhập ở Muonroi Studio — có sẵn tài khoản demo để thử ngay."
+            });
             return;
         }
         await next();
@@ -249,7 +261,8 @@ app.MapGet("/api/info", () => Results.Ok(new
     agentManifest = "/api/agent/manifest",
     licenseStatus = "/api/license/status",
     uiContract = "/api/ui/contract",
-    uiActivationStatus = "/api/ui/activation-status"
+    uiActivationStatus = "/api/ui/activation-status",
+    auth = "/api/auth/login"
 }));
 
 await app.RunAsync();

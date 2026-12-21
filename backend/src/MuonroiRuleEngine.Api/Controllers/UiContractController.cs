@@ -6,17 +6,18 @@ namespace MuonroiRuleEngine.Api.Controllers;
 
 /// <summary>
 /// UI contract + activation surface (Phase 0/3 of
-/// docs/UI-ENGINE-UPGRADE-PLAN.md). No API key required: the contract is
-/// public node metadata (same data the Agent manifest publishes behind its
-/// key), and the activation token only asserts the server-verified license
-/// tier/scope for frontend components — see UiActivationTokenService for
-/// the soft-downgrade rule and the production auth caveat.
+/// docs/UI-ENGINE-UPGRADE-PLAN.md). The contract + activation status are
+/// public node/license metadata; minting an activation token requires a
+/// signed-in user (401 when anonymous) and embeds that user's tenant plus
+/// the server-verified license tier — see UiActivationTokenService for the
+/// soft-downgrade rule.
 /// </summary>
 [ApiController]
 [Route("api/ui")]
 public sealed class UiContractController(
     UiContractService contract,
-    UiActivationTokenService activation) : ControllerBase
+    UiActivationTokenService activation,
+    UserAuthService auth) : ControllerBase
 {
     /// <summary>Shared node/graph/error contract, generated from NodeCatalog.
     /// ETag + Cache-Control: private, max-age=60; If-None-Match -> 304.</summary>
@@ -38,13 +39,24 @@ public sealed class UiContractController(
     }
 
     /// <summary>Mint a 30-minute HS256 activation JWT for UI components.
-    /// Free/invalid license still gets a limited ui-oss token (soft downgrade).</summary>
+    /// Requires login (Bearer session token or session cookie); anonymous
+    /// callers get 401. Free/invalid license still gets a limited ui-oss
+    /// token (soft downgrade) once signed in.</summary>
     [HttpPost("activation-token")]
     public IActionResult ActivationToken()
     {
-        UiActivationTokenService.ActivationResult result = activation.Issue();
+        UserAuthService.SessionUser? user = auth.Resolve(HttpContext);
+        if (user is null)
+            return Unauthorized(new
+            {
+                error = "Bạn cần đăng nhập trước khi kích hoạt giao diện. " +
+                        "Hãy đăng nhập ở Muonroi Studio (có sẵn tài khoản demo để thử ngay)."
+            });
+        UiActivationTokenService.ActivationResult result =
+            activation.Issue(user.TenantId, user.Email);
         return Ok(new
         {
+            tenant = user.TenantId,
             token = result.Token,
             tokenType = "Bearer",
             expiresAt = result.ExpiresAt,

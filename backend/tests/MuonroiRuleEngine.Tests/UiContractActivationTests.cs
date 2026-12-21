@@ -131,7 +131,15 @@ public sealed class UiContractActivationTests(ApiFactory factory, Phase3Factory 
     [Fact]
     public async Task ActivationToken_FreeMode_LimitedOssToken_VerifiesAndTamperFails()
     {
-        HttpResponseMessage res = await _client.PostAsync("/api/ui/activation-token", null);
+        // Activation now requires login; use the seeded demo account.
+        HttpResponseMessage login = await _client.PostAsJsonAsync("/api/auth/login",
+            new { email = "demo@muonroi.com", password = "Demo@12345" });
+        string session = (await login.Content.ReadFromJsonAsync<JsonElement>())
+            .GetProperty("token").GetString()!;
+        using var request = new HttpRequestMessage(HttpMethod.Post, "/api/ui/activation-token");
+        request.Headers.Authorization =
+            new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", session);
+        HttpResponseMessage res = await _client.SendAsync(request);
         Assert.Equal(HttpStatusCode.OK, res.StatusCode);
         JsonElement body = await res.Content.ReadFromJsonAsync<JsonElement>();
 
@@ -144,7 +152,7 @@ public sealed class UiContractActivationTests(ApiFactory factory, Phase3Factory 
         string token = body.GetProperty("token").GetString()!;
         Assert.Equal(3, token.Split('.').Length);
         JsonElement claims = DecodeJwtPayload(token);
-        Assert.Equal("ui", claims.GetProperty("sub").GetString());
+        Assert.Equal("demo@muonroi.com", claims.GetProperty("sub").GetString());
         Assert.Equal("muonroi-rule-engine", claims.GetProperty("iss").GetString());
         Assert.Equal("default", claims.GetProperty("tenant").GetString());
         Assert.Equal("ui-oss", claims.GetProperty("scope").GetString());

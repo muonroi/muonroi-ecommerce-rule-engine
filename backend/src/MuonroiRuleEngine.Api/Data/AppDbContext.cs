@@ -173,6 +173,18 @@ public sealed class OutboxEntry
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
 }
 
+/// <summary>Studio user account (email/password, PBKDF2 hash), bound to one tenant/shop.</summary>
+public sealed class AppUser
+{
+    public int Id { get; set; }
+    /// <summary>Normalized lower-case email; unique.</summary>
+    public string Email { get; set; } = string.Empty;
+    public string DisplayName { get; set; } = string.Empty;
+    public string PasswordHash { get; set; } = string.Empty;
+    public string TenantId { get; set; } = "default";
+    public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+}
+
 public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(options)
 {
     public DbSet<Shop> Shops => Set<Shop>();
@@ -185,6 +197,7 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
     public DbSet<OutboxEntry> Outbox => Set<OutboxEntry>();
     public DbSet<WorkflowRun> WorkflowRuns => Set<WorkflowRun>();
     public DbSet<WorkflowStepRun> WorkflowStepRuns => Set<WorkflowStepRun>();
+    public DbSet<AppUser> Users => Set<AppUser>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -203,5 +216,6 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
             .HasMany(r => r.Steps).WithOne().HasForeignKey(s => s.RunId)
             .OnDelete(DeleteBehavior.Cascade);
         modelBuilder.Entity<WorkflowStepRun>().HasIndex(s => new { s.RunId, s.StepIndex });
+        modelBuilder.Entity<AppUser>().HasIndex(u => u.Email).IsUnique();
     }
 }

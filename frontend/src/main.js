@@ -2,6 +2,7 @@
    Split from the former wwwroot/studio.js; user-facing strings stay Vietnamese. */
 import { S } from './state.js';
 import { api, initApiKeyField, loadUiActivation } from './api.js';
+import { initAuth } from './auth.js';
 import { addNode, fitToView, refreshWorkflow, renderCanvas, renderPalette, renderWizard } from './canvas.js';
 import { loadData, loadSchemas, renderDataForm, saveDataRecord } from './data.js';
 import { cart, loadUiContract, snapshot } from './palette-config.js';
@@ -228,7 +229,8 @@ export async function init() {
   document.querySelectorAll('[data-ai-example]').forEach(b =>
     b.addEventListener('click', () => { $('aiPrompt').value = b.dataset.aiExample; }));
 
-  // License badge + activation token (Phase 3; token kept in memory only)
+  // User login (demo account one-click) + license badge/activation token.
+  await initAuth();
   await loadUiActivation();
 
   const templateList = await api('/api/studio/workflow-templates');

@@ -4,7 +4,7 @@
 <meta charset="utf-8"/>
 <meta name="viewport" content="width=device-width, initial-scale=1"/>
 <title>Muonroi Studio — Quy trình &amp; PDF kéo thả</title>
-<link rel="stylesheet" href="/studio.css?v=7"/>
+<link rel="stylesheet" href="/studio.css?v=8"/>
 </head>
 <body>
 <header>
@@ -14,6 +14,7 @@
   </div>
   <nav>
     <span id="licenseBadge" class="badge" title="Trạng thái license Muonroi">Đang kiểm tra license…</span>
+    <span id="authArea" class="auth-area"><span class="badge">Đang kiểm tra đăng nhập…</span></span>
     <a href="/">Trang chủ</a>
     <a href="/swagger">Swagger</a>
     <button id="helpBtn" class="icon-btn" aria-label="Mở hướng dẫn" title="Hướng dẫn nhanh">?</button>
@@ -143,7 +144,7 @@
         </details>
         <details class="advanced" id="apiKeyDetails">
           <summary>Nâng cao: khoá API (ApiKey)</summary>
-          <p class="muted">Chỉ cần khi máy chủ bật bảo vệ. Lấy giá trị <b>ApiKey</b> trong Render → Environment dán vào đây (đây không phải AgentApiKey). Không cần bấm lưu: gõ xong là áp dụng ngay cho phiên làm việc này.</p>
+          <p class="muted">Thông thường bạn chỉ cần <b>đăng nhập</b> ở góc trên. Khoá ApiKey là cách dự phòng cho quản trị viên: lấy giá trị <b>ApiKey</b> trong biến môi trường của máy chủ dán vào đây (đây không phải AgentApiKey). Không cần bấm lưu: gõ xong là áp dụng ngay cho phiên làm việc này.</p>
           <input id="apiKey" type="password" placeholder="X-Api-Key (nếu có)" autocomplete="off"/>
           <p class="muted" id="apiKeyStatus" role="status"></p>
         </details>
@@ -388,6 +389,37 @@
       <summary><span data-icon="bot" data-icon-size="16"></span> Nhờ agent bên ngoài (Muse, ChatGPT…) dựng giúp</summary>
       <div id="agentPanelBody"><p class="muted">Đang tải hướng dẫn…</p></div>
     </details>
+  </div>
+</div>
+
+<div id="authModal" class="modal-backdrop" hidden>
+  <div class="modal auth-modal" role="dialog" aria-modal="true" aria-labelledby="authTitle">
+    <button id="authClose" class="modal-close" aria-label="Đóng"><span data-icon="x" data-icon-size="17"></span></button>
+    <h2 id="authTitle">Đăng nhập Muonroi Studio</h2>
+    <p class="muted">Đăng nhập để lưu, xuất bản quy trình và kích hoạt giao diện cho shop của bạn.
+      Chưa đăng nhập bạn vẫn xem và chạy thử được mọi ví dụ.</p>
+    <div class="auth-demo">
+      <strong>Thử ngay bằng tài khoản demo</strong>
+      <span>Email: <code>demo@muonroi.com</code> · Mật khẩu: <code>Demo@12345</code></span>
+      <button id="authDemo" class="btn primary" type="button">Đăng nhập bằng tài khoản demo</button>
+    </div>
+    <form id="authForm">
+      <label id="authNameRow" hidden>Tên hiển thị
+        <input id="authName" type="text" autocomplete="name" placeholder="Ví dụ: Chị Lan — Shop thời trang"/>
+      </label>
+      <label>Email
+        <input id="authEmail" type="email" autocomplete="email" required placeholder="ten@congty.com"/>
+      </label>
+      <label>Mật khẩu
+        <input id="authPassword" type="password" autocomplete="current-password" required
+               placeholder="Ít nhất 8 ký tự"/>
+      </label>
+      <p id="authError" class="auth-error" role="alert"></p>
+      <button id="authSubmit" class="btn primary auth-submit" type="submit">Đăng nhập</button>
+    </form>
+    <p class="muted auth-switch"><span id="authSwitchText">Chưa có tài khoản?</span>
+      <button id="authSwitch" class="link-btn" type="button">Đăng ký miễn phí</button></p>
+    <button id="authLater" class="link-btn" type="button">Để sau — xem thử không cần đăng nhập</button>
   </div>
 </div>
 

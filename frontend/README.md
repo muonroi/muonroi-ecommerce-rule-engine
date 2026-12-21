@@ -33,7 +33,7 @@ comments are English.
 
 ```bash
 cd frontend
-npm install        # @muonroi/ui-engine-contract + @muonroi/ui-engine-client ^0.2.0
+npm install        # @muonroi/ui-engine-contract ^0.2.0 + @muonroi/ui-engine-client ^0.3.0
 npm run check
 npm run build      # -> ../backend/src/MuonroiRuleEngine.Api/wwwroot
 ```
@@ -43,7 +43,7 @@ Then run the backend; it serves the built `wwwroot` as static files.
 
 ## Pre-publish local override (until the SDK packages are on npm)
 
-The `^0.2.0` dependencies only resolve once
+The SDK dependencies only resolve once
 `@muonroi/ui-engine-contract` and `@muonroi/ui-engine-client` are published.
 To develop against a sibling `muonroi-ui-engine` checkout before that, point
 npm at the local packages with `file:` paths **locally only — do not commit
@@ -64,5 +64,5 @@ npm run build
 # 3. Revert package.json and delete package-lock.json before committing.
 ```
 
-The Docker build uses the published `^0.2.0` dependencies and needs no
+The Docker build uses the published SDK dependencies and needs no
 override once the packages are on npm.
