@@ -353,6 +353,48 @@ public sealed class PromotionWizardApiTests(ApiFactory factory) : IClassFixture<
                  r.DataJson.Contains("Laptop Pro 14")));
     }
 
+    /// <summary>P3 verify FAIL: a pre-fashion guest workspace
+    /// (demo-xxxxxxxx) kept alive by a shared browser profile still
+    /// showed Laptop/Chuột, an XSS QA product and a "QA quota 5"
+    /// workflow. Startup cleanup must sweep demo/guest tenants too,
+    /// restore the fashion catalog, and never touch a real shop.</summary>
+    [Fact]
+    public async Task StartupCleanup_SweepsGuestDemoTenant_RestoresFashionSeed()
+    {
+        string marker = Guid.NewGuid().ToString("N")[..8];
+        string guest = "demo-" + marker;
+        using IServiceScope scope = factory.Services.CreateScope();
+        AppDbContext db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        void Add(string tenantId, string json) => db.DynamicRecords.Add(
+            new DynamicRecord { TenantId = tenantId, Entity = "products", DataJson = json });
+        Add(guest, """{"name":"Laptop Pro 14","sku":"SKU1","price":600000,"currency":"VND","stock":5,"category":"electronics"}""");
+        Add(guest, """{"name":"Váy mùa hè","sku":"DRS1","price":180000,"currency":"VND","stock":10,"category":"fashion"}""");
+        Add(guest, """{"name":"Chuột không dây","sku":"SKU7","price":250000,"currency":"VND","stock":100,"category":"electronics"}""");
+        Add(guest, """{"name":"<img src=x onerror=alert(1)>QA","sku":"QAXSS1","price":1050,"stock":1,"category":"electronics"}""");
+        db.Workflows.Add(new WorkflowDefinition
+            { TenantId = guest, Name = "QA quota 5", Status = "draft", GraphJson = "{}" });
+        db.Workflows.Add(new WorkflowDefinition
+            { TenantId = "shop-that-" + marker, Name = "QA quota 5", Status = "draft", GraphJson = "{}" });
+        await db.SaveChangesAsync();
+
+        await SeedData.SeedAsync(db);
+
+        var products = await db.DynamicRecords.AsNoTracking()
+            .Where(r => r.TenantId == guest && r.Entity == "products")
+            .Select(r => r.DataJson).ToListAsync();
+        Assert.Equal(3, products.Count);
+        string all = string.Join(" ", products);
+        Assert.Contains("AO-KHOAC-DA", all);
+        Assert.Contains("VAY-MUA-HE", all);
+        Assert.Contains("TUI-DA-NU", all);
+        foreach (string banned in new[] { "Laptop", "Chuột", "electronics", "onerror", "QAXSS" })
+            Assert.DoesNotContain(banned, all, StringComparison.OrdinalIgnoreCase);
+        Assert.False(await db.Workflows.AnyAsync(
+            w => w.TenantId == guest && w.Name == "QA quota 5"));
+        Assert.True(await db.Workflows.AnyAsync(
+            w => w.TenantId == "shop-that-" + marker && w.Name == "QA quota 5"));
+    }
+
     /// <summary>Wizard save hitting the workflow quota must leave the
     /// same quota.blocked audit entry as the Studio save path.</summary>
     [Fact]

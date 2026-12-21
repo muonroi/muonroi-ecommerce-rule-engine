@@ -66,26 +66,97 @@ public static class SeedData
         }
     }
 
+    /// <summary>Demo-owned tenants: the shared public demo
+    /// (default / fashion-shop) plus ephemeral guest workspaces
+    /// (demo-xxxxxxxx, TTL-deleted). Real shops are never demo tenants.</summary>
+    private static bool IsDemoTenant(string tenantId) =>
+        tenantId is "default" or "fashion-shop" ||
+        tenantId.StartsWith("demo-", StringComparison.OrdinalIgnoreCase);
+
     /// <summary>
-    /// The shared public demo tenants (default / fashion-shop) accumulate
-    /// records from earlier QA sessions (XSS payload products and the
-    /// like) and still carry the legacy electronics seed on DBs created
-    /// before the fashion catalog. Sweep both at startup so a fresh
-    /// visitor sees the clean fashion seed; guest workspaces are
-    /// isolated per session and real shops are never touched. Idempotent.
+    /// Demo tenants accumulate records from earlier QA sessions (XSS
+    /// payload products, "QA quota 5" workflows and the like) and guest
+    /// workspaces created before the fashion catalog still carry the
+    /// legacy electronics seed (Laptop Pro 14 / Chuột không dây) —
+    /// a shared browser profile can keep one such guest shop alive
+    /// across many visitors. Sweep QA payloads, legacy electronics and
+    /// QA workflows from every demo tenant at startup, normalise the
+    /// legacy dress row (DRS1 / "Summer Dress") and top the catalog
+    /// back up to the fashion seed, so any visitor — shared demo or
+    /// returning guest — sees the clean fashion shop. Real shops are
+    /// never touched. Idempotent.
     /// </summary>
     internal static async Task CleanupQaPayloadRecordsAsync(
         AppDbContext db, CancellationToken ct)
     {
         var candidates = await db.DynamicRecords
-            .Where(r => r.TenantId == "default" || r.TenantId == "fashion-shop")
+            .Where(r => r.TenantId == "default" || r.TenantId == "fashion-shop" ||
+                        r.TenantId.StartsWith("demo-"))
             .ToListAsync(ct);
         var payloads = candidates.Where(r =>
             QaPayloadMarkers.Any(m =>
                 r.DataJson.Contains(m, StringComparison.OrdinalIgnoreCase)) ||
             IsLegacyElectronicsSeed(r)).ToList();
-        if (payloads.Count == 0) return;
         db.DynamicRecords.RemoveRange(payloads);
+        var survivors = candidates.Except(payloads).ToList();
+
+        // QA/test workflows left in demo tenants ("QA quota 5",
+        // "RT smoke …") eat the Free quota and confuse shop owners.
+        var qaWorkflows = (await db.Workflows
+                .Where(w => w.TenantId == "default" || w.TenantId == "fashion-shop" ||
+                            w.TenantId.StartsWith("demo-"))
+                .ToListAsync(ct))
+            .Where(w => w.Name.StartsWith("QA ", StringComparison.OrdinalIgnoreCase) ||
+                        w.Name.StartsWith("QA-", StringComparison.OrdinalIgnoreCase) ||
+                        w.Name.StartsWith("RT smoke", StringComparison.OrdinalIgnoreCase))
+            .ToList();
+        db.Workflows.RemoveRange(qaWorkflows);
+
+        // Normalise the legacy dress seed and top every demo tenant
+        // that has sample data back up to the fashion catalog.
+        foreach (string tenantId in survivors.Select(r => r.TenantId).Distinct())
+        {
+            var products = survivors
+                .Where(r => r.TenantId == tenantId &&
+                            string.Equals(r.Entity, "products",
+                                StringComparison.OrdinalIgnoreCase))
+                .ToList();
+            var skus = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (DynamicRecord product in products)
+            {
+                try
+                {
+                    var node = System.Text.Json.Nodes.JsonNode.Parse(product.DataJson)
+                        as System.Text.Json.Nodes.JsonObject;
+                    if (node is null) continue;
+                    string? sku = node["sku"]?.GetValue<string>();
+                    if (string.Equals(sku, "DRS1", StringComparison.OrdinalIgnoreCase))
+                    {
+                        node["name"] = "Váy mùa hè";
+                        node["sku"] = "VAY-MUA-HE";
+                        node["price"] = 180_000;
+                        node["currency"] = "VND";
+                        node["category"] = "fashion";
+                        product.DataJson = node.ToJsonString();
+                        product.UpdatedAt = DateTime.UtcNow;
+                        sku = "VAY-MUA-HE";
+                    }
+                    if (sku is not null) skus.Add(sku);
+                }
+                catch (JsonException) { /* leave malformed rows alone */ }
+            }
+            foreach ((string name, string sku, int price, int stock) in FashionSampleProducts)
+            {
+                if (skus.Contains(sku)) continue;
+                db.DynamicRecords.Add(new DynamicRecord
+                {
+                    TenantId = tenantId, Entity = "products",
+                    DataJson = JsonSerializer.Serialize(
+                        new { name, sku, price, currency = "VND", stock, category = "fashion" },
+                        JsonOptions)
+                });
+            }
+        }
         await db.SaveChangesAsync(ct);
     }
 
