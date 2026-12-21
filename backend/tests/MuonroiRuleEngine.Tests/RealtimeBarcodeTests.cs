@@ -26,7 +26,7 @@ public sealed class BarcodeQrTests
             BarcodeSvg.Code128Values("ABC-123"));
         Assert.Equal(
             [2,1,1,2,1,4, 1,1,1,3,2,3, 1,3,1,1,2,3, 1,3,1,3,2,1, 1,2,2,1,3,2,
-             1,2,3,2,2,1, 2,2,3,2,1,1, 2,2,1,1,3,2, 1,4,1,2,2,1, 2,3,3,1,1,1,2],
+             1,2,3,2,2,1, 2,2,3,2,1,1, 2,2,1,1,3,2, 1,1,2,4,1,2, 2,3,3,1,1,1,2],
             BarcodeSvg.Code128Modules("ABC-123"));
         string svg = BarcodeSvg.Code128Svg("ABC-123");
         Assert.Contains("<svg", svg);
