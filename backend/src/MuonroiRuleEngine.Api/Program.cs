@@ -615,7 +615,26 @@ app.MapGet("/api/info", () => Results.Ok(new
 // SPA deep links fall back to its index.html when present.
 app.MapFallback("/app/{*path}", async context =>
 {
-    var index = Path.Combine(app.Environment.WebRootPath ?? "wwwroot", "app", "index.html");
+    // Endpoint routing matches this fallback for asset URLs too, which makes
+    // UseStaticFiles skip them; serve existing files explicitly, SPA-fallback
+    // only for extensionless deep links.
+    var appRoot = Path.GetFullPath(Path.Combine(app.Environment.WebRootPath ?? "wwwroot", "app"));
+    var rel = context.Request.RouteValues["path"]?.ToString() ?? string.Empty;
+    var candidate = Path.GetFullPath(Path.Combine(appRoot, rel));
+    if (rel.Length > 0 && candidate.StartsWith(appRoot + Path.DirectorySeparatorChar) && File.Exists(candidate))
+    {
+        var provider = new Microsoft.AspNetCore.StaticFiles.FileExtensionContentTypeProvider();
+        context.Response.ContentType = provider.TryGetContentType(candidate, out var ct) ? ct : "application/octet-stream";
+        context.Response.Headers.CacheControl = "no-cache";
+        await context.Response.SendFileAsync(candidate);
+        return;
+    }
+    if (Path.HasExtension(rel))
+    {
+        context.Response.StatusCode = StatusCodes.Status404NotFound;
+        return;
+    }
+    var index = Path.Combine(appRoot, "index.html");
     if (File.Exists(index))
     {
         context.Response.ContentType = "text/html";
