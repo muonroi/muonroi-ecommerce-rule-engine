@@ -20,6 +20,7 @@ public sealed class CredentialsController(
     UserAuthService auth,
     CredentialVaultService vault,
     INotificationSender sender,
+    NotifyChannelService notify,
     Muonroi.Logging.Abstractions.IMLog<CredentialsController> log) : ControllerBase
 {
     public sealed record CreateCredentialRequest(
@@ -111,21 +112,39 @@ public sealed class CredentialsController(
             return BadRequest(new { error = "Hãy đặt tên cho khoá kết nối (tối đa 80 ký tự), ví dụ “Slack đội vận hành”." });
         string type = (request.Type ?? "").Trim().ToLowerInvariant();
         if (!CredentialVaultService.Types.Contains(type))
-            return BadRequest(new { error = "Hãy chọn loại khoá: khoá API (header HTTP), email SMTP hoặc Slack webhook." });
+            return BadRequest(new { error = "Hãy chọn loại khoá: khoá API (header HTTP), Gmail (SMTP), Slack webhook, Telegram bot hoặc Zalo OA." });
         string? validation = CredentialVaultService.ValidateValues(
             type, request.Values ?? [], out Dictionary<string, string> values);
         if (validation is not null)
             return BadRequest(new { error = validation });
+        // Telegram/Zalo: the workflow step always uses the shop's one
+        // channel key, so saving again replaces it instead of piling up
+        // rows that would never be picked. Gmail (SMTP)/Slack/API keep
+        // named multiples (the workflow step selects by name).
+        bool singleChannelKey = type is CredentialVaultService.TypeTelegramBot
+            or CredentialVaultService.TypeZaloOa;
+        TenantCredential? existingChannel = singleChannelKey
+            ? await vault.FirstOfTypeAsync(tenant, type, ct) : null;
         if (await db.TenantCredentials.AnyAsync(
-                c => c.TenantId == tenant && c.Name == name, ct))
+                c => c.TenantId == tenant && c.Name == name &&
+                     (existingChannel == null || c.Id != existingChannel.Id), ct))
             return Conflict(new
             {
                 error = $"Đã có khoá kết nối tên “{name}” trong shop này. Hãy đặt tên khác, " +
                         "hoặc xoá khoá cũ trước nếu muốn thay khoá mới."
             });
 
-        TenantCredential credential = await vault.CreateAsync(
-            tenant, name, type, values, user!.Email, ct);
+        TenantCredential credential = singleChannelKey
+            ? await vault.UpsertByTypeAsync(tenant, name, type, values, user!.Email, ct)
+            : await vault.CreateAsync(tenant, name, type, values, user!.Email, ct);
+        if (type == CredentialVaultService.TypeZaloOa &&
+            !values.ContainsKey("accessToken"))
+        {
+            // Trio-only save: renew right away so the shop knows it works
+            // (best effort — a failure is retried and reported on send).
+            await notify.RefreshZaloAccessTokenAsync(tenant, ct);
+            credential = await vault.FirstOfTypeAsync(tenant, type, ct) ?? credential;
+        }
         Audit(user, "credential.create", credential,
             $"Tạo khoá {CredentialVaultService.TypeLabelVi(type)} “{name}” (••••{credential.Last4})");
         await db.SaveChangesAsync(ct);
@@ -184,7 +203,7 @@ public sealed class CredentialsController(
                     $"Đã gửi tin nhắn kiểm tra thật tới Slack qua “{credential.Name}”. Hãy mở kênh Slack để xem.",
                 CredentialVaultService.TypeTelegramBot or CredentialVaultService.TypeZaloOa =>
                     $"Khoá “{credential.Name}” chỉ mới qua kiểm tra định dạng — chưa gửi thử nên chưa chứng thực " +
-                    "được khoá đúng hay sai. Bấm Gửi thử ở mục Kênh thông báo (Hộp thư đi) để kiểm tra thật.",
+                    "được khoá đúng hay sai. Bấm Gửi thử ngay ở mục Kết nối & khoá này để kiểm tra thật.",
                 _ => $"Khoá “{credential.Name}” chỉ mới qua kiểm tra định dạng (giải mã được, đúng dạng header) — " +
                      "chưa gọi thử tới API đích nên chưa chứng thực được khoá đúng hay sai. " +
                      "Khoá chỉ được chứng thực khi bước “Gọi API bên ngoài (HTTP)” chạy thật."

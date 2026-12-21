@@ -508,12 +508,12 @@ bởi TECH/BUY (vd secret: OPS-01 dùng, TECH-03 soi, BUY-10 quản trị).
 - **Bước thực hiện:**
 1. Tìm chức năng nhập dữ liệu, xem hướng dẫn/mẫu file.
 2. Tải CSV lên.
-3. Xem kết quả nhập, xử lý dòng lỗi.
+3. Xem kết quả nhập, xử lý dòng lỗi; kiểm tra bảng dữ liệu ngay tại chỗ (không tải lại trang).
 - **Kết quả kỳ vọng (theo từng bước, bước cuối là kết quả cuối):**
 1. Có hướng dẫn định dạng và/hoặc file mẫu tải được.
 2. Nhập được 19 dòng đúng.
-3. Chỉ rõ dòng 7 lỗi vì thiếu giá; không hỏng cả file, không nhập sai âm thầm.
-- **Tiêu chí PASS/FAIL (đo được):** PASS: 19/20 dòng vào đúng VÀ biết chính xác dòng lỗi + lý do. FAIL: không có nhập dữ liệu, lỗi toàn file không rõ nguyên nhân, hoặc sai giá không cảnh báo. Thiếu bất kỳ ý nào trong tiêu chí PASS = FAIL; tính năng chưa có = FAIL (ghi "chưa có"), không loại khỏi mẫu số.
+3. Chỉ rõ dòng 7 lỗi vì thiếu giá; không hỏng cả file, không nhập sai âm thầm; bảng dữ liệu tự refresh hiện 19 dòng vừa nhập mà không cần reload trang.
+- **Tiêu chí PASS/FAIL (đo được):** PASS: 19/20 dòng vào đúng, bảng tự refresh không cần reload, VÀ biết chính xác dòng lỗi + lý do. FAIL: không có nhập dữ liệu, lỗi toàn file không rõ nguyên nhân, hoặc sai giá không cảnh báo. Thiếu bất kỳ ý nào trong tiêu chí PASS = FAIL; tính năng chưa có = FAIL (ghi "chưa có"), không loại khỏi mẫu số.
 - **Hậu điều kiện / Dọn dữ liệu:** Ghi tên bảng dữ liệu đã nhập; giữ cho SHOP-11. Xoá dữ liệu test sau khi kết thúc chuỗi SHOP nếu workspace dùng chung.
 
 #### SHOP-11 — Xuất kết quả ra file để gửi kế toán
@@ -1226,14 +1226,16 @@ bởi TECH/BUY (vd secret: OPS-01 dùng, TECH-03 soi, BUY-10 quản trị).
 - **Bước thực hiện:**
 1. Mở mục Kết nối & khoá, dán access token hết hạn + refresh token + App ID + Secret Key + User ID vào thẻ Zalo OA, bấm Lưu khoá. Thử lưu thiếu một trong ba (refresh/App ID/Secret Key) để xem hệ thống giải thích.
 2. Bấm Gửi thử qua Zalo OA; kiểm tra Zalo người nhận và thông báo kết quả.
-3. Mở workflow, bấm bước Gửi thông báo, mở dropdown Kênh và chọn Telegram; kiểm tra hướng dẫn khoá Telegram trỏ về Kết nối & khoá.
-4. Mở Hộp thư đi (và mục Nâng cao nếu có) tìm form nhập khoá; bấm nút chỉ dẫn tới Kết nối & khoá.
+3. Mở workflow, bấm bước Gửi thông báo, mở dropdown Kênh gửi, lần lượt chọn Telegram và Zalo OA khi shop chưa có khoá hai kênh này, rồi chạy thật một lần mỗi kênh; kiểm tra nhãn dropdown và thông báo kết quả.
+4. Mở Hộp thư đi (và mục Nâng cao nếu có) tìm form nhập khoá/gửi thử; bấm nút chỉ dẫn tới Kết nối & khoá. Tại Kết nối & khoá, kiểm tra nhãn kênh Gmail và thẻ trạng thái + nút Gửi thử của từng kênh.
+5. Xuất bản workflow ở bước 3, rồi mở ngay dropdown quy trình đã lưu và dropdown chọn quy trình con trong một bước Gọi quy trình con (không tải lại trang, không mở lại tab).
 - **Kết quả kỳ vọng (theo từng bước, bước cuối là kết quả cuối):**
 1. Thẻ Zalo có đủ ô refresh token/App ID/Secret Key kèm giải thích tự gia hạn và giới hạn thật (refresh token dùng một lần, hết hạn khoảng 3 tháng không dùng thì cấp quyền lại); lưu thiếu bộ ba bị chặn bằng tiếng Việt nêu rõ API Zalo cần cả ba.
 2. Hệ thống tự gia hạn access token bằng refresh token, gửi lại thành công, nói rõ đã tự gia hạn; refresh token mới được lưu (4 ký tự cuối thay đổi), không secret nào hiện plaintext.
-3. Dropdown Kênh có đủ Email (Gmail)/Slack/SMS/Zalo OA/Telegram; chọn Telegram được, quy trình không đòi dán bot token tại chỗ mà chỉ về Kết nối & khoá.
-4. Hộp thư đi/Nâng cao không còn form nhập khoá trùng; chỉ có chỉ dẫn/nút trỏ về Kết nối & khoá — một nơi lưu khoá duy nhất.
-- **Tiêu chí PASS/FAIL (đo được):** PASS: gửi Zalo thành công sau tự gia hạn mà không dán lại access token, dropdown có Telegram, và chỉ một nơi nhập khoá. FAIL: phải dán lại access token thủ công, refresh token mới không được lưu (lần sau gãy), dropdown thiếu Telegram, hoặc còn ≥2 form khoá ở các mục khác nhau. Thiếu bất kỳ ý nào trong tiêu chí PASS = FAIL; tính năng chưa có = FAIL (ghi "chưa có"), không loại khỏi mẫu số.
+3. Dropdown Kênh gửi có đủ Gmail (SMTP)/Slack/Telegram/Zalo OA/SMS; Telegram và Zalo OA không mang nhãn 'hộp thư đi/không phải kênh thật' (chỉ SMS mang nhãn hộp thư đi). Chưa có khoá thì chạy thật ghi hộp thư đi và nói rõ 'chưa gửi thật' + chỉ về Kết nối & khoá; có khoá thì gửi thật qua bot token/Chat ID (Telegram) hoặc OA (Zalo). Quy trình không đòi dán khoá tại chỗ.
+4. Hộp thư đi/Nâng cao không còn form nhập khoá hay gửi thử trùng; chỉ hiển thị trạng thái kênh + lịch sử gửi và nút trỏ về Kết nối & khoá — một nơi lưu khoá duy nhất cho Gmail (SMTP)/Zalo/Telegram/Slack/API, kèm thẻ trạng thái và Gửi thử từng kênh tại đó. Kênh email gắn nhãn rõ 'Gmail (SMTP)' ở mọi nơi.
+5. Dropdown quy trình đã lưu hiện ngay bản vừa xuất bản (đúng tên + phiên bản + trạng thái đã xuất bản, đang chọn đúng quy trình đó) và dropdown quy trình con cũng có quy trình vừa xuất bản — không cần reload.
+- **Tiêu chí PASS/FAIL (đo được):** PASS: gửi Zalo thành công sau tự gia hạn mà không dán lại access token, dropdown Kênh gửi có Telegram + Zalo OA với nhãn kênh thật (chưa khoá thì outbox trung thực, có khoá thì gửi thật), nhãn Gmail (SMTP) nhất quán, chỉ một nơi nhập khoá/gửi thử, và dropdown quy trình cập nhật ngay sau xuất bản. FAIL: phải dán lại access token thủ công, refresh token mới không được lưu (lần sau gãy), dropdown thiếu Telegram hoặc gắn nhãn hộp thư đi cho Telegram/Zalo, hoặc còn ≥2 form khoá ở các mục khác nhau, hoặc phải reload mới thấy quy trình vừa xuất bản trong dropdown. Thiếu bất kỳ ý nào trong tiêu chí PASS = FAIL; tính năng chưa có = FAIL (ghi "chưa có"), không loại khỏi mẫu số.
 - **Hậu điều kiện / Dọn dữ liệu:** Ghi 4 ký tự cuối refresh token sau xoay vòng; xoá khoá Zalo/Telegram test nếu là khoá dùng một lần, giữ workflow mẫu cho vòng sau.
 
 ### 7.4 Role BUY — Chủ doanh nghiệp cân nhắc mua — 12 case, tối đa 42 điểm
@@ -1605,12 +1607,12 @@ bởi TECH/BUY (vd secret: OPS-01 dùng, TECH-03 soi, BUY-10 quản trị).
 1. Tải file mẫu Excel và CSV cho Đơn hàng, mở kiểm tra cột.
 2. Nhập CSV 6 dòng trên.
 3. Đọc báo cáo kết quả và danh sách lỗi từng dòng.
-4. Nhập lại DH-001 với tổng tiền 590.000, trạng thái "đã giao"; xuất CSV đơn hàng đối chiếu.
+4. Nhập lại DH-001 với tổng tiền 590.000, trạng thái "đã giao"; kiểm tra bảng Đơn hàng ngay tại chỗ (không tải lại trang); xuất CSV đơn hàng đối chiếu.
 - **Kết quả kỳ vọng (theo từng bước, bước cuối là kết quả cuối):**
 1. Mẫu có đủ cột Mã đơn, Khách hàng, Tổng tiền, Số lượng, Trạng thái + 1 dòng ví dụ; tên file chứa "don-hang".
 2. Nhập thành công một phần: 2 đơn mới vào, file không hỏng toàn bộ.
 3. Báo rõ 4 dòng lỗi kèm số dòng và lý do tiếng Việt (thiếu tên khách / tổng tiền âm / số lượng phải là số nguyên > 0 / trạng thái chưa đúng kèm danh sách trạng thái hợp lệ).
-4. DH-001 được cập nhật (590.000, đã giao) thay vì tạo trùng; CSV xuất có cột Mã đơn, trạng thái chuẩn hoá, nhập lại file xuất không lỗi.
+4. Bảng Đơn hàng tự refresh sau mỗi lần nhập thành công (thấy 2 đơn mới, rồi DH-001 590.000/đã giao) mà không cần reload; DH-001 được cập nhật thay vì tạo trùng; CSV xuất có cột Mã đơn, trạng thái chuẩn hoá, nhập lại file xuất không lỗi.
 - **Tiêu chí PASS/FAIL (đo được):** PASS: mẫu tải được cả 2 định dạng VÀ 2/6 dòng đúng vào, 4 dòng lỗi chỉ đúng số dòng + lý do tiếng Việt, trùng mã đơn cập nhật không nhân đôi, xuất–nhập lại khớp. FAIL: không nhập được đơn hàng, lỗi toàn file không rõ dòng, trạng thái tiếng Việt bị từ chối, hoặc trùng mã đơn tạo bản ghi đôi. Thiếu bất kỳ ý nào trong tiêu chí PASS = FAIL; tính năng chưa có = FAIL (ghi "chưa có"), không loại khỏi mẫu số.
 - **Hậu điều kiện / Dọn dữ liệu:** Ghi mã các đơn test đã nhập; xoá nếu workspace dùng chung.
 

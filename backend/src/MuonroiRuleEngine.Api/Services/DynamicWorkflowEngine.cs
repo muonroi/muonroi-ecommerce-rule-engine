@@ -594,7 +594,7 @@ public sealed partial class DynamicWorkflowEngine(AppDbContext db, HttpNodeExecu
             // falls back honestly to outbox when no key is configured.
             if (ctx.DryRun)
                 return ($"Sẽ gửi {channelLabel}: {body} (gửi thật nếu shop đã cấu hình khoá " +
-                        "ở mục Kênh thông báo/Kết nối & khoá, chưa có khoá thì ghi hộp thư đi; " +
+                        "ở mục Kết nối & khoá, chưa có khoá thì ghi hộp thư đi và nói rõ chưa gửi thật; " +
                         "chạy thử nên chưa gửi).", true, null);
             if (notifyChannels is null)
             {
@@ -670,7 +670,7 @@ public sealed partial class DynamicWorkflowEngine(AppDbContext db, HttpNodeExecu
             string reason = credentialProblem is not null
                 ? $"vì {credentialProblem}"
                 : channel == "email"
-                    ? "vì shop chưa có khoá email SMTP (thêm ở mục Kết nối & khoá để gửi thật)"
+                    ? "vì shop chưa có khoá Gmail (SMTP) (thêm ở mục Kết nối & khoá để gửi thật)"
                     : "vì shop chưa có khoá Slack webhook (thêm ở mục Kết nối & khoá để gửi thật)";
             string toPart = channel == "email" && !string.IsNullOrWhiteSpace(recipient)
                 ? $" tới {recipient}" : "";

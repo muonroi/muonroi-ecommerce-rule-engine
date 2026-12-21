@@ -64,7 +64,7 @@ public sealed class NotifyChannelService(
 
     private static string Label(string channel) => channel switch
     {
-        "email" => "Email (Gmail)",
+        "email" => "Gmail (SMTP)",
         "slack" => "Slack",
         "telegram" => "Telegram",
         _ => "Zalo OA"
@@ -293,7 +293,12 @@ public sealed class NotifyChannelService(
         Dictionary<string, string>? values = cred is null ? null : vault.TryGetValues(cred);
         string label = Label(channel);
         string target = string.IsNullOrWhiteSpace(targetOverride)
-            ? values?.GetValueOrDefault("targetId") ?? "" : targetOverride.Trim();
+            ? values?.GetValueOrDefault("targetId") ??
+              // Gmail (SMTP) key created at Kết nối & khoá carries
+              // fromAddress instead of targetId: test-send defaults to
+              // the shop's own Gmail.
+              (channel == "email" ? values?.GetValueOrDefault("fromAddress") : null) ?? ""
+            : targetOverride.Trim();
         if (channel == "slack" && target.Length == 0) target = "Slack";
 
         SendResult result;
@@ -503,6 +508,11 @@ public sealed class NotifyChannelService(
             }
             : retry;
     }
+
+    /// <summary>Renew now (e.g. right after saving a trio-only Zalo key at
+    /// Kết nối &amp; khoá). Null = renewed (or still valid).</summary>
+    public Task<string?> RefreshZaloAccessTokenAsync(string tenantId, CancellationToken ct) =>
+        TryRefreshZaloAsync(tenantId, ct);
 
     /// <summary>Renew the Zalo access token from the stored refresh trio and
     /// persist the rotated pair in the vault. Returns null on success,

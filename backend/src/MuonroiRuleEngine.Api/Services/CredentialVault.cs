@@ -137,7 +137,7 @@ public sealed class CredentialVaultService(AppDbContext db, VaultCrypto crypto)
     public static string TypeLabelVi(string type) => type switch
     {
         TypeHttpHeader => "Khoá API (header HTTP)",
-        TypeSmtp => "Email SMTP",
+        TypeSmtp => "Gmail (SMTP)",
         TypeSlackWebhook => "Slack webhook",
         TypeTelegramBot => "Telegram bot",
         TypeZaloOa => "Zalo OA",
@@ -216,20 +216,57 @@ public sealed class CredentialVaultService(AppDbContext db, VaultCrypto crypto)
                 return null;
             }
             case TypeTelegramBot:
-            case TypeZaloOa:
             {
-                bool telegram = type == TypeTelegramBot;
-                string secret = Get(telegram ? "botToken" : "accessToken");
+                string secret = Get("botToken");
                 if (secret.Length < 8)
-                    return telegram
-                        ? "Bot token chưa đúng — token Telegram trông như 123456789:AAE… (lấy từ @BotFather)."
-                        : "Access token Zalo OA quá ngắn — hãy dán nguyên token lấy từ trang quản trị Zalo OA.";
+                    return "Bot token chưa đúng — token Telegram trông như 123456789:AAE… (lấy từ @BotFather).";
                 string targetId = Get("targetId");
                 if (targetId.Length == 0)
-                    return telegram
-                        ? "Thiếu Chat ID — nhắn /start cho bot rồi lấy chat id (xem hướng dẫn từng bước)."
-                        : "Thiếu User ID người nhận trên Zalo OA (xem hướng dẫn từng bước).";
-                values[telegram ? "botToken" : "accessToken"] = secret;
+                    return "Thiếu Chat ID — nhắn /start cho bot rồi lấy chat id (xem hướng dẫn từng bước ở mục Kết nối & khoá).";
+                values["botToken"] = secret;
+                values["targetId"] = targetId;
+                return null;
+            }
+            case TypeZaloOa:
+            {
+                // Zalo OA: access token + User ID, plus the refresh trio
+                // (refresh token + App ID + Secret Key) for auto-renewal.
+                // The trio must be complete when any part is supplied —
+                // Zalo's refresh API needs all three (same rule as
+                // NotifyChannelService.SaveCredentialAsync). A complete
+                // trio alone is enough: the access token is renewed on
+                // first send. Previously these fields were silently
+                // dropped here, so a key saved at Kết nối & khoá could
+                // never auto-refresh.
+                string secret = Get("accessToken");
+                string refreshToken = Get("refreshToken");
+                string appId = Get("appId");
+                string appSecret = Get("appSecret");
+                bool trioComplete = refreshToken.Length > 0 &&
+                    appId.Length > 0 && appSecret.Length > 0;
+                bool trioPartial = !trioComplete &&
+                    (refreshToken.Length > 0 || appId.Length > 0 || appSecret.Length > 0);
+                if (trioPartial)
+                    return "Để tự gia hạn access token Zalo cần đủ 3 thứ cùng lúc: Refresh token, " +
+                           "App ID và Secret Key của ứng dụng Zalo (API của Zalo yêu cầu cả ba). " +
+                           "Thiếu một trong ba thì hệ thống không gia hạn thay bạn được — " +
+                           "hãy bổ sung đủ rồi lưu lại.";
+                if (secret.Length == 0 && !trioComplete)
+                    return "Hãy dán Access token của OA, hoặc dán đủ Refresh token + App ID + " +
+                           "Secret Key để hệ thống tự lấy access token (xem hướng dẫn từng bước " +
+                           "ở mục Kết nối & khoá).";
+                if (secret.Length > 0 && secret.Length < 8)
+                    return "Access token Zalo OA quá ngắn — hãy dán nguyên token lấy từ trang quản trị Zalo OA.";
+                string targetId = Get("targetId");
+                if (targetId.Length == 0)
+                    return "Thiếu User ID người nhận trên Zalo OA (xem hướng dẫn từng bước ở mục Kết nối & khoá).";
+                if (secret.Length > 0) values["accessToken"] = secret;
+                if (trioComplete)
+                {
+                    values["refreshToken"] = refreshToken;
+                    values["appId"] = appId;
+                    values["appSecret"] = appSecret;
+                }
                 values["targetId"] = targetId;
                 return null;
             }

@@ -313,7 +313,7 @@ export function renderCampaignSim() {
   const r = S.campaignResult;
   $('simBody').innerHTML = `
     <p class="muted">Chạy thử sẽ đếm khách khớp nhóm, ước tính chi phí và xem trước coupon.
-    Chạy thật sẽ tạo coupon và gửi thông báo: shop đã có khoá email SMTP ở mục
+    Chạy thật sẽ tạo coupon và gửi thông báo: shop đã có khoá Gmail (SMTP) ở mục
     <b>Kết nối &amp; khoá</b> thì <b>gửi email thật</b> cho từng khách khớp, chưa có khoá
     thì ghi vào <b>Hộp thư đi</b>.</p>
     <div class="toolbar-group">
@@ -331,7 +331,7 @@ export function renderCampaignSim() {
   });
   $('campaignRunBtn').addEventListener('click', async () => {
     if (!await confirmDialog({title: 'Chạy campaign thật?',
-        message: 'Coupon sẽ được tạo; nếu shop đã có khoá email/Slack, thông báo sẽ GỬI THẬT ' +
+        message: 'Coupon sẽ được tạo; nếu shop đã có khoá kênh thông báo ở Kết nối & khoá, thông báo sẽ GỬI THẬT ' +
           'cho từng khách khớp nhóm. Chưa có khoá thì chỉ ghi vào hộp thư đi.',
         confirmLabel: 'Chạy campaign'})) return;
     try {

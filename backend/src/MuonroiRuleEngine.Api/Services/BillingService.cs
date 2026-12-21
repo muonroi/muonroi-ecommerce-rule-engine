@@ -37,7 +37,7 @@ public sealed class BillingService(
             ["5 quy trình", "3 người dùng", "100 lượt chạy/tháng", "Thiết kế PDF cơ bản"]),
         new("Pro", "Pro", 449_000m, 50, 20, 5_000, TenantTier.Professional,
             ["50 quy trình", "20 người dùng", "5.000 lượt chạy/tháng",
-             "Khoá kết nối email/Slack", "Phòng ban & phân quyền"]),
+             "Khoá kết nối Gmail (SMTP)/Slack/Telegram/Zalo OA", "Phòng ban & phân quyền"]),
         new("Enterprise", "Enterprise", 2_490_000m, int.MaxValue, int.MaxValue,
             int.MaxValue, TenantTier.Enterprise,
             ["Không giới hạn quy trình/người dùng/lượt chạy",

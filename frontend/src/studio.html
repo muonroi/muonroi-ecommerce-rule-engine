@@ -393,7 +393,7 @@
     <div class="card">
       <h2>Hộp thư đi</h2>
       <p class="muted">Thông báo, yêu cầu duyệt và campaign được ghi tại đây.
-        Khi shop đã có khoá email SMTP/Slack ở mục <b>Kết nối &amp; khoá</b>, thông báo
+        Khi shop đã có khoá Gmail (SMTP)/Slack/Telegram/Zalo OA ở mục <b>Kết nối &amp; khoá</b> (nơi duy nhất lưu khoá), thông báo
         <b>gửi thật</b> và bản ghi tại đây ghi rõ “đã gửi thật”; chưa có khoá thì chỉ ghi hộp thư đi.</p>
       <button class="btn secondary" id="outboxRefresh">Tải lại</button>
       <div id="outboxList" style="margin-top:12px"><p class="muted">Đang tải…</p></div>
@@ -407,9 +407,9 @@
         <h2>Kết nối &amp; khoá</h2>
         <button class="btn secondary small" id="credentialsRefresh" type="button">Tải lại</button>
       </div>
-      <p class="muted">Lưu khoá kết nối của shop tại đây để quy trình dùng thật: <b>khoá API (header HTTP)</b>
-        cho bước Gọi API, <b>email SMTP</b> để bước thông báo/campaign gửi email thật, và
-        <b>Slack webhook</b> để gửi tin nhắn Slack thật. Khoá được mã hoá khi lưu trên máy chủ,
+      <p class="muted">Đây là nơi duy nhất lưu khoá kết nối của shop: <b>khoá API (header HTTP)</b>
+        cho bước Gọi API, <b>Gmail (SMTP)</b>, <b>Slack webhook</b>, <b>Telegram bot</b> và
+        <b>Zalo OA</b> để bước Gửi thông báo gửi thật qua từng kênh. Khoá được mã hoá khi lưu trên máy chủ,
         chỉ hiện 4 ký tự cuối để bạn nhận diện — không ai xem lại được giá trị đầy đủ,
         kể cả quản trị. Muốn đổi khoá: xoá khoá cũ rồi tạo khoá mới.</p>
       <div id="credentialsBody"><p class="muted">Đang kiểm tra đăng nhập…</p></div>

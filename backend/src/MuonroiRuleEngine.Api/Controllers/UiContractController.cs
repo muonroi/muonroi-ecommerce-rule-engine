@@ -87,7 +87,8 @@ public sealed class UiContractController(
 
     /// <summary>Dynamic dropdown options for config fields with an
     /// optionsSource in the contract (decisionTables / pdfTemplates /
-    /// httpCredentials / smtpCredentials / slackCredentials), plus editions
+    /// httpCredentials / smtpCredentials / slackCredentials /
+    /// telegramCredentials / zaloCredentials), plus editions
     /// and the permission catalog. Tables/templates are public read, names
     /// only; credential options (name + last4) are included only for a
     /// signed-in user and scoped to that user's tenant (host admin: the
@@ -193,6 +194,8 @@ public sealed class UiContractController(
             httpCredentials = OfType(CredentialVaultService.TypeHttpHeader),
             smtpCredentials = OfType(CredentialVaultService.TypeSmtp),
             slackCredentials = OfType(CredentialVaultService.TypeSlackWebhook),
+            telegramCredentials = OfType(CredentialVaultService.TypeTelegramBot),
+            zaloCredentials = OfType(CredentialVaultService.TypeZaloOa),
             publishedWorkflows,
             editions = Permissions.Editions,
             permissions = Permissions.Catalog.Select(c => new

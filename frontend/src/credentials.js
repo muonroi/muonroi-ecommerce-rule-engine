@@ -1,5 +1,8 @@
 /* Muonroi Studio — Kết nối & khoá (credentials vault).
-   Quản trị shop lưu khoá API (header HTTP) / email SMTP / Slack webhook;
+   Nơi DUY NHẤT lưu khoá Gmail (SMTP) / Slack / Telegram / Zalo OA / API:
+   quản trị shop lưu khoá tại đây; Hộp thư đi/Nâng cao chỉ hiển thị trạng
+   thái kênh + link về đây, không có form lưu trùng. Gửi thử từng kênh
+   cũng ở đây.
    máy chủ mã hoá khi lưu và chỉ trả tên + loại + 4 ký tự cuối. Form tạo
    khoá đổi theo loại, ô bí mật có nút hiện/ẩn, mỗi khoá có nút Kiểm tra
    (SMTP kết nối thật, Slack gửi tin nhắn thử thật; khoá API header chỉ
@@ -14,17 +17,19 @@ import { $, confirmDialog, esc, fmtDateTime, toast } from './util.js';
 const TYPE_META = {
   'http-header': {label: 'Khoá API (header HTTP)', icon: 'key',
     usedFor: 'Bước “Gọi API bên ngoài (HTTP)” sẽ tự gắn header này khi gọi API.'},
-  'smtp': {label: 'Email SMTP', icon: 'mail',
-    usedFor: 'Bước “Gửi thông báo” (kênh Email) và campaign sẽ gửi email thật qua máy chủ này.'},
+  'smtp': {label: 'Gmail (SMTP)', icon: 'mail',
+    usedFor: 'Bước “Gửi thông báo” (kênh Gmail (SMTP)) và campaign sẽ gửi email thật qua máy chủ này.'},
   'slack-webhook': {label: 'Slack webhook', icon: 'send',
     usedFor: 'Bước “Gửi thông báo” (kênh Slack) sẽ gửi tin nhắn thật vào kênh Slack.'},
   'telegram-bot': {label: 'Telegram bot', icon: 'send',
-    usedFor: 'Bước “Gửi thông báo” (kênh Telegram) và mục Kênh thông báo ở Hộp thư đi sẽ gửi thật qua bot này.'},
+    usedFor: 'Bước “Gửi thông báo” (kênh Telegram) sẽ gửi thật qua bot này.'},
   'zalo-oa': {label: 'Zalo OA', icon: 'send',
-    usedFor: 'Bước “Gửi thông báo” (kênh Zalo) và mục Kênh thông báo ở Hộp thư đi sẽ gửi thật qua OA này.'}
+    usedFor: 'Bước “Gửi thông báo” (kênh Zalo OA) sẽ gửi thật qua OA này; có refresh token thì access token tự gia hạn.'}
 };
 
 let items = [];
+let channelStatus = []; // /api/notify-channels: trạng thái 4 kênh + hướng dẫn
+let channelResults = {}; // channel -> {message} kết quả gửi thử
 let vaultKeyConfigured = true;
 let formType = 'http-header';
 let testResults = {}; // id -> {ok, message}
@@ -74,13 +79,19 @@ function formFieldsHtml() {
       'Lấy từ @BotFather trên Telegram (/newbot). Token không hiện lại sau khi lưu.')}
     <div class="field"><label for="credTelegramChat">Chat ID người nhận</label>
       <input id="credTelegramChat" placeholder="vd 123456789 hoặc -100…" autocomplete="off"/>
-      <div class="hint">Người nhận phải nhắn /start cho bot trước. Hướng dẫn từng bước ở mục Kênh thông báo (Hộp thư đi).</div></div>`;
+      <div class="hint">Người nhận phải nhắn /start cho bot trước. Hướng dẫn từng bước ngay dưới form và ở thẻ trạng thái kênh phía trên.</div></div>`;
   if (formType === 'zalo-oa') return `
     ${secretField('credZaloToken', 'Access token Zalo OA', 'Dán access token của OA',
-      'Lấy tại developers.zalo.me. Lưu ý access token hết hạn sau khoảng 1 giờ, cần refresh token để gia hạn.')}
+      'Lấy tại developers.zalo.me. Access token chỉ sống khoảng 1 ngày; dán thêm bộ refresh bên dưới để hệ thống tự gia hạn. Có đủ bộ refresh thì ô này để trống cũng được.')}
+    ${secretField('credZaloRefresh', 'Refresh token (để tự gia hạn)', 'Dán refresh token của OA',
+      'Refresh token dùng một lần rồi xoay vòng: hệ thống tự lưu refresh token mới sau mỗi lần gia hạn. Khoảng 3 tháng không gửi thì refresh token hết hạn, phải cấp quyền lại cho OA.')}
+    <div class="field"><label for="credZaloAppId">App ID của ứng dụng Zalo</label>
+      <input id="credZaloAppId" placeholder="vd 1234567890123456789" autocomplete="off"/>
+      <div class="hint">API gia hạn của Zalo cần đủ Refresh token + App ID + Secret Key cùng lúc.</div></div>
+    ${secretField('credZaloAppSecret', 'Secret Key của ứng dụng Zalo', 'Secret Key trong trang ứng dụng ở developers.zalo.me', '')}
     <div class="field"><label for="credZaloUser">User ID người nhận</label>
       <input id="credZaloUser" placeholder="User ID trên Zalo OA" autocomplete="off"/>
-      <div class="hint">Người nhận phải từng nhắn tin/Quan tâm OA. Hướng dẫn từng bước ở mục Kênh thông báo (Hộp thư đi).</div></div>`;
+      <div class="hint">Người nhận phải từng nhắn tin/Quan tâm OA. Hướng dẫn từng bước ngay dưới form và ở thẻ trạng thái kênh phía trên.</div></div>`;
   return `
     ${secretField('credSlackUrl', 'Địa chỉ Slack webhook',
       'https://hooks.slack.com/services/…',
@@ -100,15 +111,72 @@ function guideHtml() {
   if (formType === 'zalo-oa') return `<div class="hint guide-steps">
     <strong>Lấy khoá Zalo OA:</strong>
     1) Vào developers.zalo.me, tạo ứng dụng và liên kết Official Account của shop.
-    2) Lấy Access Token (và Refresh Token + Secret Key nếu có) rồi dán vào đây.
-    3) Người nhận phải từng nhắn tin hoặc bấm Quan tâm OA thì mới gửi được.
-    Access token hết hạn sau khoảng 1 giờ; có refresh token thì hệ thống tự gia hạn.</div>`;
+    2) Lấy Access Token, Refresh Token, App ID và Secret Key rồi dán đủ vào các ô trên.
+    3) Người nhận phải từng nhắn tin hoặc bấm Quan tâm OA; lấy User ID của người nhận dán vào ô cuối.
+    Access token chỉ sống khoảng 1 ngày; có đủ bộ refresh thì hệ thống tự gia hạn và tự lưu
+    refresh token mới. Khoảng 3 tháng không gửi thì phải cấp quyền lại cho OA.</div>`;
   if (formType === 'telegram-bot') return `<div class="hint guide-steps">
     <strong>Tạo bot Telegram:</strong>
     1) Nhắn @BotFather, gõ /newbot, đặt tên bot và sao chép Bot token.
     2) Thêm bot vào nhóm nhận thông báo, hoặc người nhận nhắn /start cho bot.
     3) Lấy Chat ID (nhắn @userinfobot, hoặc xem trong nhóm) rồi dán vào ô Chat ID.</div>`;
   return '';
+}
+
+/* Trạng thái + gửi thử 4 kênh thông báo — cùng một nơi với form lưu khoá
+   (trước đây nằm ở Hộp thư đi, gây hai form trùng). Chưa có khoá thì gửi
+   thử vẫn bấm được: máy chủ ghi hộp thư đi và nói rõ chưa gửi thật. */
+const CHANNEL_META = [
+  {id: 'email', label: 'Gmail (SMTP)'},
+  {id: 'slack', label: 'Slack'},
+  {id: 'telegram', label: 'Telegram'},
+  {id: 'zalo', label: 'Zalo OA'}
+];
+function guideWithLinks(text) {
+  return esc(text || '').replace(/https:\/\/[^\s<]+/g, url => {
+    const clean = url.replace(/[.,)]+$/, '');
+    return `<a href="${clean}" target="_blank" rel="noopener noreferrer">${clean}</a>${url.slice(clean.length)}`;
+  });
+}
+function channelStatusHtml() {
+  if (!channelStatus.length) return '';
+  const cards = CHANNEL_META.map(ch => {
+    const s = channelStatus.find(c => c.channel === ch.id) || {};
+    const zaloExtra = ch.id === 'zalo' && s.configured
+      ? (s.hasRefreshToken
+          ? ` · đã có refresh token (${esc(s.refreshHint || '')}) nên access token tự gia hạn khi hết hạn` +
+            (s.accessTokenExpiresAt
+              ? ` · access token hiện tại hết hạn ${esc(fmtDateTime(s.accessTokenExpiresAt))}` : '')
+          : ' · chưa có refresh token — access token hết hạn (khoảng 1 ngày) sẽ phải dán lại, ' +
+            'hãy tạo lại khoá Zalo OA kèm đủ Refresh token + App ID + Secret Key')
+      : '';
+    const result = channelResults[ch.id];
+    return `<div class="card" style="margin:10px 0">
+      <h4 style="margin-top:0">${esc(ch.label)} — ${s.configured
+        ? `đã kết nối (khoá ${esc(s.secretHint || '')}${s.targetId ? `, ${esc(s.targetId)}` : ''})${zaloExtra}`
+        : 'chưa kết nối — thông báo qua kênh này chỉ ghi vào hộp thư đi, chưa gửi thật'}</h4>
+      <details ${s.configured ? '' : 'open'}><summary>Hướng dẫn lấy khoá ${esc(ch.label)} từng bước</summary>
+        <p class="muted">${guideWithLinks(s.guide)}</p></details>
+      <div class="toolbar-group" style="flex-wrap:wrap;gap:8px;margin-top:8px">
+        ${ch.id === 'email' ? `<label class="inline">Gửi thử tới
+          <input id="credTestTo-email" type="email" autocomplete="off"
+            placeholder="Để trống = gửi về chính Gmail của shop" style="min-width:260px"/></label>` : ''}
+        <label class="inline">Nội dung gửi thử
+          <input id="credTestMsg-${ch.id}" type="text" style="min-width:300px"
+            value="Xin chào! Đây là tin nhắn thử từ Muonroi Studio."
+            aria-label="Nội dung gửi thử ${esc(ch.label)}"/></label>
+        <button class="btn secondary" type="button" data-channel-send="${ch.id}">
+          ${icon('send', 14)} Gửi thử qua ${esc(ch.label)}</button>
+      </div>
+      ${result ? `<p role="status"><strong>${esc(result.message)}</strong>${
+        result.detail ? `<br/><span class="muted">Chi tiết kỹ thuật: ${esc(result.detail)}</span>` : ''}</p>` : ''}
+    </div>`;
+  }).join('');
+  return `<h3>Kênh thông báo của shop</h3>
+    <p class="muted">Bước “Gửi thông báo” trong quy trình chọn kênh Gmail (SMTP), Slack, Telegram
+      hoặc Zalo OA sẽ <b>gửi thật</b> khi kênh đã kết nối; chưa có khoá thì chỉ ghi vào hộp thư đi
+      và hệ thống nói rõ, không giả vờ đã gửi. Lưu khoá bằng form bên dưới — đây là nơi duy nhất
+      lưu khoá; Hộp thư đi chỉ hiển thị trạng thái và lịch sử gửi.</p>${cards}`;
 }
 
 function listHtml() {
@@ -148,6 +216,7 @@ function render() {
       <p>Khoá kết nối đang được mã hoá bằng khoá phát triển mặc định. Quản trị máy chủ nên đặt
       biến môi trường <code>Vault__Key</code> (base64 của 32 byte ngẫu nhiên) trước khi lưu khoá thật.</p>
     </div>`}
+    ${channelStatusHtml()}
     <h3>Khoá kết nối của shop</h3>
     ${listHtml()}
     <form id="credCreateForm" class="admin-form" autocomplete="off">
@@ -189,6 +258,8 @@ function wire() {
   body.querySelectorAll('[data-cred-delete]').forEach(btn =>
     btn.addEventListener('click', () =>
       deleteCredential(Number(btn.dataset.credDelete), btn.dataset.credName)));
+  body.querySelectorAll('[data-channel-send]').forEach(btn =>
+    btn.addEventListener('click', () => sendChannelTest(btn.dataset.channelSend, btn)));
 }
 
 function collectValues() {
@@ -202,13 +273,41 @@ function collectValues() {
   if (formType === 'telegram-bot')
     return {botToken: val('credTelegramToken'), targetId: val('credTelegramChat')};
   if (formType === 'zalo-oa')
-    return {accessToken: val('credZaloToken'), targetId: val('credZaloUser')};
+    return {accessToken: val('credZaloToken'), refreshToken: val('credZaloRefresh'),
+      appId: val('credZaloAppId'), appSecret: val('credZaloAppSecret'),
+      targetId: val('credZaloUser')};
   return {webhookUrl: val('credSlackUrl')};
 }
 
 async function refreshOptions() {
   // Dropdown khoá trong panel bước workflow đọc từ /api/ui/options.
   await loadUiOptions(undefined, {force: true});
+}
+
+async function loadChannelStatus() {
+  try {
+    const result = await api('/api/notify-channels');
+    channelStatus = result.channels || [];
+  } catch { channelStatus = []; }
+}
+
+async function sendChannelTest(channel, btn) {
+  // Đọc input trước khi render lại (render dựng lại ô nhập mặc định).
+  const message = $(`credTestMsg-${channel}`)?.value || '';
+  const targetId = channel === 'email' ? ($('credTestTo-email')?.value || null) : null;
+  if (btn) btn.disabled = true;
+  channelResults[channel] = {message: 'Đang gửi…'};
+  render();
+  try {
+    const result = await api(`/api/notify-channels/${channel}/send`, {method: 'POST',
+      body: JSON.stringify({message, targetId})});
+    channelResults[channel] = {message: result.message || '', detail: result.detail || null};
+    toast(result.message || 'Đã gửi thử.', 8000);
+  } catch (err) {
+    channelResults[channel] = {message: errorText(err, 'Chưa gửi thử được.')};
+    toast(channelResults[channel].message, 8000);
+  }
+  render();
 }
 
 async function createCredential(e) {
@@ -219,7 +318,7 @@ async function createCredential(e) {
     const created = await api('/api/studio/credentials', {method: 'POST',
       body: JSON.stringify({name, type: formType, values: collectValues()})});
     toast(`Đã lưu khoá “${created.name}” (••••${created.last4}). ` +
-      'Bấm Kiểm tra (SMTP/Slack sẽ thử kết nối thật; khoá API header chỉ kiểm tra định dạng), ' +
+      'Bấm Kiểm tra/Gửi thử (Gmail (SMTP)/Slack/Telegram/Zalo OA sẽ thử gửi thật; khoá API header chỉ kiểm tra định dạng), ' +
       'rồi chọn khoá này trong bước quy trình.');
     await loadCredentials();
     await refreshOptions();
@@ -277,7 +376,7 @@ export async function loadCredentials() {
   if (!getCurrentUser() && !authToken()) {
     body.innerHTML = `<div class="locked-panel">
       <strong>Đăng nhập để quản lý khoá kết nối</strong>
-      <p class="muted">Khoá API/SMTP/Slack thuộc về shop của bạn và chỉ quản trị shop xem được
+      <p class="muted">Khoá Gmail (SMTP)/Slack/Telegram/Zalo OA/API thuộc về shop của bạn và chỉ quản trị shop xem được
         (chỉ tên + 4 ký tự cuối). Bấm Dùng thử ngay để có shop riêng, hoặc vào tài khoản demo chung.</p>
       <button class="btn primary" data-cred-guest type="button">Dùng thử ngay</button>
       <button class="btn secondary" data-cred-login-demo type="button">Vào tài khoản demo</button>
@@ -293,6 +392,7 @@ export async function loadCredentials() {
   body.innerHTML = '<p class="muted">Đang tải khoá kết nối của shop…</p>';
   try {
     const result = await api('/api/studio/credentials');
+    await loadChannelStatus();
     items = result.items || [];
     vaultKeyConfigured = result.vaultKeyConfigured !== false;
     render();

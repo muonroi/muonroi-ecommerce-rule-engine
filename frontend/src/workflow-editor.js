@@ -433,8 +433,9 @@ function panelProps(node) {
       if (c.slackCredentialId && !slackOptions.some(o => String(o.value) === String(c.slackCredentialId)))
         slackOptions.push({value:c.slackCredentialId, label:'Khoá đã chọn (kiểm tra lại ở Kết nối & khoá)'});
       props.fieldOptions = {
-        channel: opt([['email','Email (gửi thật qua SMTP)'],['slack','Slack (gửi thật)'],
-          ['sms','SMS (hộp thư đi)'],['zalo','Zalo (hộp thư đi)']]),
+        channel: opt([['email','Gmail (SMTP) (gửi thật)'],['slack','Slack (gửi thật)'],
+          ['telegram','Telegram (gửi thật)'],['zalo','Zalo OA (gửi thật)'],
+          ['sms','SMS (hộp thư đi)']]),
         smtpCredentialId: smtpOptions,
         slackCredentialId: slackOptions};
       props.fieldVisibility = {
@@ -444,22 +445,33 @@ function panelProps(node) {
         subject: channel === 'email'};
       props.factFields = ['message', 'to', 'subject'];
       props.factFormats = {message: '{fact}', to: '{fact}', subject: '{fact}'};
-      const hasSmtp = credentialOptions('smtpCredentials').length > 0;
-      const hasSlack = credentialOptions('slackCredentials').length > 0;
-      props.infoText = channel === 'email'
-        ? (hasSmtp
-          ? 'Email sẽ gửi THẬT qua khoá SMTP của shop khi quy trình chạy thật (chạy thử chỉ xem trước). ' +
-            'Để trống người nhận để lấy từ trường email của dữ liệu. Bấm chip để chèn dữ liệu vào nội dung.'
-          : 'Shop chưa có khoá email SMTP nên thông báo chỉ ghi vào hộp thư đi. ' +
-            'Thêm khoá ở tab “Kết nối & khoá” để gửi email thật. Bấm chip để chèn dữ liệu vào nội dung.')
-        : channel === 'slack'
-        ? (hasSlack
-          ? 'Tin nhắn sẽ gửi THẬT vào kênh Slack qua khoá webhook của shop khi quy trình chạy thật. ' +
+      // Trạng thái khoá từng kênh đọc từ uiOptions (chỉ tên + 4 ký tự cuối,
+      // không secret). Chưa có khoá thì nói rõ ghi hộp thư đi, và chỉ về
+      // một nơi duy nhất lưu khoá: Kết nối & khoá.
+      const channelState = {
+        email: {label: 'Gmail (SMTP)', has: credentialOptions('smtpCredentials').length > 0,
+          missing: 'Shop chưa có khoá Gmail (SMTP) nên thông báo chỉ ghi vào hộp thư đi, chưa gửi thật. ' +
+            'Thêm khoá ở mục “Kết nối & khoá” để gửi email thật.'},
+        slack: {label: 'Slack', has: credentialOptions('slackCredentials').length > 0,
+          missing: 'Shop chưa có khoá Slack webhook nên thông báo chỉ ghi vào hộp thư đi, chưa gửi thật. ' +
+            'Thêm khoá ở mục “Kết nối & khoá” để gửi Slack thật.'},
+        telegram: {label: 'Telegram', has: credentialOptions('telegramCredentials').length > 0,
+          missing: 'Shop chưa có khoá Telegram bot nên thông báo chỉ ghi vào hộp thư đi, chưa gửi thật. ' +
+            'Thêm bot token + Chat ID ở mục “Kết nối & khoá” để gửi Telegram thật.'},
+        zalo: {label: 'Zalo OA', has: credentialOptions('zaloCredentials').length > 0,
+          missing: 'Shop chưa có khoá Zalo OA nên thông báo chỉ ghi vào hộp thư đi, chưa gửi thật. ' +
+            'Thêm access token + User ID (kèm refresh token để tự gia hạn) ở mục “Kết nối & khoá” ' +
+            'để gửi Zalo thật.'}
+      }[channel];
+      props.infoText = channelState
+        ? (channelState.has
+          ? `Tin nhắn sẽ gửi THẬT qua ${channelState.label} bằng khoá kết nối của shop khi quy trình ` +
+            'chạy thật (chạy thử chỉ xem trước). Khoá quản lý ở mục “Kết nối & khoá”. ' +
             'Bấm chip để chèn dữ liệu vào nội dung.'
-          : 'Shop chưa có khoá Slack webhook nên thông báo chỉ ghi vào hộp thư đi. ' +
-            'Thêm khoá ở tab “Kết nối & khoá” để gửi Slack thật. Bấm chip để chèn dữ liệu vào nội dung.')
-        : 'Kênh này chưa gửi thật — nội dung ghi vào hộp thư đi để kiểm chứng. ' +
-          'Muốn gửi thật hãy chọn Email (SMTP) hoặc Slack. Bấm chip để chèn dữ liệu.';
+          : channelState.missing + ' Bấm chip để chèn dữ liệu vào nội dung.')
+        : 'SMS chưa gửi thật — nội dung ghi vào hộp thư đi để kiểm chứng. ' +
+          'Muốn gửi thật hãy chọn Gmail (SMTP), Slack, Telegram hoặc Zalo OA. ' +
+          'Bấm chip để chèn dữ liệu.';
       break;
     }
     case 'approval':
