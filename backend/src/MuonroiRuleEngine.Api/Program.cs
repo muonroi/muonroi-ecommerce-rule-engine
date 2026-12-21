@@ -353,6 +353,7 @@ builder.Services.AddScoped<DataExchangeService>();
 builder.Services.AddHttpClient(NotifyChannelService.HttpClientName,
     c => c.Timeout = TimeSpan.FromSeconds(15));
 builder.Services.AddScoped<NotifyChannelService>();
+builder.Services.AddSingleton<IGmailSmtpSender, GmailSmtpSender>();
 builder.Services.AddHostedService<WorkflowSchedulerService>();
 // SaaS batch: demo-session isolation + billing/quota + org units.
 // Building-block seams: Muonroi.Quota (store/tracker/presets),
@@ -366,6 +367,7 @@ builder.Services.AddSingleton<ITenantQuotaStore, AppTenantQuotaStore>();
 builder.Services.AddScoped<ITenantQuotaTracker, InMemoryTenantQuotaTracker>();
 builder.Services.AddRecordOnlyBilling();
 builder.Services.AddScoped<BillingService>();
+builder.Services.AddScoped<AuditService>();
 builder.Services.AddScoped<DemoSessionService>();
 builder.Services.AddSingleton<TenantScope>();
 builder.Services.AddTransient<DemoSessionCleanupJob>();

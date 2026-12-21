@@ -32,7 +32,7 @@ public sealed class StudioController(
     LicenseState licenseState,
     LicenseBootstrap.LicenseMaterial licenseMaterial,
     UserAuthService userAuth, TenantScope tenantScope,
-    BillingService billing) : ControllerBase
+    BillingService billing, AuditService audit) : ControllerBase
 {
     // ── Templates & capabilities ────────────────────────────────────────────
     [HttpGet("workflow-templates")]
@@ -109,6 +109,14 @@ public sealed class StudioController(
         try
         {
             SimulateWorkflowResponse result = await simulation.SimulateAsync(input, ct);
+            // Signed-in pricing simulations are audited (anonymous demo
+            // simulations are not, to keep the trail meaningful).
+            if (result.IsValid && userAuth.Resolve(HttpContext) is { } actor)
+                await audit.RecordAsync(input.Request.TenantId, actor.Email,
+                    "pricing.simulate",
+                    $"Chạy thử tính giá: tổng {result.Result?.GrandTotal:N0}đ, " +
+                    $"quyết định {result.Result?.Decision}.",
+                    actorUserId: actor.Id, targetType: "Workflow", ct: ct);
             return result.IsValid ? Ok(result) : BadRequest(result);
         }
         catch (UnknownTenantException ex) { return BadRequest(new { error = ex.Message }); }
@@ -310,8 +318,14 @@ public sealed class StudioController(
             BillingService.QuotaCheck quota =
                 await billing.CheckAsync(input.TenantId, "workflow", ct);
             if (!quota.Allowed)
+            {
+                UserAuthService.SessionUser? actor = userAuth.Resolve(HttpContext);
+                await audit.RecordAsync(input.TenantId, actor?.Email ?? "",
+                    "quota.blocked", quota.ErrorVi ?? "Vượt hạn mức quy trình.",
+                    actorUserId: actor?.Id ?? 0, targetType: "Workflow", ct: ct);
                 return StatusCode(StatusCodes.Status403Forbidden,
                     new { error = quota.ErrorVi });
+            }
         }
         // Optimistic concurrency: refuse to silently overwrite a newer
         // version saved by someone else since this editor loaded.
@@ -333,6 +347,13 @@ public sealed class StudioController(
             input.TenantId, input.Name, input.Description, input.Status, input.Graph,
             createdBy: "user", agentName: null, ct,
             savedByName: userAuth.Resolve(HttpContext)?.DisplayName);
+        if (input.Status == "published" &&
+            userAuth.Resolve(HttpContext) is { } publisher)
+            await audit.RecordAsync(input.TenantId, publisher.Email,
+                "workflow.publish",
+                $"Xuất bản quy trình “{def.Name}” (phiên bản {def.Version}).",
+                actorUserId: publisher.Id, targetType: "Workflow",
+                targetId: def.Id.ToString(), ct: ct);
         log.Audit(input.Status == "published" ? "studio.workflow.publish" : "studio.workflow.save",
             "Workflow", def.Id.ToString(), isSuccess: true, newStatus: def.Status,
             extraData: new { name = def.Name, version = def.Version, tenant = def.TenantId });

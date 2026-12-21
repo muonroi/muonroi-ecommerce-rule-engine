@@ -20,6 +20,7 @@
  *     {type:'muonroi:focus-changed', focus}
  *     {type:'muonroi:presence', tab, workflowId, workflowName}
  *     {type:'muonroi:auth-expired'}      /api/auth/me trả 401 thật
+ *     {type:'muonroi:plan-changed', planName, planKey}  đổi gói xong
  * Query string lạ (utm_source, ...) bị bỏ qua: chỉ đọc embed/tab/theme,
  * không bao giờ coi là lệnh đăng xuất hay đổi route.
  * Ngoài chế độ nhúng, postMessage điều hướng bị bỏ qua hoàn toàn.
@@ -87,6 +88,14 @@ export function onTabChanged(tab) {
 
 export function notifyAuthExpired() {
   postToShell({type: 'muonroi:auth-expired'});
+}
+
+/** Đổi gói xong: shell Angular cập nhật nhãn gói ở header ngay. */
+export function notifyPlanChanged(planNameVi, planKey) {
+  postToShell({type: 'muonroi:plan-changed', planName: planNameVi, planKey});
+  window.dispatchEvent(new CustomEvent('muonroi-plan', {
+    detail: {planName: planNameVi, planKey}
+  }));
 }
 
 /**

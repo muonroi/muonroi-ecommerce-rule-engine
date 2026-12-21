@@ -68,6 +68,28 @@ public sealed class BillingService(
             Permissions.NormalizeEdition(edition) ?? "Free",
             StringComparison.OrdinalIgnoreCase)) ?? Plans[0];
 
+    /// <summary>Features sold as Pro-or-above on the public pricing page
+    /// (connection keys, org units &amp; permissions).</summary>
+    public static bool IsProOrAbove(string? edition) =>
+        PlanFor(edition).Key is "Pro" or "Enterprise";
+
+    public async Task<Plan> CurrentPlanAsync(string tenantId, CancellationToken ct) =>
+        PlanFor((await db.Shops.AsNoTracking()
+            .FirstOrDefaultAsync(s => s.TenantId == tenantId, ct))?.Edition);
+
+    /// <summary>Vietnamese Pro-gate block message for a Free shop, or null
+    /// when allowed. Callers audit "plan.gate_blocked" when blocked, so the
+    /// pricing page and the system always agree.</summary>
+    public async Task<string?> ProGateMessageAsync(
+        string tenantId, string featureVi, CancellationToken ct)
+    {
+        Plan plan = await CurrentPlanAsync(tenantId, ct);
+        return IsProOrAbove(plan.Key) ? null
+            : $"Tính năng “{featureVi}” thuộc gói Pro (bảng giá ghi rõ), " +
+              $"shop của bạn đang ở gói {plan.NameVi}. Hãy nâng cấp lên Pro ở mục " +
+              "“Gói & thanh toán” rồi thử lại — bản demo nâng cấp giả lập, chưa thu tiền thật.";
+    }
+
     public sealed record Usage(int Workflows, int Users, int RunsThisMonth,
         DateTime PeriodStart, DateTime PeriodEnd);
 

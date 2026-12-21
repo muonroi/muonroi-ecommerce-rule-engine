@@ -402,3 +402,9 @@ html.app-dark .validation .error{background:#3d1714;color:#fca5a5}
 html.app-dark .validation .warning{background:#33270c;color:#fcd34d}
 html.app-dark .chip:hover{background:#274747}
 html.app-dark #toast{background:#e6f2f2;color:#10201f}
+
+/* P2 pricing breakdown */
+.price-breakdown td{padding:7px 6px}
+.price-breakdown .hint{margin-top:2px}
+.price-not-applied td{color:var(--muted,#64748b)}
+.decision-note{background:var(--soft);border-radius:9px;padding:10px 12px;line-height:1.5}

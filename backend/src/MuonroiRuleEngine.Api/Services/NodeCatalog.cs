@@ -365,8 +365,8 @@ public static class NodeCatalog
                         O("email", "Email", "Email"),
                         O("slack", "Slack", "Slack"),
                         O("sms", "Tin nhắn SMS (hộp thư đi)", "SMS (outbox)"),
-                        O("telegram", "Telegram", "Telegram"),
-                        O("zalo", "Zalo OA", "Zalo OA")
+                        O("zalo", "Zalo OA", "Zalo OA"),
+                        O("telegram", "Telegram", "Telegram")
                     ]),
                 F("smtpCredentialId", "string", false,
                     "Khoá email SMTP sẽ dùng để gửi thật. Để trống để tự dùng khoá SMTP đầu tiên của shop; " +

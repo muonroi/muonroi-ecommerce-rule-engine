@@ -97,6 +97,12 @@ public sealed class BillingController(
     {
         var (user, shop, error) = await RequireShopAsync(Permissions.DashboardView, ct);
         if (error is not null) return error;
+        return Ok(await MePayloadAsync(user!, shop!, ct));
+    }
+
+    private async Task<object> MePayloadAsync(
+        UserAuthService.SessionUser user, Shop shop, CancellationToken ct)
+    {
         Subscription sub = await billing.EnsureSubscriptionAsync(shop!, ct);
         // Subscription plan is the single source of truth (EnsureSubscription
         // syncs it with the shop edition); never the license tier.
@@ -105,7 +111,7 @@ public sealed class BillingController(
         var invoices = await db.BillingInvoices.AsNoTracking()
             .Where(i => i.TenantId == shop!.TenantId)
             .OrderByDescending(i => i.Id).Take(24).ToListAsync(ct);
-        return Ok(new
+        return new
         {
             simulated = true,
             tenantId = shop.TenantId,
@@ -133,8 +139,8 @@ public sealed class BillingController(
                 i.Id, i.Plan, i.Amount, i.Currency, i.Status, i.Provider,
                 i.ProviderRef, i.PeriodStart, i.PeriodEnd, i.CreatedAt
             }),
-            canManage = user!.Has(Permissions.BillingManage)
-        });
+            canManage = user.Has(Permissions.BillingManage)
+        };
     }
 
     /// <summary>Simulated checkout: switch plan instantly, simulated invoice.</summary>
@@ -153,6 +159,8 @@ public sealed class BillingController(
             await billing.SimulatedCheckoutAsync(shop, plan, ct);
         Audit(user!, "billing.checkout.simulated", shop.TenantId,
             $"Đổi gói {before} → {plan.Key} (thanh toán giả lập, chưa thu tiền thật).");
+        Audit(user!, "billing.change_plan", shop.TenantId,
+            $"Đổi gói {before} → {plan.Key} (giả lập, chưa thu tiền thật).");
         await db.SaveChangesAsync(ct);
         return Ok(new
         {
@@ -172,6 +180,43 @@ public sealed class BillingController(
                 result.Invoice.Status, result.Invoice.ProviderRef
             }
         });
+    }
+
+    /// <summary>Simulated plan change returning the /me payload so the plan
+    /// page and the shell header (via /api/auth/me, fresh from DB) agree
+    /// immediately after upgrade — no stale Free label.</summary>
+    [HttpPost("change-plan")]
+    public async Task<IActionResult> ChangePlan(
+        [FromBody] CheckoutRequest request, CancellationToken ct)
+    {
+        var (user, shop, error) = await RequireShopAsync(Permissions.BillingManage, ct);
+        if (error is not null) return error;
+        string? planKey = Permissions.NormalizeEdition(request.Plan);
+        if (planKey is null)
+            return BadRequest(new { error = "Gói chưa hợp lệ. Hãy chọn Miễn phí, Pro hoặc Enterprise." });
+        BillingService.Plan plan = BillingService.PlanFor(planKey);
+        string before = shop!.Edition;
+        await billing.SimulatedCheckoutAsync(shop, plan, ct);
+        Audit(user!, "billing.change_plan", shop.TenantId,
+            $"Đổi gói {before} → {plan.Key} (giả lập, {VndText(plan.MonthlyPriceVnd)}/tháng, chưa thu tiền thật).");
+        await db.SaveChangesAsync(ct);
+        return Ok(await MePayloadAsync(user!, shop, ct));
+    }
+
+    /// <summary>Cancel renewal (simulated), returning the /me payload.</summary>
+    [HttpPost("cancel-renewal")]
+    public async Task<IActionResult> CancelRenewal(CancellationToken ct)
+    {
+        var (user, shop, error) = await RequireShopAsync(Permissions.BillingManage, ct);
+        if (error is not null) return error;
+        Subscription sub = await billing.EnsureSubscriptionAsync(shop!, ct);
+        sub.CancelAtPeriodEnd = true;
+        sub.UpdatedAt = DateTime.UtcNow;
+        shop!.SubscriptionStatus = "cancelled";
+        Audit(user!, "billing.cancel_renewal", shop.TenantId,
+            $"Huỷ gia hạn gói {sub.Plan}; gói hiện tại vẫn dùng tới hết kỳ giả lập.");
+        await db.SaveChangesAsync(ct);
+        return Ok(await MePayloadAsync(user!, shop, ct));
     }
 
     /// <summary>Cancel at period end (simulated; plan stays until period end).</summary>

@@ -160,8 +160,18 @@ public sealed class CouponPromotionRule(AppDbContext db) : IRule<OrderContext>
     {
         facts.Set("couponDiscountAmount", 0m);
         facts.Set("freeShippingCoupon", false);
+        // Coupon is strictly opt-in: only a code the customer actually
+        // entered is evaluated. An empty field never falls back to a default.
         string? code = ctx.Request.CouponCode?.Trim().ToUpperInvariant();
-        if (string.IsNullOrEmpty(code)) { facts.Set("couponStatus", "none"); return RuleResult.Passed(); }
+        facts.Set("couponCode", string.IsNullOrEmpty(code) ? null : code);
+        if (string.IsNullOrEmpty(code))
+        {
+            facts.Set("couponStatus", "none");
+            facts.Set("couponNote",
+                "Không áp coupon: ô mã giảm giá để trống. Coupon chỉ áp khi bạn nhập mã " +
+                "(ví dụ WELCOME10) — hệ thống không tự áp mã nào.");
+            return RuleResult.Passed();
+        }
 
         decimal subtotal = facts.Get<decimal>("subtotal");
         PromotionRule? promo = await db.Promotions.AsNoTracking()
@@ -173,7 +183,8 @@ public sealed class CouponPromotionRule(AppDbContext db) : IRule<OrderContext>
             null => "mã không tồn tại hoặc đã tắt",
             { StartsAt: { } s } when s > DateTimeOffset.UtcNow => "mã chưa tới thời gian áp dụng",
             { EndsAt: { } e } when e < DateTimeOffset.UtcNow => "mã đã hết hạn",
-            { MinSubtotal: var min } when subtotal < min => $"đơn tối thiểu {VndMoney.Format(min)}",
+            { MinSubtotal: var min } when subtotal < min =>
+                $"tạm tính {VndMoney.Format(subtotal)} chưa đạt đơn tối thiểu {VndMoney.Format(min)} của mã",
             { RequiredTier: { } t } when !string.Equals(t, ctx.Customer.Tier, StringComparison.OrdinalIgnoreCase) => $"chỉ dành cho hạng {PricingLabels.Tier(t)}",
             { Category: { } c } when ctx.Items.All(i => !string.Equals(i.Category, c, StringComparison.OrdinalIgnoreCase)) => $"chỉ áp dụng cho danh mục {PricingLabels.Category(c)}",
             _ => null
@@ -181,6 +192,7 @@ public sealed class CouponPromotionRule(AppDbContext db) : IRule<OrderContext>
         if (reject is not null || promo is null)
         {
             facts.Set("couponStatus", "rejected");
+            facts.Set("couponNote", $"Coupon {code} không được áp: {reject}. Đơn vẫn tính bình thường, không giảm theo mã này.");
             Reasons.Add(facts, $"Mã giảm giá {code} không áp dụng được: {reject}.");
             return RuleResult.Passed(); // soft rejection: order continues without coupon
         }
@@ -191,16 +203,28 @@ public sealed class CouponPromotionRule(AppDbContext db) : IRule<OrderContext>
         {
             case "FreeShipping":
                 facts.Set("freeShippingCoupon", true);
+                facts.Set("couponNote", $"Coupon {code} (bạn đã nhập): miễn phí vận chuyển, không giảm tiền hàng.");
                 Reasons.Add(facts, $"Mã giảm giá {code}: miễn phí vận chuyển.");
                 break;
             case "Fixed":
-                facts.Set("couponDiscountAmount", VndMoney.Round(Math.Min(promo.Value, subtotal)));
+                decimal fixedAmount = VndMoney.Round(Math.Min(promo.Value, subtotal));
+                facts.Set("couponDiscountAmount", fixedAmount);
+                facts.Set("couponNote",
+                    $"Coupon {code} (bạn đã nhập): giảm cố định {VndMoney.Format(fixedAmount)}.");
                 Reasons.Add(facts, $"Mã giảm giá {code}: giảm cố định {VndMoney.Format(promo.Value)}.");
                 break;
             default: // Percent
-                decimal amount = subtotal * promo.Value;
+                decimal raw = VndMoney.Round(subtotal * promo.Value);
+                decimal amount = raw;
                 if (promo.MaxDiscountAmount is { } cap) amount = Math.Min(amount, cap);
                 facts.Set("couponDiscountAmount", VndMoney.Round(amount));
+                facts.Set("couponNote", amount < raw
+                    ? $"Coupon {code} (bạn đã nhập): giảm {VndMoney.Percent(promo.Value)} tạm tính = " +
+                      $"{VndMoney.Format(raw)}, nhưng mã này giảm tối đa " +
+                      $"{VndMoney.Format(promo.MaxDiscountAmount!.Value)} nên chỉ giảm " +
+                      $"{VndMoney.Format(amount)}."
+                    : $"Coupon {code} (bạn đã nhập): giảm {VndMoney.Percent(promo.Value)} tạm tính = " +
+                      $"{VndMoney.Format(amount)}.");
                 Reasons.Add(facts, promo.MaxDiscountAmount is { } capAmount
                     ? $"Mã giảm giá {code}: giảm {VndMoney.Percent(promo.Value)}, tối đa {VndMoney.Format(capAmount)}."
                     : $"Mã giảm giá {code}: giảm {VndMoney.Percent(promo.Value)}.");

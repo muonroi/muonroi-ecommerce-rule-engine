@@ -34,7 +34,7 @@ export function renderPricingSim() {
   const r = S.simResult?.result, b = S.simResult?.baseline;
   $('simBody').innerHTML = `
     <div class="toolbar-group">
-      <button class="chip" data-cart-preset="vip">VIP + coupon</button>
+      <button class="chip" data-cart-preset="vip">VIP + nhập coupon WELCOME10</button>
       <button class="chip" data-cart-preset="standard">Khách thường</button>
       <button class="chip" data-cart-preset="stock">Hết hàng</button>
     </div>
@@ -44,7 +44,8 @@ export function renderPricingSim() {
       <div>${fieldHtml('Đơn giá (₫)', `<input data-cart="unitPrice" type="number" value="${cart.unitPrice}"/>`)}</div>
       <div>${fieldHtml('Số lượng', `<input data-cart="quantity" type="number" value="${cart.quantity}"/>`)}</div>
       <div>${fieldHtml('Tồn kho', `<input data-cart="stock" type="number" value="${cart.stock}"/>`)}</div>
-      <div>${fieldHtml('Coupon', `<input data-cart="coupon" value="${esc(cart.coupon)}"/>`)}</div>
+      <div>${fieldHtml('Coupon (tuỳ chọn)', `<input data-cart="coupon" value="${esc(cart.coupon)}" placeholder="Để trống = không áp"/>`,
+        'Chỉ áp khi bạn nhập mã, ví dụ WELCOME10. Để trống là không áp coupon nào.')}</div>
     </div>
     ${fieldHtml('Khu vực giao', selectInput('__region', cart.region,
       [['VN-HCM','TP.HCM'],['VN-HN','Hà Nội'],['VN-OTHER','Tỉnh khác'],['INTL','Quốc tế']]))}
@@ -74,6 +75,26 @@ export function renderPricingSim() {
 export function pricingResultHtml(r, b) {
   const decisionLabel = {approve:'Duyệt tự động', review:'Cần duyệt tay', reject:'Từ chối'}[r.decision] || r.decision;
   const max = Math.max(r.subtotal, 1);
+  const couponLabel = r.couponStatus === 'applied'
+    ? `Coupon ${esc(r.couponCode || '')} (bạn đã nhập)` : 'Coupon (không áp)';
+  /* Full reconciling breakdown from the API: every stacked discount with
+     its amount, coupon opt-in state, shipping, tax base — plus rules that
+     did NOT apply, with the reason (e.g. 400.000đ < ngưỡng 500.000đ). */
+  const lines = r.breakdown || [];
+  const lineRow = l => `<tr class="${l.applied ? '' : 'price-not-applied'}">
+      <td>${esc(l.label)}${l.applied ? '' : ' <span class="muted">(không áp dụng)</span>'}
+        <div class="hint">${esc(l.note || '')}</div></td>
+      <td class="num">${l.applied ? money(l.amount) : '—'}</td></tr>`;
+  const appliedLines = lines.filter(l => l.applied);
+  const notAppliedLines = lines.filter(l => !l.applied);
+  const breakdownHtml = lines.length ? `
+    <h3>Vì sao ra số này?</h3>
+    <table class="price-breakdown"><tbody>${appliedLines.map(lineRow).join('')}</tbody></table>
+    ${notAppliedLines.length ? `<h4>Quy tắc không áp dụng cho đơn này</h4>
+    <table class="price-breakdown"><tbody>${notAppliedLines.map(lineRow).join('')}</tbody></table>` : ''}
+    ${r.decisionExplanation ? `<p class="decision-note"><strong>${esc(decisionLabel)}:</strong> ${esc(r.decisionExplanation)}</p>` : ''}`
+    : `<h3>Vì sao ra số này?</h3>
+    <ul>${(S.simResult.explanations || []).map(e => `<li>${esc(e)}</li>`).join('') || '<li>Không có ưu đãi nào được áp dụng.</li>'}</ul>`;
   const bar = (label, value, cls) => `<div class="wf-row"><span>${label}</span>
     <div class="wf-bar"><div class="wf-fill ${cls || ''}" style="width:${Math.min(100, Math.abs(value) / max * 100)}%"></div></div>
     <span class="num">${money(value)}</span></div>`;
@@ -83,13 +104,12 @@ export function pricingResultHtml(r, b) {
     <div class="waterfall">
       ${bar('Tạm tính', r.subtotal)}
       ${bar('Giảm giá', -r.discountAmount, 'negative')}
-      ${bar('Coupon', -r.couponDiscountAmount, 'negative')}
+      ${bar(couponLabel, -r.couponDiscountAmount, 'negative')}
       ${bar('Vận chuyển', r.shippingFee)}
-      ${bar('Thuế', r.taxAmount)}
+      ${bar(`Thuế (${Math.round((r.taxRate || 0) * 10000) / 100}%)`, r.taxAmount)}
       ${bar('Tổng cộng', r.grandTotal, 'total')}
     </div>
-    <h3>Vì sao có giá này?</h3>
-    <ul>${(S.simResult.explanations || []).map(e => `<li>${esc(e)}</li>`).join('') || '<li>Không có ưu đãi nào được áp dụng.</li>'}</ul>`;
+    ${breakdownHtml}`;
 }
 
 export async function runPricingSim(animate) {

@@ -32,6 +32,7 @@ public static class DynamicSchemas
         ]),
         new("orders", "Đơn hàng (Order)",
         [
+            new("code", "Mã đơn", "string"),
             new("customerName", "Khách hàng", "string"), new("total", "Tổng tiền", "number"),
             new("quantity", "Số lượng", "number"),
             new("status", "Trạng thái", "select", ["new", "paid", "pending-approval", "shipped", "cancelled"])

@@ -92,7 +92,7 @@
     </div>
     <div class="row">
       <div><label>Danh mục</label><input id="category" value="electronics"/></div>
-      <div><label>Coupon</label><input id="couponCode" value="WELCOME10"/></div>
+      <div><label>Coupon (tuỳ chọn — để trống = không áp)</label><input id="couponCode" value="WELCOME10" placeholder="Để trống = không áp coupon"/></div>
     </div>
     <div class="row">
       <div><label>Khu vực</label>
@@ -184,14 +184,22 @@ async function evaluate() {
     headers:{'Content-Type':'application/json'}, body:JSON.stringify(payload())});
   const d = await res.json();
   if (!res.ok) { $('result').innerHTML = '<pre>'+esc(JSON.stringify(d,null,2))+'</pre>'; $('status').textContent=''; return; }
+  const couponLabel = d.couponStatus === 'applied'
+    ? 'Coupon ' + esc(d.couponCode || '') + ' (bạn đã nhập)' : 'Coupon (không áp)';
   const rows = [
     ['Tạm tính', money(d.subtotal)],
     ['Giảm giá ('+(d.totalDiscountRate*100).toFixed(0)+'%)', '-'+money(d.discountAmount)],
-    ['Coupon', '-'+money(d.couponDiscountAmount)],
+    [couponLabel, '-'+money(d.couponDiscountAmount)],
     ['Vận chuyển', money(d.shippingFee)],
     ['Thuế ('+(d.taxRate*100).toFixed(0)+'%)', money(d.taxAmount)],
     ['<b>Tổng cộng</b>', '<b>'+money(d.grandTotal)+'</b>']
   ].map(r=>`<tr><td>${r[0]}</td><td class="num">${r[1]}</td></tr>`).join('');
+  const lineRow = l => `<tr${l.applied ? '' : ' style="color:#64748b"'}><td>${esc(l.label)}${l.applied ? '' : ' (không áp dụng)'}<br/><span class="muted">${esc(l.note || '')}</span></td><td class="num">${l.applied ? money(l.amount) : '—'}</td></tr>`;
+  const breakdown = (d.breakdown || []).length ? `
+    <h3>Vì sao ra số này?</h3>
+    <table>${d.breakdown.filter(l=>l.applied).map(lineRow).join('')}</table>
+    ${d.breakdown.some(l=>!l.applied) ? `<h4>Quy tắc không áp dụng cho đơn này</h4><table>${d.breakdown.filter(l=>!l.applied).map(lineRow).join('')}</table>` : ''}
+    ${d.decisionExplanation ? `<p><strong>${esc(decisionVi(d.decision))}:</strong> ${esc(d.decisionExplanation)}</p>` : ''}` : '';
   const trace = d.trace.map(t=>`<tr><td>${esc(t.ruleCode)}</td><td>${t.order}</td>
     <td class="${t.isSuccess?'pass':'fail'}">${t.isSuccess?'Đạt':'Không đạt'}</td>
     <td class="num">${t.durationMs.toFixed(2)} ms</td><td>${esc((t.errors||[]).join('; '))}</td></tr>`).join('');
@@ -199,6 +207,7 @@ async function evaluate() {
     <div class="decision ${esc(d.decision)}">${esc(decisionVi(d.decision))}</div>
     <p class="muted">Lần tính ${esc(d.executionId)} · ${d.durationMs} ms · điểm rủi ro ${d.riskScore}</p>
     <table>${rows}</table>
+    ${breakdown}
     <h3>Lý do</h3><ul>${(d.reasons||[]).map(r=>`<li>${esc(r)}</li>`).join('') || '<li>—</li>'}</ul>
     <h3>Từng quy tắc đã chạy</h3>
     <table><tr><th>Quy tắc</th><th>Thứ tự</th><th>Kết quả</th><th class="num">Thời gian</th><th>Lỗi</th></tr>${trace}</table>

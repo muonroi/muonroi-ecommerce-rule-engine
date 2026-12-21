@@ -15,6 +15,12 @@ public sealed class PricingResponse
     public decimal Subtotal { get; set; }
     public decimal TotalDiscountRate { get; set; }
     public decimal DiscountAmount { get; set; }
+    /// <summary>DiscountAmount + coupon: the full amount taken off the subtotal.</summary>
+    public decimal TotalDiscountAmount { get; set; }
+    /// <summary>Coupon the customer actually entered (opt-in); null when empty.</summary>
+    public string? CouponCode { get; set; }
+    /// <summary>none | applied | rejected | disabled | mismatch</summary>
+    public string CouponStatus { get; set; } = "none";
     public decimal CouponDiscountAmount { get; set; }
     public decimal MerchandiseTotal { get; set; }
     public decimal ShippingFee { get; set; }
@@ -24,6 +30,11 @@ public sealed class PricingResponse
     public bool RequiresReview { get; set; }
     public int RiskScore { get; set; }
     public IReadOnlyList<string> Reasons { get; set; } = [];
+    /// <summary>Reconciling money lines for "Vì sao ra số này?", including
+    /// rules that did not apply and why. See PricingExplanationBuilder.</summary>
+    public IReadOnlyList<Services.PriceBreakdownLine> Breakdown { get; set; } = [];
+    /// <summary>Why approved / manual review / rejected, thresholds spelled out.</summary>
+    public string DecisionExplanation { get; set; } = string.Empty;
     public IReadOnlyDictionary<string, object?> Facts { get; set; } = new Dictionary<string, object?>();
     public IReadOnlyList<RuleTraceEntry> Trace { get; set; } = [];
     public double DurationMs { get; set; }

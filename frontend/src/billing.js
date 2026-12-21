@@ -4,6 +4,8 @@
    trình / người dùng / lượt chạy mỗi tháng. Host admin xem tổng quan
    subscription + doanh thu giả lập. Chuỗi hiển thị tiếng Việt. */
 import { api } from './api.js';
+import { getCurrentUser, setCurrentUser } from './auth.js';
+import { notifyPlanChanged } from './embed.js';
 import { icon } from './icons.js';
 import { $, confirmDialog, esc, fmtDate, money, planLabel, planPriceText, planPriceVnd, toast } from './util.js';
 
@@ -98,10 +100,18 @@ async function renderTenantBilling(body) {
     btn.addEventListener('click', async () => {
       btn.disabled = true;
       try {
-        const result = await api('/api/billing/checkout', {
+        const result = await api('/api/billing/change-plan', {
           method: 'POST', body: JSON.stringify({plan: btn.dataset.checkout})});
-        toast(result.message || `Đã chuyển sang gói ${planLabel(btn.dataset.checkout)} ` +
-          `(${planPriceText(btn.dataset.checkout)}/tháng, thanh toán giả lập — chưa thu tiền thật).`, 7000);
+        // Đồng bộ mọi nơi đang hiện gói: user trong island + header shell.
+        const user = getCurrentUser() || currentUser;
+        if (user) setCurrentUser({...user,
+          plan: result.plan?.key, edition: result.plan?.key,
+          planLabelVi: result.plan?.nameVi});
+        notifyPlanChanged(result.plan?.nameVi || planLabel(btn.dataset.checkout),
+          result.plan?.key || btn.dataset.checkout);
+        toast(`Đã chuyển sang gói ${result.plan?.nameVi || planLabel(btn.dataset.checkout)} ` +
+          `(${planPriceText(btn.dataset.checkout)}/tháng, thanh toán giả lập — chưa thu tiền thật). ` +
+          'Header và hạn mức đã cập nhật theo gói mới.', 7000);
         await loadBilling();
       } catch (e) {
         toast(e.message || 'Chưa đổi được gói, hãy thử lại.', 7000);
@@ -113,8 +123,8 @@ async function renderTenantBilling(body) {
       message: 'Gói hiện tại vẫn dùng tới hết kỳ (thanh toán giả lập).',
       confirmLabel: 'Huỷ gia hạn'})) return;
     try {
-      const result = await api('/api/billing/cancel', {method: 'POST', body: '{}'});
-      toast(result.message || 'Đã ghi nhận huỷ gia hạn (giả lập).', 7000);
+      await api('/api/billing/cancel-renewal', {method: 'POST', body: '{}'});
+      toast('Đã ghi nhận huỷ gia hạn cuối kỳ (giả lập).', 7000);
       await loadBilling();
     } catch (e) { toast(e.message || 'Chưa huỷ được, hãy thử lại.', 7000); }
   });

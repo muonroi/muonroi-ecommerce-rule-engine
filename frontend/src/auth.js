@@ -17,6 +17,14 @@ let currentUser = null;
 
 export function getCurrentUser() { return currentUser; }
 
+/** Cập nhật user hiện tại (vd sau khi đổi gói) và phát sự kiện đồng bộ
+ *  cho mọi màn hình đang hiện gói/quyền — không chờ tải lại trang. */
+export function setCurrentUser(user) {
+  currentUser = user || null;
+  if (currentUser) sessionStorage.setItem('muonroi-auth-user', JSON.stringify(currentUser));
+  renderAuthState();
+}
+
 function renderSessionBanner() {
   const banner = $('sessionBanner');
   if (!banner) return;

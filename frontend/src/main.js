@@ -16,6 +16,7 @@ import { $, debounce, toast } from './util.js';
 import { buildWithAi, closeWizard, finishWizard, openAiModal, openWizard, renderWizardStep } from './wizard-ai.js';
 import { loadMyWorkflows, loadSavedWorkflows, loadTemplate, openSavedWorkflow, saveWorkflow } from './workflows.js';
 import { loadBilling } from './billing.js';
+import { loadPlanFeatures } from './plan-features.js';
 import { initDataExchange, loadNotifyChannels } from './data-exchange.js';
 import { loadRuleDepth } from './rule-depth.js';
 import { initRealtime, setPresenceContext } from './realtime.js';
@@ -35,7 +36,7 @@ export function switchTab(name) {
   // không gọi switchTab nên không nhảy zoom.
   if (name === 'workflow') { fitToView(); refreshUiOptions(true); }
   if (name === 'dashboard') loadDashboard();
-  if (name === 'credentials') loadCredentials();
+  if (name === 'credentials') { loadCredentials(); loadPlanFeatures(); }
   // Kiểm soát phát hành (nâng cao) chỉ tải khi người dùng mở mục đó.
   if (name === 'admin') loadAdmin();
   if (name === 'billing') loadBilling();

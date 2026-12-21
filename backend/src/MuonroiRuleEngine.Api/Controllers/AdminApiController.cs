@@ -519,7 +519,8 @@ public sealed partial class AdminApiController(
     /// tenant admin only own tenant.</summary>
     [HttpGet("audit")]
     public async Task<IActionResult> AuditTrail(
-        [FromQuery] string? tenantId, [FromQuery][Range(1, 200)] int take = 50, CancellationToken ct = default)
+        [FromQuery] string? tenantId, [FromQuery][Range(1, 200)] int take = 50,
+        [FromQuery] string? q = null, CancellationToken ct = default)
     {
         var (actor, error) = await RequireAsync(Permissions.UsersManage,
             "Bạn chưa có quyền xem nhật ký quản trị (users.manage).", ct);
@@ -529,6 +530,12 @@ public sealed partial class AdminApiController(
             : actor.TenantId;
         var query = db.AuditLogs.AsNoTracking().OrderByDescending(a => a.Id).AsQueryable();
         if (scope is not null) query = query.Where(a => a.TenantId == scope);
+        if (!string.IsNullOrWhiteSpace(q))
+        {
+            string needle = q.Trim();
+            query = query.Where(a => a.Action.Contains(needle) ||
+                a.Details.Contains(needle) || a.ActorEmail.Contains(needle));
+        }
         var items = await query.Take(Math.Clamp(take, 1, 200)).ToListAsync(ct);
         return Ok(items.Select(a => new
         {

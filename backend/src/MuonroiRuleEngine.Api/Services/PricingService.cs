@@ -60,6 +60,22 @@ public sealed class PricingService(
             EvaluatedAt = DateTimeOffset.UtcNow
         };
 
+        // Full reconciling breakdown ("Vì sao ra số này?"): every stacked
+        // discount with its amount, coupon opt-in state, shipping, tax base
+        // and the manual-review thresholds — including rules that did not
+        // apply and why. Non-money reasons (stock/cart) stay in front.
+        PricingExplanation explanation = PricingExplanationBuilder.Build(
+            BuildExplanationInput(request, settings, f, response));
+        response.Breakdown = explanation.Lines;
+        response.DecisionExplanation = explanation.DecisionExplanation;
+        response.TotalDiscountAmount = response.DiscountAmount + response.CouponDiscountAmount;
+        response.CouponCode = f.TryGet<string>("couponCode", out string? entered) ? entered : null;
+        response.CouponStatus = f.Get<string>("couponStatus") ?? "none";
+        var uncovered = response.Reasons
+            .Where(r => r.Contains("Hết hàng") || r.Contains("Giỏ hàng không hợp lệ"))
+            .ToList();
+        response.Reasons = [.. uncovered, .. explanation.Explanations];
+
         using (log.BeginProperty("TenantId", shop.TenantId))
         {
             if (response.Decision == "approve")
@@ -94,5 +110,54 @@ public sealed class PricingService(
             await db.SaveChangesAsync(ct);
         }
         return (response, settings);
+    }
+
+    private static PricingExplanationInput BuildExplanationInput(
+        PricingRequest request, ShopSettings settings, FactBag f, PricingResponse r)
+    {
+        var components = PricingExplanationBuilder.Components(
+            f.Get<string>("tier") ?? request.Customer.Tier,
+            f.Get<decimal>("tierDiscountRate"), f.Get<decimal>("extraDiscountRate"),
+            f.Get<decimal>("LOYALTY_DISCOUNT:result"), f.Get<decimal>("SEASONAL_DISCOUNT:result"),
+            f.Get<decimal>("FIRST_ORDER_DISCOUNT:result"),
+            request.Customer.LoyaltyYears, request.IsCampaignPeriod, request.Customer.IsFirstOrder);
+        bool freeShipCoupon = f.Get<bool>("freeShippingCoupon");
+        string shippingNote = freeShipCoupon
+            ? "Miễn phí vận chuyển nhờ coupon bạn đã nhập."
+            : r.ShippingFee == 0
+                ? $"Miễn phí vận chuyển: tạm tính {MoneyText.Format(r.Subtotal, r.Currency)} đạt ngưỡng miễn phí của khu vực {request.Region} trong bảng phí vận chuyển của shop."
+                : $"Phí vận chuyển {MoneyText.Format(r.ShippingFee, r.Currency)} theo khu vực {request.Region} trong bảng phí của shop (tạm tính chưa đạt ngưỡng miễn phí của khu vực này).";
+        string? rejectNote = r.Decision == "reject"
+            ? r.Reasons.FirstOrDefault(x => x.Contains("Hết hàng") || x.Contains("Giỏ hàng không hợp lệ"))
+            : null;
+        return new PricingExplanationInput
+        {
+            Currency = r.Currency,
+            Subtotal = r.Subtotal,
+            Components = components,
+            MaxDiscountRate = settings.MaxDiscountRate,
+            RateDiscountAmount = r.DiscountAmount,
+            CouponCode = f.TryGet<string>("couponCode", out string? code) ? code : null,
+            CouponStatus = f.Get<string>("couponStatus") ?? "none",
+            CouponAmount = r.CouponDiscountAmount,
+            CouponNote = f.Get<string>("couponNote") ??
+                "Không áp coupon: ô mã giảm giá để trống (coupon chỉ áp khi bạn nhập mã).",
+            ShippingFee = r.ShippingFee,
+            ShippingNote = shippingNote,
+            TaxRate = r.TaxRate,
+            TaxAmount = r.TaxAmount,
+            TaxSourceNote = $"theo quốc gia {request.Country} (bảng thuế của shop)",
+            MerchandiseTotal = r.MerchandiseTotal,
+            GrandTotal = r.GrandTotal,
+            Decision = r.Decision,
+            RejectNote = rejectNote,
+            RiskScore = r.RiskScore,
+            RiskThreshold = settings.ReviewRiskScoreThreshold,
+            RiskFlags = f.TryGet<List<string>>("riskFlags", out List<string>? flags) && flags is not null ? flags : [],
+            HighValueThreshold = settings.HighValueThreshold,
+            // Engine compares pre-discount subtotal with the threshold.
+            ReviewBasisAmount = r.Subtotal,
+            ReviewBasisLabel = "tạm tính"
+        };
     }
 }

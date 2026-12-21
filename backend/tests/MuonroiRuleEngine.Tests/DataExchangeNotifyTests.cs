@@ -13,9 +13,11 @@ using Xunit;
 
 namespace MuonroiRuleEngine.Tests;
 
-/// <summary>P1: Excel/CSV import-export + Zalo/Telegram channels.
-/// The provider HTTP call is faked at the handler level; everything else
-/// (auth, tenant pinning, vault encryption, outbox honesty) is real.</summary>
+/// <summary>P1/P2: Excel/CSV import-export + notification channels
+/// (Email/Gmail, Slack, Telegram, Zalo with auto-refresh).
+/// Provider HTTP/SMTP calls are faked at the handler/sender level;
+/// everything else (auth, tenant pinning, vault encryption, token
+/// rotation persistence, outbox honesty) is real.</summary>
 public sealed class DataExchangeNotifyTests(DataExchangeNotifyTests.Factory factory)
     : IClassFixture<DataExchangeNotifyTests.Factory>
 {
@@ -24,34 +26,65 @@ public sealed class DataExchangeNotifyTests(DataExchangeNotifyTests.Factory fact
     public sealed class FakeProviderHandler : HttpMessageHandler
     {
         public List<(string Host, string? AccessTokenHeader, string Body)> Calls = [];
+        public List<(string Host, string? SecretKeyHeader, string Body)> OAuthCalls = [];
         protected override async Task<HttpResponseMessage> SendAsync(
             HttpRequestMessage request, CancellationToken ct)
         {
             string body = request.Content is null ? "" : await request.Content.ReadAsStringAsync(ct);
             string? token = request.Headers.TryGetValues("access_token", out var v) ? v.First() : null;
-            lock (Calls) Calls.Add((request.RequestUri!.Host, token, body));
-            string json = request.RequestUri.Host.Contains("telegram")
-                ? """{"ok":true,"result":{"message_id":1}}"""
-                : """{"error":0,"message":"Success"}""";
-            return new HttpResponseMessage(HttpStatusCode.OK)
+            string host = request.RequestUri!.Host;
+            lock (Calls) Calls.Add((host, token, body));
+            if (host == "oauth.zaloapp.com")
+            {
+                string? secretKey = request.Headers.TryGetValues("secret_key", out var sk)
+                    ? sk.First() : null;
+                lock (OAuthCalls) OAuthCalls.Add((host, secretKey, body));
+                return Json("""{"access_token":"zalo-access-moi-9999","refresh_token":"zalo-refresh-moi-8888","expires_in":90000}""");
+            }
+            if (host == "hooks.slack.com")
+                return new HttpResponseMessage(HttpStatusCode.OK)
+                { Content = new StringContent("ok", Encoding.UTF8, "text/plain") };
+            if (host.Contains("telegram"))
+                return Json("""{"ok":true,"result":{"message_id":1}}""");
+            // Zalo OA send: the "expired" token is rejected, any other works.
+            return token == "zalo-access-cu-1111"
+                ? Json("""{"error":-216,"message":"Access token expired"}""")
+                : Json("""{"error":0,"message":"Success"}""");
+
+            static HttpResponseMessage Json(string json) => new(HttpStatusCode.OK)
             { Content = new StringContent(json, Encoding.UTF8, "application/json") };
+        }
+    }
+
+    public sealed class FakeGmailSender : IGmailSmtpSender
+    {
+        public List<(string From, string AppPassword, string To, string Body)> Sent = [];
+        public Task SendAsync(string fromEmail, string appPassword, string toEmail,
+            string subject, string body, CancellationToken ct)
+        {
+            lock (Sent) Sent.Add((fromEmail, appPassword, toEmail, body));
+            return Task.CompletedTask;
         }
     }
 
     public sealed class Factory : WebApplicationFactory<Program>
     {
         public FakeProviderHandler Provider { get; } = new();
+        public FakeGmailSender Gmail { get; } = new();
         private readonly string _dbPath =
             Path.Combine(Path.GetTempPath(), $"muonroi-test-{Guid.NewGuid():N}.db");
         protected override void ConfigureWebHost(IWebHostBuilder builder)
         {
             builder.UseSetting("ConnectionStrings:AppDb", $"Data Source={_dbPath}");
             builder.UseSetting("Schedule:Enabled", "false");
-            builder.UseSetting("Vault:Key", "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY="); // existing vault (VaultCrypto), no second vault
+            builder.UseSetting("Credentials:EncryptionKey", "test-vault-key-0123456789abcdef");
             builder.UseEnvironment("Development");
             builder.ConfigureTestServices(services =>
+            {
                 services.AddHttpClient(NotifyChannelService.HttpClientName)
-                    .ConfigurePrimaryHttpMessageHandler(() => Provider));
+                    .ConfigurePrimaryHttpMessageHandler(() => Provider);
+                services.AddSingleton<IGmailSmtpSender>(Gmail);
+            });
         }
         protected override void Dispose(bool disposing)
         {
@@ -69,6 +102,15 @@ public sealed class DataExchangeNotifyTests(DataExchangeNotifyTests.Factory fact
         req.Headers.Authorization =
             new AuthenticationHeaderValue("Bearer", body.GetProperty("token").GetString());
         return req;
+    }
+
+    /// <summary>Connection keys are a Pro-plan feature (public pricing);
+    /// simulated upgrade so credential saves are allowed in tests.</summary>
+    private async Task UpgradeToProAsync()
+    {
+        using HttpRequestMessage upgrade = await AuthedAsync(HttpMethod.Post, "/api/billing/change-plan");
+        upgrade.Content = JsonContent.Create(new { plan = "Pro" });
+        Assert.Equal(HttpStatusCode.OK, (await _client.SendAsync(upgrade)).StatusCode);
     }
 
     private async Task<JsonElement> ImportAsync(string entity, byte[] bytes, string fileName)
@@ -147,12 +189,12 @@ public sealed class DataExchangeNotifyTests(DataExchangeNotifyTests.Factory fact
         Assert.Equal(0xEF, bytes[0]); // UTF-8 BOM for Excel
         Assert.Contains("Giày P1", Encoding.UTF8.GetString(bytes));
 
-        // Anonymous: refused (fresh client without the login cookie).
-        // Signed-in asking for another tenant: refused.
-        using HttpClient anon = factory.CreateClient(
+        // Anonymous: refused (fresh client — _client carries the login
+        // session cookie, so reusing it would not be anonymous at all).
+        using HttpClient anonClient = factory.CreateClient(
             new WebApplicationFactoryClientOptions { HandleCookies = false });
         Assert.Equal(HttpStatusCode.Unauthorized,
-            (await anon.GetAsync("/api/data/products/export")).StatusCode);
+            (await anonClient.GetAsync("/api/data/products/export")).StatusCode);
         using HttpRequestMessage cross = await AuthedAsync(
             HttpMethod.Get, "/api/data/products/export?tenantId=shop-khac");
         Assert.Equal(HttpStatusCode.Forbidden, (await _client.SendAsync(cross)).StatusCode);
@@ -187,6 +229,11 @@ public sealed class DataExchangeNotifyTests(DataExchangeNotifyTests.Factory fact
         Assert.Equal("outbox", r1.GetProperty("status").GetString());
         Assert.Contains("chưa gửi thật", r1.GetProperty("message").GetString());
         Assert.Equal(callsBefore, factory.Provider.Calls.Count);
+
+        // Khoá kết nối thuộc gói Pro theo bảng giá: nâng cấp giả lập trước.
+        using HttpRequestMessage upgrade = await AuthedAsync(HttpMethod.Post, "/api/billing/change-plan");
+        upgrade.Content = JsonContent.Create(new { plan = "Pro" });
+        Assert.Equal(HttpStatusCode.OK, (await _client.SendAsync(upgrade)).StatusCode);
 
         // Save credential → response carries only the masked hint.
         const string secret = "123456789:AAE-test-secret-token-xyz9";
@@ -227,6 +274,244 @@ public sealed class DataExchangeNotifyTests(DataExchangeNotifyTests.Factory fact
         Assert.Equal("sent", rz.GetProperty("status").GetString());
         Assert.Contains(factory.Provider.Calls,
             c => c.Host == "openapi.zalo.me" && c.AccessTokenHeader == "zalo-oa-token-abcdef1234");
+    }
+
+    [Fact]
+    public async Task ImportCsv_Orders_PartialSuccess_VietnameseStatus_DedupeByCode()
+    {
+        string csv = "Mã đơn,Khách hàng,Tổng tiền,Số lượng,Trạng thái\n" +
+                     "DH-P2-001,Nguyễn Văn A,540.000,2,đã thanh toán\n" +
+                     "DH-P2-002,,100000,1,new\n" +
+                     "DH-P2-003,Trần B,-5000,1,paid\n" +
+                     "DH-P2-004,Lê C,200000,0,paid\n" +
+                     "DH-P2-005,Phạm D,300000,1,đang bay\n" +
+                     ",Không Mã,150000,,chờ duyệt\n";
+        JsonElement r = await ImportAsync("orders", Encoding.UTF8.GetBytes(csv), "don.csv");
+        Assert.Equal(6, r.GetProperty("totalRows").GetInt32());
+        Assert.Equal(2, r.GetProperty("created").GetInt32());
+        Assert.Equal(4, r.GetProperty("failed").GetInt32());
+        var errors = r.GetProperty("errors").EnumerateArray().ToList();
+        Assert.Equal(3, errors[0].GetProperty("row").GetInt32());
+        Assert.Contains("Thiếu tên khách hàng", errors[0].GetProperty("message").GetString());
+        Assert.Contains("không được âm", errors[1].GetProperty("message").GetString());
+        Assert.Contains("số nguyên lớn hơn 0", errors[2].GetProperty("message").GetString());
+        Assert.Contains("Trạng thái 'đang bay' chưa đúng", errors[3].GetProperty("message").GetString());
+        Assert.Contains("đơn hàng", r.GetProperty("message").GetString());
+
+        // Re-import same mã đơn → update, not duplicate; status VN → canonical.
+        string csv2 = "code,customerName,total,quantity,status\nDH-P2-001,Nguyễn Văn A,590000,3,đã giao\n";
+        JsonElement r2 = await ImportAsync("orders", Encoding.UTF8.GetBytes(csv2), "don2.csv");
+        Assert.Equal(0, r2.GetProperty("created").GetInt32());
+        Assert.Equal(1, r2.GetProperty("updated").GetInt32());
+
+        // Export carries mã đơn + canonical status and re-imports cleanly.
+        using HttpRequestMessage req = await AuthedAsync(HttpMethod.Get, "/api/data/orders/export");
+        HttpResponseMessage res = await _client.SendAsync(req);
+        Assert.Equal(HttpStatusCode.OK, res.StatusCode);
+        string exported = Encoding.UTF8.GetString(await res.Content.ReadAsByteArrayAsync());
+        Assert.Contains("Mã đơn", exported);
+        Assert.Contains("DH-P2-001", exported);
+        Assert.Contains("shipped", exported);
+        Assert.Contains("pending-approval", exported); // chờ duyệt mapped
+    }
+
+    [Fact]
+    public async Task ImportOrders_TemplateRoundTrip_FormulaInjectionEscaped_TenantPinned()
+    {
+        // Template (xlsx + csv) downloads and imports back with no failures.
+        foreach (string format in new[] { "xlsx", "csv" })
+        {
+            using HttpRequestMessage req = await AuthedAsync(
+                HttpMethod.Get, $"/api/data/orders/template?format={format}");
+            HttpResponseMessage res = await _client.SendAsync(req);
+            Assert.Equal(HttpStatusCode.OK, res.StatusCode);
+            Assert.Contains("don-hang", res.Content.Headers.ContentDisposition?.FileName ?? "");
+            JsonElement r = await ImportAsync("orders",
+                await res.Content.ReadAsByteArrayAsync(), $"mau-don.{format}");
+            Assert.Equal(0, r.GetProperty("failed").GetInt32());
+        }
+
+        // Formula-injection cell is stored as text and escaped on export.
+        string csv = "Mã đơn,Khách hàng,Tổng tiền,Số lượng,Trạng thái\n" +
+                     "DH-P2-FX,=2+5+cmd|' /C calc'!A0,100000,1,new\n";
+        JsonElement fx = await ImportAsync("orders", Encoding.UTF8.GetBytes(csv), "fx.csv");
+        Assert.Equal(1, fx.GetProperty("created").GetInt32());
+        using HttpRequestMessage exp = await AuthedAsync(HttpMethod.Get, "/api/data/orders/export");
+        string exported = Encoding.UTF8.GetString(
+            await (await _client.SendAsync(exp)).Content.ReadAsByteArrayAsync());
+        Assert.Contains("'=2+5", exported);
+        Assert.DoesNotContain(",=2+5", exported);
+
+        // Anonymous refused; signed-in user cannot import into another tenant.
+        using var anon = new MultipartFormDataContent();
+        anon.Add(new ByteArrayContent(Encoding.UTF8.GetBytes(csv)), "file", "don.csv");
+        using HttpClient anonClient = factory.CreateClient(
+            new WebApplicationFactoryClientOptions { HandleCookies = false });
+        Assert.Equal(HttpStatusCode.Unauthorized,
+            (await anonClient.PostAsync("/api/data/orders/import", anon)).StatusCode);
+        using HttpRequestMessage cross = await AuthedAsync(
+            HttpMethod.Post, "/api/data/orders/import?tenantId=shop-khac");
+        var crossForm = new MultipartFormDataContent();
+        crossForm.Add(new ByteArrayContent(Encoding.UTF8.GetBytes(csv)), "file", "don.csv");
+        cross.Content = crossForm;
+        Assert.Equal(HttpStatusCode.Forbidden, (await _client.SendAsync(cross)).StatusCode);
+    }
+
+    [Fact]
+    public async Task ImportOrders_Over1000Rows_RefusedVietnamese()
+    {
+        var sb = new StringBuilder("Mã đơn,Khách hàng,Tổng tiền,Số lượng,Trạng thái\n");
+        for (int i = 0; i < DataExchangeService.MaxRows + 1; i++)
+            sb.Append($"DH-LIM-{i},Khách {i},1000,1,new\n");
+        using HttpRequestMessage req = await AuthedAsync(HttpMethod.Post, "/api/data/orders/import");
+        var form = new MultipartFormDataContent();
+        form.Add(new ByteArrayContent(Encoding.UTF8.GetBytes(sb.ToString())), "file", "don.csv");
+        req.Content = form;
+        HttpResponseMessage res = await _client.SendAsync(req);
+        Assert.Equal(HttpStatusCode.BadRequest, res.StatusCode);
+        Assert.Contains("vượt giới hạn 1000 dòng", await res.Content.ReadAsStringAsync());
+    }
+
+    [Fact]
+    public async Task EmailGmail_GuideHasStepsAndLinks_AppPasswordValidated_SendReal()
+    {
+        await UpgradeToProAsync();
+        using HttpRequestMessage status = await AuthedAsync(HttpMethod.Get, "/api/notify-channels");
+        string statusBody = await (await _client.SendAsync(status)).Content.ReadAsStringAsync();
+        foreach (string ch in new[] { "email", "slack", "telegram", "zalo" })
+            Assert.Contains($"\"channel\":\"{ch}\"", statusBody);
+        // Gmail guide: 2-step verification first, then app password, with links.
+        Assert.Contains("myaccount.google.com/security", statusBody);
+        Assert.Contains("myaccount.google.com/apppasswords", statusBody);
+        Assert.Contains("xác minh 2 bước", statusBody);
+        Assert.Contains("16 ký tự", statusBody);
+
+        // A normal Gmail password (not 16 chars) is refused with guidance.
+        using HttpRequestMessage bad = await AuthedAsync(HttpMethod.Put, "/api/notify-channels/email");
+        bad.Content = JsonContent.Create(new { secret = "matkhau-gmail-thuong", targetId = "shopcuaban@gmail.com" });
+        HttpResponseMessage badRes = await _client.SendAsync(bad);
+        Assert.Equal(HttpStatusCode.BadRequest, badRes.StatusCode);
+        Assert.Contains("16 ký tự", await badRes.Content.ReadAsStringAsync());
+
+        // App password pasted with spaces (as Google shows it) is accepted,
+        // stored without spaces, and never returned.
+        using HttpRequestMessage save = await AuthedAsync(HttpMethod.Put, "/api/notify-channels/email");
+        save.Content = JsonContent.Create(new { secret = "abcd efgh ijkl mnop", targetId = "shopcuaban@gmail.com" });
+        HttpResponseMessage saveRes = await _client.SendAsync(save);
+        string saveBody = await saveRes.Content.ReadAsStringAsync();
+        Assert.Equal(HttpStatusCode.OK, saveRes.StatusCode);
+        Assert.DoesNotContain("abcdefghijklmnop", saveBody);
+        Assert.Contains("••••mnop", saveBody);
+
+        using HttpRequestMessage send = await AuthedAsync(HttpMethod.Post, "/api/notify-channels/email/send");
+        send.Content = JsonContent.Create(new { message = "Đơn mới qua Gmail", targetId = "khach@example.com" });
+        JsonElement r = await (await _client.SendAsync(send)).Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal("sent", r.GetProperty("status").GetString());
+        Assert.Contains(factory.Gmail.Sent, m =>
+            m.From == "shopcuaban@gmail.com" && m.To == "khach@example.com" &&
+            m.AppPassword == "abcdefghijklmnop" && m.Body.Contains("Đơn mới"));
+    }
+
+    [Fact]
+    public async Task Slack_WebhookValidated_SendReal_TelegramAndSlackInWorkflowDropdown()
+    {
+        await UpgradeToProAsync();
+        using HttpRequestMessage bad = await AuthedAsync(HttpMethod.Put, "/api/notify-channels/slack");
+        bad.Content = JsonContent.Create(new { secret = "https://example.com/hook", targetId = "#don-hang" });
+        Assert.Equal(HttpStatusCode.BadRequest, (await _client.SendAsync(bad)).StatusCode);
+
+        const string webhook = "https://hooks.slack.com/services/T000/B000/secretXYZ9";
+        using HttpRequestMessage save = await AuthedAsync(HttpMethod.Put, "/api/notify-channels/slack");
+        save.Content = JsonContent.Create(new { secret = webhook, targetId = "#don-hang" });
+        string saveBody = await (await _client.SendAsync(save)).Content.ReadAsStringAsync();
+        Assert.DoesNotContain(webhook, saveBody);
+        Assert.Contains("••••XYZ9", saveBody);
+
+        using HttpRequestMessage send = await AuthedAsync(HttpMethod.Post, "/api/notify-channels/slack/send");
+        send.Content = JsonContent.Create(new { message = "Đơn lớn cần xử lý" });
+        JsonElement r = await (await _client.SendAsync(send)).Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal("sent", r.GetProperty("status").GetString());
+        Assert.Contains(factory.Provider.Calls,
+            c => c.Host == "hooks.slack.com" && c.Body.Contains("Đơn lớn"));
+
+        // Workflow notification dropdown (contract source of truth) lists
+        // Email/Slack/SMS/Zalo AND Telegram.
+        NodeCatalog.ConfigField channel = NodeCatalog.Find("notification")!
+            .Config.First(f => f.Key == "channel");
+        Assert.Equal(new[] { "email", "slack", "sms", "zalo", "telegram" },
+            channel.Options!.Select(o => o.Value).ToArray());
+    }
+
+    [Fact]
+    public async Task Zalo_ExpiredAccessToken_AutoRefreshedRotatedAndRetried()
+    {
+        await UpgradeToProAsync();
+        using HttpRequestMessage del = await AuthedAsync(HttpMethod.Delete, "/api/notify-channels/zalo");
+        await _client.SendAsync(del);
+
+        // Refresh token alone is not enough: Zalo's API also needs App ID +
+        // Secret Key, and the error must say so.
+        using HttpRequestMessage incomplete = await AuthedAsync(HttpMethod.Put, "/api/notify-channels/zalo");
+        incomplete.Content = JsonContent.Create(new
+        { secret = "", targetId = "998877", refreshToken = "zalo-refresh-cu-7777" });
+        HttpResponseMessage incompleteRes = await _client.SendAsync(incomplete);
+        Assert.Equal(HttpStatusCode.BadRequest, incompleteRes.StatusCode);
+        Assert.Contains("App ID", await incompleteRes.Content.ReadAsStringAsync());
+
+        // Expired access token + full refresh trio.
+        using HttpRequestMessage save = await AuthedAsync(HttpMethod.Put, "/api/notify-channels/zalo");
+        save.Content = JsonContent.Create(new
+        {
+            secret = "zalo-access-cu-1111", targetId = "998877",
+            refreshToken = "zalo-refresh-cu-7777", appId = "1234567890",
+            appSecret = "zalo-app-secret-5555"
+        });
+        HttpResponseMessage saveRes = await _client.SendAsync(save);
+        string saveBody = await saveRes.Content.ReadAsStringAsync();
+        Assert.Equal(HttpStatusCode.OK, saveRes.StatusCode);
+        Assert.Contains("\"hasRefreshToken\":true", saveBody);
+        Assert.Contains("••••7777", saveBody);
+        Assert.DoesNotContain("zalo-refresh-cu-7777", saveBody);
+        Assert.DoesNotContain("zalo-app-secret-5555", saveBody);
+
+        int oauthBefore = factory.Provider.OAuthCalls.Count;
+        using HttpRequestMessage send = await AuthedAsync(HttpMethod.Post, "/api/notify-channels/zalo/send");
+        send.Content = JsonContent.Create(new { message = "Đơn mới qua Zalo" });
+        JsonElement r = await (await _client.SendAsync(send)).Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal("sent", r.GetProperty("status").GetString());
+        Assert.Contains("tự gia hạn", r.GetProperty("message").GetString());
+
+        // Refresh went to Zalo OAuth with secret_key header + refresh grant,
+        // and the retry used the renewed access token.
+        Assert.Equal(oauthBefore + 1, factory.Provider.OAuthCalls.Count);
+        var oauth = factory.Provider.OAuthCalls[^1];
+        Assert.Equal("zalo-app-secret-5555", oauth.SecretKeyHeader);
+        Assert.Contains("grant_type=refresh_token", oauth.Body);
+        Assert.Contains("refresh_token=zalo-refresh-cu-7777", oauth.Body);
+        Assert.Contains("app_id=1234567890", oauth.Body);
+        Assert.Contains(factory.Provider.Calls,
+            c => c.Host == "openapi.zalo.me" && c.AccessTokenHeader == "zalo-access-moi-9999");
+
+        // Rotated refresh token persisted (hint changed), secrets never shown.
+        using HttpRequestMessage status = await AuthedAsync(HttpMethod.Get, "/api/notify-channels");
+        string statusBody = await (await _client.SendAsync(status)).Content.ReadAsStringAsync();
+        Assert.Contains("••••8888", statusBody);
+        Assert.DoesNotContain("zalo-access-moi-9999", statusBody);
+        Assert.DoesNotContain("zalo-refresh-moi-8888", statusBody);
+        Assert.DoesNotContain("zalo-app-secret-5555", statusBody);
+
+        // Saving only the trio (no access token) renews immediately on save.
+        using HttpRequestMessage del2 = await AuthedAsync(HttpMethod.Delete, "/api/notify-channels/zalo");
+        await _client.SendAsync(del2);
+        using HttpRequestMessage saveTrio = await AuthedAsync(HttpMethod.Put, "/api/notify-channels/zalo");
+        saveTrio.Content = JsonContent.Create(new
+        {
+            secret = "", targetId = "998877",
+            refreshToken = "zalo-refresh-khac-6666", appId = "1234567890",
+            appSecret = "zalo-app-secret-5555"
+        });
+        string trioBody = await (await _client.SendAsync(saveTrio)).Content.ReadAsStringAsync();
+        Assert.Contains("••••9999", trioBody); // renewed access token hint
     }
 
     [Fact]

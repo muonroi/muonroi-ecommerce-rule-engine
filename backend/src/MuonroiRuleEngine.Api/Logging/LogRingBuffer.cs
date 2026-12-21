@@ -48,6 +48,8 @@ public sealed class LogRingBuffer(int capacity = 500)
             query = query.Where(e =>
                 e.Message.Contains(search, StringComparison.OrdinalIgnoreCase) ||
                 e.Category.Contains(search, StringComparison.OrdinalIgnoreCase) ||
+                e.Level.Contains(search, StringComparison.OrdinalIgnoreCase) ||
+                e.Properties.Keys.Any(k => k.Contains(search, StringComparison.OrdinalIgnoreCase)) ||
                 e.Properties.Values.Any(v => v.Contains(search, StringComparison.OrdinalIgnoreCase)));
         return query.Take(Math.Clamp(take, 1, capacity)).ToList();
     }

@@ -141,6 +141,13 @@ public static class SeedData
                 "CreatedAt" {dt} NOT NULL, "UpdatedAt" {dt} NOT NULL);
             CREATE UNIQUE INDEX IF NOT EXISTS "IX_Subscriptions_TenantId"
                 ON "Subscriptions" ("TenantId");
+            CREATE TABLE IF NOT EXISTS "TenantApiKeys" (
+                {id}, "TenantId" TEXT NOT NULL, "Name" TEXT NOT NULL,
+                "Prefix" TEXT NOT NULL, "KeyHash" TEXT NOT NULL,
+                "CreatedByEmail" TEXT NOT NULL, "CreatedAt" {dt} NOT NULL,
+                "RevokedAt" {dt} NULL);
+            CREATE INDEX IF NOT EXISTS "IX_TenantApiKeys_TenantId"
+                ON "TenantApiKeys" ("TenantId");
             CREATE TABLE IF NOT EXISTS "BillingInvoices" (
                 {id}, "TenantId" TEXT NOT NULL, "Plan" TEXT NOT NULL,
                 "Amount" {money} NOT NULL, "Currency" TEXT NOT NULL,

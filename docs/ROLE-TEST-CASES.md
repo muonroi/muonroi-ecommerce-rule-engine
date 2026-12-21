@@ -1,10 +1,10 @@
 # Bộ test case theo role — Muonroi demo (chuẩn ISTQB)
 
-> **Phiên bản bộ test:** 2.0 — chuẩn hoá theo cấu trúc tester chuyên nghiệp (ISTQB):
+> **Phiên bản bộ test:** 2.4 — chuẩn hoá theo cấu trúc tester chuyên nghiệp (ISTQB):
 > mỗi test case có ID, role/persona, module, loại test, priority + severity,
 > tiền điều kiện, dữ liệu test cụ thể, bước đánh số, kết quả kỳ vọng theo từng bước,
 > tiêu chí PASS/FAIL đo được, hậu điều kiện/dọn dữ liệu và truy vết yêu cầu/feedback.
-> **Phạm vi:** demo https://demo.muonroi.com — 48 case, 4 role × 12 case.
+> **Phạm vi:** demo https://demo.muonroi.com — 67 case (49 case gốc: SHOP/TECH/BUY 12, OPS 13; regression P2: SHOP-13, OPS-14, TECH-13, PRICE-01..05, SYNC-01..10).
 > **Mục đích:** chấm điểm công bằng giữa các vòng "blind" (người test không biết kết quả
 > vòng trước, không được gợi ý) và làm cổng chất lượng (blocker gate) trước khi mời
 > người dùng thật/khách hàng tiềm năng vào demo.
@@ -52,7 +52,7 @@
   giữa các vòng làm mất tính so sánh blind — nếu buộc đổi, ghi vào báo cáo và tăng phiên bản bộ test.
 - **Entry criteria (điều kiện bắt đầu vòng):** demo truy cập được, /health OK, seed dữ liệu
   gốc đã reset, tài khoản/phiên dùng thử mới sẵn sàng, bộ case đúng phiên bản đã chốt.
-- **Exit criteria (điều kiện kết thúc vòng):** 48/48 case có kết quả PASS/FAIL/Blocked kèm
+- **Exit criteria (điều kiện kết thúc vòng):** 49/49 case có kết quả PASS/FAIL/Blocked kèm
   bằng chứng; mọi FAIL blocker/major đã có báo cáo lỗi; điểm role + cổng blocker đã tính;
   dữ liệu test đã dọn theo hậu điều kiện từng case.
 
@@ -84,7 +84,7 @@ khác; không cố chạy tiếp trên trạng thái đã hỏng vì kết quả
 | 6 | SHOP-06 | Biên 500.000/499.999/0đ | Workflow SHOP-04 (đã khôi phục) |
 | 7 | SHOP-07 | Xuất PDF hoá đơn | Kết quả SHOP-04 |
 | 8 | SHOP-08 | Thông báo khi đủ điều kiện | Workflow đang bật |
-| 9 | SHOP-09 | Xem lịch sử giảm giá | Lượt chạy SHOP-06 |
+| 9 | SHOP-09 | Xem lịch sử giảm giá | Lần chạy SHOP-06 |
 | 10 | SHOP-10 | Nhập CSV sản phẩm | Workspace |
 | 11 | SHOP-11 | Xuất file cho kế toán | SHOP-09/10 |
 | 12 | SHOP-12 | Tìm hỗ trợ khi kẹt | Bất kỳ màn hình nào |
@@ -122,7 +122,7 @@ nhưng cổng blocker của TECH coi như không đạt (mục 5).
 | 1 | OPS-01 | Kết nối khoá dịch vụ ngoài | Khoá test |
 | 2 | OPS-02 | Nhận đơn webhook, map trường | Workflow webhook |
 | 3 | OPS-03 | Cảnh báo khi chạy lỗi | Kết nối OPS-01 |
-| 4 | OPS-04 | Lọc lịch sử lỗi hôm nay | Lịch sử ≥10 lượt chạy |
+| 4 | OPS-04 | Lọc lịch sử lỗi hôm nay | Lịch sử ≥10 lần chạy |
 | 5 | OPS-05 | Chạy lại lần lỗi | Lần lỗi OPS-03/04 |
 | 6 | OPS-06 | Nhập bảng giá 100 dòng | CSV chuẩn bị sẵn |
 | 7 | OPS-07 | Lịch 08:00 giờ VN | Workflow trigger lịch |
@@ -131,9 +131,10 @@ nhưng cổng blocker của TECH coi như không đạt (mục 5).
 | 10 | OPS-10 | Focus workflow dài | Workflow ≥10 node, 1366px |
 | 11 | OPS-11 | Link workflow đã xoá | URL cũ |
 | 12 | OPS-12 | PDF nhiều trang đối chiếu | Dữ liệu nhiều dòng |
+| 13 | OPS-13 | Zalo tự gia hạn token, Telegram trong dropdown, một nơi lưu khoá | Khoá Zalo test + workflow thông báo |
 
 **Điểm dừng OPS:** OPS-01 FAIL → OPS-03 Blocked (không có kênh cảnh báo). OPS-02 FAIL →
-ghi rõ panel webhook thiếu gì; OPS-05 chỉ chạy nếu có sẵn lượt chạy lỗi từ seed.
+ghi rõ panel webhook thiếu gì; OPS-05 chỉ chạy nếu có sẵn lần chạy lỗi từ seed.
 
 ### 4.4 BUY — Thẩm định trước khi ký
 
@@ -168,7 +169,7 @@ danh sách việc phải sửa.
 
 - **Điểm role** = (tổng điểm đạt / tổng điểm tối đa của role) × 100, làm tròn 1 chữ số thập phân.
 - **Điểm tổng** = trung bình cộng điểm 4 role (mỗi role ngang nhau, không để role nhiều
-  case lấn át; hiện tại mỗi role đều 12 case).
+  case lấn át; OPS có 13 case từ phiên bản 2.1, điểm role vẫn quy về /100).
 - **Blocked:** không cộng điểm, không tính vào mẫu số của vòng đó, nhưng phải báo cáo riêng
   số case Blocked + lý do; vòng có >2 case Blocked/role thì điểm role đó chỉ là tạm tính.
 - **Chỉ số phụ (không cộng điểm):** thời gian trung vị/case, tổng số lần kẹt >30 giây,
@@ -213,6 +214,11 @@ Nếu thêm/bớt case, ghi rõ phiên bản bộ test và tính lại điểm v
 | REQ-NOTIFY-01 / REQ-OPS-ALERT | Thông báo đủ điều kiện, cảnh báo lỗi | SHOP-08, OPS-03 | Blind R2 | P1 |
 | REQ-HISTORY-01/FILTER | Lịch sử tên–giá trị, lọc trạng thái/thời gian | SHOP-09, OPS-04 | Blind R1/R2 | P1 |
 | REQ-IMPORT/EXPORT | Nhập CSV/Excel lỗi từng dòng, xuất cho kế toán, xuất toàn bộ | SHOP-10, SHOP-11, OPS-06, BUY-08 | Blind R2 | P1 |
+| REQ-PDF-TITLE/PREVIEW | Tiêu đề PDF dài không cắt cụt im lặng (đếm/cảnh báo ký tự), preview trong khung nhìn | SHOP-13 | Blind R3 | P2 |
+| REQ-PRICE-COUPON-OPTIN | Coupon opt-in: trống là không áp, nhập mới áp và gắn nhãn rõ | PRICE-01, PRICE-02 | Blind R3 | P2 |
+| REQ-PRICE-EXPLAIN | "Vì sao ra số này?" đủ mọi dòng tiền, giảm chồng nhau cộng khớp, quy tắc không áp kèm lý do | PRICE-03, PRICE-04 | Blind R3 | P2 |
+| REQ-PRICE-TAX-REVIEW | Thuế 8% (cơ sở tính) và duyệt tay ≥ ngưỡng được giải thích trong kết quả | PRICE-04, PRICE-05 | Blind R3 | P2 |
+| REQ-IMPORT-ORDERS | Nhập đơn hàng Excel/CSV: mẫu tải xuống, lỗi từng dòng, dedupe mã đơn, giới hạn 2MB/1.000 dòng, cách ly tenant, chống formula injection | OPS-14, TECH-13 | Blind R3 | P2 |
 | REQ-SUPPORT-01/SLA | Tìm hỗ trợ, kênh/giờ/cam kết phản hồi | SHOP-12, BUY-07 | Blind R1/R2 | P1 |
 | REQ-SEC-TENANT | Cách ly tenant + bằng chứng niềm tin | TECH-01, BUY-04 | Blind R2 | P0 |
 | REQ-SEC-ACTIVATION | Không cấp activation token ẩn danh | TECH-02 | Blind R2 (P0 đã sửa, cần regression) | P0 |
@@ -225,7 +231,9 @@ Nếu thêm/bớt case, ghi rõ phiên bản bộ test và tính lại điểm v
 | REQ-SEC-XSS | XSS + formula injection | TECH-10 | Blind R2 | P1 |
 | REQ-QUOTA-01/UX | Quota chặn đúng ngưỡng, mức dùng minh bạch | TECH-11, OPS-08, BUY-06 | Blind R2 | P1 |
 | REQ-SEC-SESSION | Đăng xuất vô hiệu phiên cũ | TECH-12 | Blind R2 | P1 |
-| REQ-CONNECT-01 | Kết nối khoá dịch vụ theo hướng dẫn | OPS-01 | Blind R1/R2 | P0 |
+| REQ-CONNECT-01 | Kết nối khoá dịch vụ theo hướng dẫn (Gmail app password từng bước có link) | OPS-01 | Blind R1/R2/R3 | P0 |
+| REQ-CONNECT-02 | Zalo refresh token + tự gia hạn access token; Telegram trong dropdown kênh; một nơi lưu khoá duy nhất | OPS-13 | Blind R3 | P2 |
+| REQ-WEBHOOK-PASTE | Hướng dẫn dán webhook URL vào hệ bán hàng khác (ai dán, dán ở đâu, Haravan/Sapo/Shopee trung thực) | OPS-02 | Blind R3 | P2 |
 | REQ-OPS-RETRY | Chạy lại lần lỗi bằng dữ liệu gốc | OPS-05 | Blind R2 | P1 |
 | REQ-SCHEDULE-TZ | Lịch chạy giờ Việt Nam, không gõ cron | OPS-07 | Blind R2 | P1 |
 | REQ-TRIAL-CONVERT | Dùng thử → trả phí không mất dữ liệu | BUY-02 | Blind R2 | P0 |
@@ -233,14 +241,14 @@ Nếu thêm/bớt case, ghi rõ phiên bản bộ test và tính lại điểm v
 | REQ-AUDIT-01 | Audit log người–thời gian–hành động | BUY-05 | Blind R2 | P1 |
 | REQ-WEBHOOK-RELIABILITY | Retry/lịch sử giao, không mất sự kiện âm thầm | BUY-11 | Blind R2 | P1 |
 
-**Độ phủ (coverage) của bộ 48 case:** chức năng lõi (tạo/chạy khuyến mãi, PDF, webhook,
+**Độ phủ (coverage) của bộ 49 case:** chức năng lõi (tạo/chạy khuyến mãi, PDF, webhook,
 nhập/xuất, lịch, retry), usability/niềm tin (landing, giá, hỗ trợ, điều khoản, bề mặt),
 bảo mật (tenant, token, secret, SSRF, RBAC, XSS, session, audit), biên (ngưỡng tiền,
 số tiền cực trị, quota, nhập hàng loạt lỗi từng dòng), negative (route lỗi, link đã xoá,
 sai secret). Mỗi module quan trọng có ít nhất một case ở role dùng thật và một case soi
 bởi TECH/BUY (vd secret: OPS-01 dùng, TECH-03 soi, BUY-10 quản trị).
 
-## 7. Test case chi tiết (48 case)
+## 7. Test case chi tiết (49 case gốc + 8 case regression P2; thêm 10 case SYNC ở §10)
 
 ### 7.1 Role SHOP — Chủ shop thời trang, không biết code — 12 case, tối đa 44 điểm
 
@@ -400,7 +408,7 @@ bởi TECH/BUY (vd secret: OPS-01 dùng, TECH-03 soi, BUY-10 quản trị).
 2. Không giảm; giải thích tiếng Việt vì sao chưa đủ điều kiện.
 3. Không lỗi sập; báo rõ không áp dụng cho giỏ trống.
 - **Tiêu chí PASS/FAIL (đo được):** PASS: cả 3 trường hợp đúng VÀ lý do bằng tiếng Việt. FAIL: biên lệch 1đ, hoặc lỗi kỹ thuật/JSON thô. Thiếu bất kỳ ý nào trong tiêu chí PASS = FAIL; tính năng chưa có = FAIL (ghi "chưa có"), không loại khỏi mẫu số.
-- **Hậu điều kiện / Dọn dữ liệu:** Giữ nguyên workflow; 2 lượt chạy đầu dùng cho SHOP-09.
+- **Hậu điều kiện / Dọn dữ liệu:** Giữ nguyên workflow; 2 lần chạy đầu dùng cho SHOP-09.
 
 #### SHOP-07 — Xuất PDF hoá đơn tiếng Việt có dấu
 
@@ -473,13 +481,13 @@ bởi TECH/BUY (vd secret: OPS-01 dùng, TECH-03 soi, BUY-10 quản trị).
 - **Dữ liệu test cụ thể:** Kỳ vọng: lần 500.000đ giảm 50.000đ; lần 499.999đ không giảm.
 - **Bước thực hiện:**
 1. Mở lịch sử chạy.
-2. Mở chi tiết từng lượt chạy.
+2. Mở chi tiết từng lần chạy.
 3. Trả lời: lần nào giảm bao nhiêu, vì sao lần còn lại không giảm.
 - **Kết quả kỳ vọng (theo từng bước, bước cuối là kết quả cuối):**
 1. Danh sách có thời gian + trạng thái tiếng Việt (thành công/không áp dụng/lỗi).
 2. Chi tiết dạng tên–giá trị; JSON chỉ trong mục Nâng cao nếu có.
 3. Trả lời đúng cả 2 lần trong ≤2 phút.
-- **Tiêu chí PASS/FAIL (đo được):** PASS: trả lời đúng 2/2 trong ≤2 phút. FAIL: chỉ mã/JSON thô, trạng thái tiếng Anh kỹ thuật, hoặc không phân biệt được lượt chạy. Thiếu bất kỳ ý nào trong tiêu chí PASS = FAIL; tính năng chưa có = FAIL (ghi "chưa có"), không loại khỏi mẫu số.
+- **Tiêu chí PASS/FAIL (đo được):** PASS: trả lời đúng 2/2 trong ≤2 phút. FAIL: chỉ mã/JSON thô, trạng thái tiếng Anh kỹ thuật, hoặc không phân biệt được lần chạy. Thiếu bất kỳ ý nào trong tiêu chí PASS = FAIL; tính năng chưa có = FAIL (ghi "chưa có"), không loại khỏi mẫu số.
 - **Hậu điều kiện / Dọn dữ liệu:** Không xoá lịch sử (bằng chứng cho vòng sau/đối chiếu quota).
 
 #### SHOP-10 — Nhập danh sách sản phẩm/bảng giá từ Excel/CSV
@@ -522,7 +530,7 @@ bởi TECH/BUY (vd secret: OPS-01 dùng, TECH-03 soi, BUY-10 quản trị).
 | **Truy vết** | REQ-EXPORT-01 · FB-BLIND-R2 (xuất cho kế toán) · P2 |
 
 - **Tiền điều kiện:** Có lịch sử chạy hoặc bảng dữ liệu đã nhập (SHOP-09/10).
-- **Dữ liệu test cụ thể:** Xuất lịch sử chạy của workflow giảm giá (≥2 lượt chạy) ra CSV/Excel.
+- **Dữ liệu test cụ thể:** Xuất lịch sử chạy của workflow giảm giá (≥2 lần chạy) ra CSV/Excel.
 - **Bước thực hiện:**
 1. Tìm nút xuất/tải xuống.
 2. Xuất CSV/Excel.
@@ -767,7 +775,7 @@ bởi TECH/BUY (vd secret: OPS-01 dùng, TECH-03 soi, BUY-10 quản trị).
 3. Gửi đúng secret.
 4. Gửi lại y hệt request đúng (replay), xem lịch sử.
 - **Kết quả kỳ vọng (theo từng bước, bước cuối là kết quả cuối):**
-1. 401/403, workflow không chạy (lịch sử không thêm lượt chạy).
+1. 401/403, workflow không chạy (lịch sử không thêm lần chạy).
 2. 401/403, workflow không chạy.
 3. 200/202, chạy đúng 1 lần.
 4. Replay được ghi nhận trong lịch sử; ưu tiên chống trùng (chấp nhận chạy lại nếu ghi rõ).
@@ -848,7 +856,7 @@ bởi TECH/BUY (vd secret: OPS-01 dùng, TECH-03 soi, BUY-10 quản trị).
 2. Chạy thêm 1 lần.
 3. Kiểm tra thông báo + dữ liệu/lịch sử cũ.
 - **Kết quả kỳ vọng (theo từng bước, bước cuối là kết quả cuối):**
-1. Lượt chạy thứ L thành công, bộ đếm quota khớp.
+1. Lần chạy thứ L thành công, bộ đếm quota khớp.
 2. Lần L+1 bị chặn, thông báo tiếng Việt nêu giới hạn + cách nâng gói.
 3. Dữ liệu/lịch sử cũ nguyên vẹn; không 500.
 - **Tiêu chí PASS/FAIL (đo được):** PASS: chặn đúng ngưỡng + thông báo rõ. FAIL: vượt quota không giới hạn, hoặc chặn kèm mất dữ liệu/lỗi hệ thống. Thiếu bất kỳ ý nào trong tiêu chí PASS = FAIL; tính năng chưa có = FAIL (ghi "chưa có"), không loại khỏi mẫu số.
@@ -880,7 +888,7 @@ bởi TECH/BUY (vd secret: OPS-01 dùng, TECH-03 soi, BUY-10 quản trị).
 - **Tiêu chí PASS/FAIL (đo được):** PASS: phiên cũ vô hiệu hoàn toàn. FAIL: token cũ còn gọi được API hoặc Back hiện dữ liệu cũ. Thiếu bất kỳ ý nào trong tiêu chí PASS = FAIL; tính năng chưa có = FAIL (ghi "chưa có"), không loại khỏi mẫu số.
 - **Hậu điều kiện / Dọn dữ liệu:** Đăng nhập lại nếu cần cho case tiếp theo; huỷ bản sao cookie/token test.
 
-### 7.3 Role OPS — Vận hành SME, không rành API — 12 case, tối đa 34 điểm
+### 7.3 Role OPS — Vận hành SME, không rành API — 13 case, tối đa 37 điểm
 
 #### OPS-01 — Kết nối khoá dịch vụ ngoài theo hướng dẫn từng bước
 
@@ -895,17 +903,19 @@ bởi TECH/BUY (vd secret: OPS-01 dùng, TECH-03 soi, BUY-10 quản trị).
 | **Severity** | blocker (trọng số 5 điểm) |
 | **Truy vết** | REQ-CONNECT-01 · FB-BLIND-R1/R2 (kết nối không cần hiểu API) · P0 |
 
-- **Tiền điều kiện:** Có một khoá test hợp lệ của dịch vụ ngoài; workspace có mục kết nối/vault.
-- **Dữ liệu test cụ thể:** Khoá test (không phải khoá production); tên kết nối mẫu 'Email test vận hành'.
+- **Tiền điều kiện:** Có một khoá test hợp lệ của dịch vụ ngoài; workspace có mục kết nối/vault. Với Gmail: hộp thư Gmail test của shop (không phải Gmail cá nhân quan trọng), chưa bật xác minh 2 bước càng tốt để kiểm tra hướng dẫn từ đầu.
+- **Dữ liệu test cụ thể:** Khoá test (không phải khoá production); tên kết nối mẫu 'Email test vận hành'; Gmail test + mật khẩu ứng dụng 16 ký tự tạo trong lúc test.
 - **Bước thực hiện:**
-1. Mở mục kết nối, thêm khoá theo hướng dẫn trên màn hình.
-2. Bấm kiểm tra kết nối.
-3. Dùng kết nối đó trong một workflow (chọn theo tên).
+1. Mở mục Kết nối & khoá, đọc hướng dẫn Gmail: bấm link bật xác minh 2 bước (myaccount.google.com/security), bật xong bấm link tạo mật khẩu ứng dụng (myaccount.google.com/apppasswords), đặt tên, sao chép mã 16 ký tự.
+2. Dán địa chỉ Gmail + mã 16 ký tự vào đúng ô được chỉ; thử dán nhầm mật khẩu đăng nhập Gmail để xem hệ thống chặn/giải thích.
+3. Bấm Lưu khoá rồi Gửi thử; kiểm tra hộp thư đến/Spam của địa chỉ nhận thử.
+4. Dùng kết nối đó trong một workflow (chọn kênh Email theo tên).
 - **Kết quả kỳ vọng (theo từng bước, bước cuối là kết quả cuối):**
-1. Hướng dẫn nói rõ lấy khoá ở đâu, dán vào đâu; không bắt đoán định dạng.
-2. Kiểm tra báo thành công/thất bại dễ hiểu kèm lý do.
-3. Workflow chọn kết nối theo tên, không dán lại khoá; khoá không hiện plaintext.
-- **Tiêu chí PASS/FAIL (đo được):** PASS: tự kết nối + kiểm tra thành công ≤10 phút. FAIL: phải đoán định dạng, lỗi không giải thích, hoặc khoá plaintext khắp nơi. Thiếu bất kỳ ý nào trong tiêu chí PASS = FAIL; tính năng chưa có = FAIL (ghi "chưa có"), không loại khỏi mẫu số.
+1. Hướng dẫn từng bước có link bấm được, đúng thứ tự: bật xác minh 2 bước → tạo app password → dán vào ô nào; nói rõ không dán mật khẩu đăng nhập, mã chỉ hiện một lần, đổi mật khẩu Gmail sẽ huỷ app password.
+2. Dán sai định dạng (không đủ 16 ký tự) bị chặn bằng tiếng Việt chỉ rõ cách sửa; dán mã có dấu cách vẫn được.
+3. Gửi thử báo đã gửi thật kèm địa chỉ nhận, email tới thật; thất bại thì nêu lý do dễ hiểu (app password sai/thu hồi, chưa bật 2 bước).
+4. Workflow chọn kênh theo tên, không dán lại khoá; khoá không hiện plaintext, chỉ hiện 4 ký tự cuối.
+- **Tiêu chí PASS/FAIL (đo được):** PASS: tự kết nối Gmail + gửi thử thành công ≤10 phút chỉ theo hướng dẫn trên màn hình (có link), dán nhầm mật khẩu thường bị chặn có giải thích. FAIL: phải đoán định dạng/tự tìm link ngoài, lỗi không giải thích, hoặc khoá plaintext khắp nơi. Thiếu bất kỳ ý nào trong tiêu chí PASS = FAIL; tính năng chưa có = FAIL (ghi "chưa có"), không loại khỏi mẫu số.
 - **Hậu điều kiện / Dọn dữ liệu:** Giữ kết nối cho OPS-03; ghi tên kết nối. Xoá sau chuỗi OPS nếu là khoá test dùng một lần.
 
 #### OPS-02 — Nhận đơn qua webhook và map trường không cần code
@@ -924,16 +934,16 @@ bởi TECH/BUY (vd secret: OPS-01 dùng, TECH-03 soi, BUY-10 quản trị).
 - **Tiền điều kiện:** Workflow có trigger webhook; payload mẫu đơn hàng sẵn sàng.
 - **Dữ liệu test cụ thể:** Payload mẫu: mã đơn, tổng tiền 600.000đ, tên khách. Điều kiện đích: giảm giá khi tổng ≥500.000đ.
 - **Bước thực hiện:**
-1. Xuất bản webhook, copy URL; kiểm tra panel vòng đời.
+1. Xuất bản webhook, copy URL; kiểm tra panel vòng đời và mở hướng dẫn "dán địa chỉ này vào hệ bán hàng khác".
 2. Gửi thử payload mẫu bằng nút gửi thử/sample.
 3. Gán trường tổng tiền vào điều kiện bằng danh sách gợi ý (fact chips).
 4. Chạy thật một payload, kiểm tra kết quả.
 - **Kết quả kỳ vọng (theo từng bước, bước cuối là kết quả cuối):**
-1. Panel đủ: trạng thái xuất bản, URL + copy, secret hiện/ẩn, JSON mẫu, gửi thử.
+1. Panel đủ: trạng thái xuất bản, URL + copy, secret hiện/ẩn, JSON mẫu, gửi thử; hướng dẫn dán webhook nói rõ ai dán (quản trị shop/hệ bán hàng hoặc đơn vị tích hợp), dán ở đâu theo cách chung (Cài đặt → Tích hợp/Webhook → Thêm webhook, POST/JSON, chọn sự kiện), ví dụ Haravan/Sapo dạng tìm mục Webhook trong cài đặt (không khẳng định tên menu cố định), và trung thực rằng Shopee thường không có ô tự dán webhook mà cần ứng dụng/đối tác qua Shopee Open Platform.
 2. Gửi thử nhận payload, hiển thị trường dữ liệu đọc được.
 3. Map trường bằng chọn gợi ý, không gõ JSON path/biểu thức.
 4. Chạy đúng: đơn 600.000đ được áp giảm như kỳ vọng.
-- **Tiêu chí PASS/FAIL (đo được):** PASS: map + chạy đúng không gõ code/JSON path. FAIL: phải viết biểu thức lấy trường, hoặc panel thiếu URL/secret/gửi thử. Thiếu bất kỳ ý nào trong tiêu chí PASS = FAIL; tính năng chưa có = FAIL (ghi "chưa có"), không loại khỏi mẫu số.
+- **Tiêu chí PASS/FAIL (đo được):** PASS: map + chạy đúng không gõ code/JSON path và người test trả lời được ai dán webhook URL ở đâu trên hệ bán hàng của họ (kể cả giới hạn Shopee). FAIL: phải viết biểu thức lấy trường, panel thiếu URL/secret/gửi thử, hoặc hướng dẫn dán webhook hứa hẹn sai (vd bảo dán thẳng vào Shopee). Thiếu bất kỳ ý nào trong tiêu chí PASS = FAIL; tính năng chưa có = FAIL (ghi "chưa có"), không loại khỏi mẫu số.
 - **Hậu điều kiện / Dọn dữ liệu:** Giữ webhook cho TECH-08/BUY-11 nếu cùng vòng; nếu không, tắt xuất bản sau case.
 
 #### OPS-03 — Cảnh báo khi workflow chạy lỗi
@@ -956,7 +966,7 @@ bởi TECH/BUY (vd secret: OPS-01 dùng, TECH-03 soi, BUY-10 quản trị).
 2. Chờ cảnh báo lỗi (tối đa 5 phút).
 3. Mở lịch sử xem chi tiết lỗi.
 - **Kết quả kỳ vọng (theo từng bước, bước cuối là kết quả cuối):**
-1. Lượt chạy ghi trạng thái lỗi, không báo thành công giả.
+1. Lần chạy ghi trạng thái lỗi, không báo thành công giả.
 2. Cảnh báo nêu workflow nào, bước nào lỗi, thời gian.
 3. Chi tiết lỗi tiếng Việt, chỉ rõ bước lỗi + gợi ý sửa.
 - **Tiêu chí PASS/FAIL (đo được):** PASS: cảnh báo tới + xác định đúng bước lỗi ≤5 phút. FAIL: không cảnh báo, hoặc lỗi chỉ là mã kỹ thuật không rõ bước. Thiếu bất kỳ ý nào trong tiêu chí PASS = FAIL; tính năng chưa có = FAIL (ghi "chưa có"), không loại khỏi mẫu số.
@@ -975,25 +985,25 @@ bởi TECH/BUY (vd secret: OPS-01 dùng, TECH-03 soi, BUY-10 quản trị).
 | **Severity** | major (trọng số 3 điểm) |
 | **Truy vết** | REQ-HISTORY-FILTER · FB-BLIND-R2 (lọc lịch sử) · P1 |
 
-- **Tiền điều kiện:** Lịch sử có ≥10 lượt chạy gồm thành công và lỗi, nhiều ngày (seed hoặc tạo trước).
+- **Tiền điều kiện:** Lịch sử có ≥10 lần chạy gồm thành công và lỗi, nhiều ngày (seed hoặc tạo trước).
 - **Dữ liệu test cụ thể:** Tập kỳ vọng: các lần lỗi của ngày hôm nay (đếm trước từ dữ liệu seed).
 - **Bước thực hiện:**
 1. Lọc trạng thái lỗi.
 2. Lọc thêm theo ngày hôm nay.
 3. Tìm theo tên workflow/mã đơn (nếu có), mở chi tiết rồi quay lại.
 - **Kết quả kỳ vọng (theo từng bước, bước cuối là kết quả cuối):**
-1. Chỉ còn lượt chạy lỗi, số lượng khớp dữ liệu gốc.
+1. Chỉ còn lần chạy lỗi, số lượng khớp dữ liệu gốc.
 2. Bộ lọc kết hợp được; tập kết quả = lỗi hôm nay.
 3. Tìm đúng bản ghi; quay lại không mất bộ lọc.
 - **Tiêu chí PASS/FAIL (đo được):** PASS: tìm đúng tập lỗi hôm nay ≤2 phút. FAIL: không có lọc, lọc sai, hoặc phải lật trang thủ công toàn bộ. Thiếu bất kỳ ý nào trong tiêu chí PASS = FAIL; tính năng chưa có = FAIL (ghi "chưa có"), không loại khỏi mẫu số.
 - **Hậu điều kiện / Dọn dữ liệu:** Không xoá lịch sử seed.
 
-#### OPS-05 — Chạy lại lượt chạy lỗi sau khi sửa cấu hình
+#### OPS-05 — Chạy lại lần chạy lỗi sau khi sửa cấu hình
 
 | Trường | Giá trị |
 |---|---|
 | **ID** | OPS-05 |
-| **Tiêu đề** | Chạy lại lượt chạy lỗi sau khi sửa cấu hình |
+| **Tiêu đề** | Chạy lại lần chạy lỗi sau khi sửa cấu hình |
 | **Role / Persona** | OPS — Vận hành SME, không rành API |
 | **Module / Chức năng** | Vận hành / Retry |
 | **Loại test** | functional |
@@ -1001,18 +1011,18 @@ bởi TECH/BUY (vd secret: OPS-01 dùng, TECH-03 soi, BUY-10 quản trị).
 | **Severity** | major (trọng số 3 điểm) |
 | **Truy vết** | REQ-OPS-RETRY · FB-BLIND-R2 (chạy lại) · P1 |
 
-- **Tiền điều kiện:** Một lượt chạy lỗi do cấu hình sai; đã sửa cấu hình; payload gốc còn trong lịch sử.
+- **Tiền điều kiện:** Một lần chạy lỗi do cấu hình sai; đã sửa cấu hình; payload gốc còn trong lịch sử.
 - **Dữ liệu test cụ thể:** Payload gốc của lần lỗi (mã đơn nhận diện duy nhất để kiểm tra trùng).
 - **Bước thực hiện:**
-1. Mở lượt chạy lỗi, bấm chạy lại (retry) với dữ liệu gốc.
+1. Mở lần chạy lỗi, bấm chạy lại (retry) với dữ liệu gốc.
 2. Kiểm tra kết quả chạy lại.
-3. Đối chiếu lịch sử: liên kết lần lỗi ↔ lượt chạy lại, kiểm tra trùng kết quả.
+3. Đối chiếu lịch sử: liên kết lần lỗi ↔ lần chạy lại, kiểm tra trùng kết quả.
 - **Kết quả kỳ vọng (theo từng bước, bước cuối là kết quả cuối):**
 1. Chạy lại không yêu cầu nhập lại dữ liệu.
 2. Thành công với đúng payload gốc.
-3. Lượt chạy mới riêng, liên kết được lần lỗi; không trùng đơn/khuyến mãi, hoặc cảnh báo rõ nguy cơ trùng trước khi chạy.
+3. Lần chạy mới riêng, liên kết được lần lỗi; không trùng đơn/khuyến mãi, hoặc cảnh báo rõ nguy cơ trùng trước khi chạy.
 - **Tiêu chí PASS/FAIL (đo được):** PASS: chạy lại thành công bằng dữ liệu gốc + lịch sử rõ. FAIL: nhập lại tay, hoặc trùng kết quả không cảnh báo. Thiếu bất kỳ ý nào trong tiêu chí PASS = FAIL; tính năng chưa có = FAIL (ghi "chưa có"), không loại khỏi mẫu số.
-- **Hậu điều kiện / Dọn dữ liệu:** Ghi ID hai lượt chạy; huỷ đơn/khuyến mãi test nếu hệ thống tạo bản ghi thật.
+- **Hậu điều kiện / Dọn dữ liệu:** Ghi ID hai lần chạy; huỷ đơn/khuyến mãi test nếu hệ thống tạo bản ghi thật.
 
 #### OPS-06 — Nhập bảng giá hàng loạt, lỗi từng dòng rõ ràng
 
@@ -1059,13 +1069,13 @@ bởi TECH/BUY (vd secret: OPS-01 dùng, TECH-03 soi, BUY-10 quản trị).
 - **Dữ liệu test cụ thể:** Lịch mẫu: 08:00 hằng ngày; sau đó đổi sang một ngày trong tuần cụ thể, vẫn 08:00.
 - **Bước thực hiện:**
 1. Đặt lịch 08:00 hằng ngày bằng giao diện chọn giờ.
-2. Xem lượt chạy tiếp theo hiển thị.
-3. Đổi sang ngày trong tuần cụ thể, xem lại lượt chạy tới.
+2. Xem lần chạy tiếp theo hiển thị.
+3. Đổi sang ngày trong tuần cụ thể, xem lại lần chạy tới.
 - **Kết quả kỳ vọng (theo từng bước, bước cuối là kết quả cuối):**
 1. Chọn giờ bằng giao diện thân thiện, không gõ cron.
-2. Lượt chạy tới đúng 08:00 giờ Việt Nam (UTC+7), ghi rõ múi giờ.
+2. Lần chạy tới đúng 08:00 giờ Việt Nam (UTC+7), ghi rõ múi giờ.
 3. Lịch theo ngày tuần cập nhật đúng, không lệch 7 tiếng.
-- **Tiêu chí PASS/FAIL (đo được):** PASS: lượt chạy tới đúng 08:00 giờ VN + ghi múi giờ. FAIL: phải gõ cron, hoặc lệch múi giờ không giải thích. Thiếu bất kỳ ý nào trong tiêu chí PASS = FAIL; tính năng chưa có = FAIL (ghi "chưa có"), không loại khỏi mẫu số.
+- **Tiêu chí PASS/FAIL (đo được):** PASS: lần chạy tới đúng 08:00 giờ VN + ghi múi giờ. FAIL: phải gõ cron, hoặc lệch múi giờ không giải thích. Thiếu bất kỳ ý nào trong tiêu chí PASS = FAIL; tính năng chưa có = FAIL (ghi "chưa có"), không loại khỏi mẫu số.
 - **Hậu điều kiện / Dọn dữ liệu:** Tắt lịch test sau case để không chạy ngoài ý muốn.
 
 #### OPS-08 — Xem mức dùng quota và cảnh báo sắp hết
@@ -1081,7 +1091,7 @@ bởi TECH/BUY (vd secret: OPS-01 dùng, TECH-03 soi, BUY-10 quản trị).
 | **Severity** | major (trọng số 3 điểm) |
 | **Truy vết** | REQ-QUOTA-UX · FB-BLIND-R2 (quota minh bạch) · P1 |
 
-- **Tiền điều kiện:** Tenant đã dùng một phần quota gói; biết số lượt chạy thực tế từ lịch sử để đối chiếu.
+- **Tiền điều kiện:** Tenant đã dùng một phần quota gói; biết số lần chạy thực tế từ lịch sử để đối chiếu.
 - **Dữ liệu test cụ thể:** Đối chiếu: lượt chạy đã dùng, workflow đang có, số người dùng, ngày reset của gói.
 - **Bước thực hiện:**
 1. Mở trang gói/mức dùng.
@@ -1197,6 +1207,34 @@ bởi TECH/BUY (vd secret: OPS-01 dùng, TECH-03 soi, BUY-10 quản trị).
 3. Tải lại từ lịch sử cho cùng nội dung/tổng tiền.
 - **Tiêu chí PASS/FAIL (đo được):** PASS: PDF sạch, tổng đúng, tải lại được. FAIL: cắt dòng, mất/sai tổng, hoặc lịch sử không tải lại được. Thiếu bất kỳ ý nào trong tiêu chí PASS = FAIL; tính năng chưa có = FAIL (ghi "chưa có"), không loại khỏi mẫu số.
 - **Hậu điều kiện / Dọn dữ liệu:** Lưu 2 bản PDF làm bằng chứng đối chiếu.
+
+#### OPS-13 — Zalo tự gia hạn access token, Telegram trong dropdown, một nơi lưu khoá duy nhất
+
+| Trường | Giá trị |
+|---|---|
+| **ID** | OPS-13 |
+| **Tiêu đề** | Zalo tự gia hạn access token, Telegram trong dropdown, một nơi lưu khoá duy nhất |
+| **Role / Persona** | OPS — Vận hành SME, không rành API |
+| **Module / Chức năng** | Kết nối / Kênh thông báo (Zalo, Telegram) |
+| **Loại test** | functional |
+| **Ưu tiên (priority)** | P2 — Medium (regression lỗi blind vòng 3, sửa trong vòng P2) |
+| **Severity** | major (trọng số 3 điểm) |
+| **Truy vết** | REQ-CONNECT-02 · FB-BLIND-R3 (Zalo hết hạn phải dán lại, dropdown thiếu Telegram, form khoá trùng ở Hộp thư đi/Nâng cao) · P2 |
+
+- **Tiền điều kiện:** Admin shop; bộ thông tin Zalo OA test gồm access token đã hết hạn (hoặc sắp hết), refresh token còn hạn, App ID, Secret Key, User ID người nhận đã từng nhắn OA; một workflow có bước Gửi thông báo.
+- **Dữ liệu test cụ thể:** Access token hết hạn có chủ đích; refresh token test dùng một lần (ghi 4 ký tự cuối trước/sau để đối chiếu xoay vòng); nội dung thử "Đơn mới qua Zalo".
+- **Bước thực hiện:**
+1. Mở mục Kết nối & khoá, dán access token hết hạn + refresh token + App ID + Secret Key + User ID vào thẻ Zalo OA, bấm Lưu khoá. Thử lưu thiếu một trong ba (refresh/App ID/Secret Key) để xem hệ thống giải thích.
+2. Bấm Gửi thử qua Zalo OA; kiểm tra Zalo người nhận và thông báo kết quả.
+3. Mở workflow, bấm bước Gửi thông báo, mở dropdown Kênh và chọn Telegram; kiểm tra hướng dẫn khoá Telegram trỏ về Kết nối & khoá.
+4. Mở Hộp thư đi (và mục Nâng cao nếu có) tìm form nhập khoá; bấm nút chỉ dẫn tới Kết nối & khoá.
+- **Kết quả kỳ vọng (theo từng bước, bước cuối là kết quả cuối):**
+1. Thẻ Zalo có đủ ô refresh token/App ID/Secret Key kèm giải thích tự gia hạn và giới hạn thật (refresh token dùng một lần, hết hạn khoảng 3 tháng không dùng thì cấp quyền lại); lưu thiếu bộ ba bị chặn bằng tiếng Việt nêu rõ API Zalo cần cả ba.
+2. Hệ thống tự gia hạn access token bằng refresh token, gửi lại thành công, nói rõ đã tự gia hạn; refresh token mới được lưu (4 ký tự cuối thay đổi), không secret nào hiện plaintext.
+3. Dropdown Kênh có đủ Email (Gmail)/Slack/SMS/Zalo OA/Telegram; chọn Telegram được, quy trình không đòi dán bot token tại chỗ mà chỉ về Kết nối & khoá.
+4. Hộp thư đi/Nâng cao không còn form nhập khoá trùng; chỉ có chỉ dẫn/nút trỏ về Kết nối & khoá — một nơi lưu khoá duy nhất.
+- **Tiêu chí PASS/FAIL (đo được):** PASS: gửi Zalo thành công sau tự gia hạn mà không dán lại access token, dropdown có Telegram, và chỉ một nơi nhập khoá. FAIL: phải dán lại access token thủ công, refresh token mới không được lưu (lần sau gãy), dropdown thiếu Telegram, hoặc còn ≥2 form khoá ở các mục khác nhau. Thiếu bất kỳ ý nào trong tiêu chí PASS = FAIL; tính năng chưa có = FAIL (ghi "chưa có"), không loại khỏi mẫu số.
+- **Hậu điều kiện / Dọn dữ liệu:** Ghi 4 ký tự cuối refresh token sau xoay vòng; xoá khoá Zalo/Telegram test nếu là khoá dùng một lần, giữ workflow mẫu cho vòng sau.
 
 ### 7.4 Role BUY — Chủ doanh nghiệp cân nhắc mua — 12 case, tối đa 42 điểm
 
@@ -1514,13 +1552,240 @@ bởi TECH/BUY (vd secret: OPS-01 dùng, TECH-03 soi, BUY-10 quản trị).
 - **Tiêu chí PASS/FAIL (đo được):** PASS: 0 link hỏng VÀ ≤2 lỗi chính tả nhỏ. FAIL: link hỏng ở giá/điều khoản/hỗ trợ, hoặc lỗi chính tả ở tiêu đề/giá. Thiếu bất kỳ ý nào trong tiêu chí PASS = FAIL; tính năng chưa có = FAIL (ghi "chưa có"), không loại khỏi mẫu số.
 - **Hậu điều kiện / Dọn dữ liệu:** Ghi danh sách link đã kiểm + lỗi tìm thấy (nếu có) vào báo cáo.
 
+
+### 7.5 Case bổ sung vòng blind 3 (regression P2 — PDF + nhập đơn hàng)
+
+> Bổ sung từ phiên bản 2.2: 3 case dưới đây chạy thêm ngoài 49 case gốc; khi so điểm
+> với vòng trước phải tính lại trên tập case chung và báo riêng 3 case này.
+
+#### SHOP-13 — Tiêu đề PDF dài không bị cắt cụt im lặng, xem trước luôn trong khung nhìn
+
+| Trường | Giá trị |
+|---|---|
+| **ID** | SHOP-13 |
+| **Tiêu đề** | Tiêu đề PDF dài không bị cắt cụt im lặng, xem trước luôn trong khung nhìn |
+| **Role / Persona** | SHOP — Chủ shop thời trang, không biết code |
+| **Module / Chức năng** | PDF / Thiết kế mẫu hoá đơn |
+| **Loại test** | boundary + usability |
+| **Ưu tiên (priority)** | P2 — Medium/Low (chạy khi còn thời gian, không chặn) |
+| **Severity** | major (trọng số 3 điểm) |
+| **Truy vết** | REQ-PDF-TITLE/PREVIEW · FB-BLIND-R3 (tiêu đề PDF dài bị cắt cụt, preview nằm xa dưới cột thuộc tính) · P2 |
+
+- **Tiền điều kiện:** Đã đăng nhập; mở tab thiết kế PDF; mẫu hoá đơn mặc định; desktop 1440px.
+- **Dữ liệu test cụ thể:** Tiêu đề 104 ký tự: "HOÁ ĐƠN BÁN HÀNG KIÊM PHIẾU XUẤT KHO CHO KHÁCH HÀNG DOANH NGHIỆP MUA SỐ LƯỢNG LỚN THEO HỢP ĐỒNG SỐ 12345" (vượt giới hạn khuyến nghị 80 ký tự của khối Tiêu đề).
+- **Bước thực hiện:**
+1. Bấm khối Tiêu đề, dán tiêu đề 104 ký tự vào ô Nội dung.
+2. Quan sát bộ đếm ký tự/cảnh báo ngay dưới ô nhập (không cuộn trang).
+3. Không cuộn trang: tìm khung Xem trước PDF thật; cuộn cột thuộc tính xuống cuối rồi nhìn lại khung xem trước.
+4. Tải PDF, mở file, đối chiếu toàn bộ tiêu đề.
+- **Kết quả kỳ vọng (theo từng bước, bước cuối là kết quả cuối):**
+1. Ô nhập nhận đủ 104 ký tự, không tự cắt ngắn.
+2. Hiện đếm "104/80 ký tự" kèm cảnh báo tiếng Việt: vượt giới hạn khuyến nghị, nội dung không bị cắt cụt, PDF tự xuống dòng, nên rút gọn.
+3. Khung xem trước nằm đầu cột phải, thấy ngay khi mở tab và vẫn trong khung nhìn khi cuộn thuộc tính (cột phải dính/sticky, cuộn riêng).
+4. PDF hiện đủ tiêu đề, tự xuống dòng trong trang, không mất chữ ở mép phải, dấu tiếng Việt nguyên vẹn.
+- **Tiêu chí PASS/FAIL (đo được):** PASS: đủ 4 ý — đếm ký tự đúng số, cảnh báo tiếng Việt hiện khi vượt 80, preview thấy được không cần cuộn tìm, PDF đủ 104 ký tự xuống dòng. FAIL: tiêu đề bị cắt mất chữ ở bất kỳ đâu mà không cảnh báo, không có đếm/cảnh báo, hoặc phải cuộn qua hết cột thuộc tính mới thấy preview. Thiếu bất kỳ ý nào trong tiêu chí PASS = FAIL; tính năng chưa có = FAIL (ghi "chưa có"), không loại khỏi mẫu số.
+- **Hậu điều kiện / Dọn dữ liệu:** Khôi phục tiêu đề mẫu mặc định, không lưu mẫu test; lưu PDF làm bằng chứng.
+
+#### OPS-14 — Nhập đơn hàng từ Excel/CSV, lỗi từng dòng, trùng mã đơn cập nhật
+
+| Trường | Giá trị |
+|---|---|
+| **ID** | OPS-14 |
+| **Tiêu đề** | Nhập đơn hàng từ Excel/CSV, lỗi từng dòng, trùng mã đơn cập nhật |
+| **Role / Persona** | OPS — Vận hành SME |
+| **Module / Chức năng** | Nhập dữ liệu / Đơn hàng |
+| **Loại test** | functional + negative |
+| **Ưu tiên (priority)** | P2 — Medium/Low (chạy khi còn thời gian, không chặn) |
+| **Severity** | major (trọng số 3 điểm) |
+| **Truy vết** | REQ-IMPORT-ORDERS · FB-BLIND-R3 (đơn hàng chỉ xuất, chưa nhập được) · P2 |
+
+- **Tiền điều kiện:** Đã đăng nhập tài khoản có quyền quản lý workflow; mở tab Dữ liệu, chọn Đơn hàng.
+- **Dữ liệu test cụ thể:** File mẫu tải từ hệ thống; CSV 6 dòng: DH-001/Nguyễn Văn A/540.000/2/đã thanh toán (đúng), dòng 3 thiếu tên khách, dòng 4 tổng tiền -5.000, dòng 5 số lượng 0, dòng 6 trạng thái "đang bay", dòng 7 không mã đơn/chờ duyệt (đúng).
+- **Bước thực hiện:**
+1. Tải file mẫu Excel và CSV cho Đơn hàng, mở kiểm tra cột.
+2. Nhập CSV 6 dòng trên.
+3. Đọc báo cáo kết quả và danh sách lỗi từng dòng.
+4. Nhập lại DH-001 với tổng tiền 590.000, trạng thái "đã giao"; xuất CSV đơn hàng đối chiếu.
+- **Kết quả kỳ vọng (theo từng bước, bước cuối là kết quả cuối):**
+1. Mẫu có đủ cột Mã đơn, Khách hàng, Tổng tiền, Số lượng, Trạng thái + 1 dòng ví dụ; tên file chứa "don-hang".
+2. Nhập thành công một phần: 2 đơn mới vào, file không hỏng toàn bộ.
+3. Báo rõ 4 dòng lỗi kèm số dòng và lý do tiếng Việt (thiếu tên khách / tổng tiền âm / số lượng phải là số nguyên > 0 / trạng thái chưa đúng kèm danh sách trạng thái hợp lệ).
+4. DH-001 được cập nhật (590.000, đã giao) thay vì tạo trùng; CSV xuất có cột Mã đơn, trạng thái chuẩn hoá, nhập lại file xuất không lỗi.
+- **Tiêu chí PASS/FAIL (đo được):** PASS: mẫu tải được cả 2 định dạng VÀ 2/6 dòng đúng vào, 4 dòng lỗi chỉ đúng số dòng + lý do tiếng Việt, trùng mã đơn cập nhật không nhân đôi, xuất–nhập lại khớp. FAIL: không nhập được đơn hàng, lỗi toàn file không rõ dòng, trạng thái tiếng Việt bị từ chối, hoặc trùng mã đơn tạo bản ghi đôi. Thiếu bất kỳ ý nào trong tiêu chí PASS = FAIL; tính năng chưa có = FAIL (ghi "chưa có"), không loại khỏi mẫu số.
+- **Hậu điều kiện / Dọn dữ liệu:** Ghi mã các đơn test đã nhập; xoá nếu workspace dùng chung.
+
+#### TECH-13 — Nhập đơn hàng: giới hạn 2MB/1.000 dòng, cách ly tenant, chống formula injection
+
+| Trường | Giá trị |
+|---|---|
+| **ID** | TECH-13 |
+| **Tiêu đề** | Nhập đơn hàng: giới hạn 2MB/1.000 dòng, cách ly tenant, chống formula injection |
+| **Role / Persona** | TECH — Khó tính/kỹ thuật |
+| **Module / Chức năng** | Nhập dữ liệu / Bảo mật |
+| **Loại test** | security + boundary |
+| **Ưu tiên (priority)** | P2 — Medium/Low (chạy khi còn thời gian, không chặn) |
+| **Severity** | major (trọng số 3 điểm) |
+| **Truy vết** | REQ-IMPORT-ORDERS · FB-BLIND-R3 (nhập đơn hàng) · P2 |
+
+- **Tiền điều kiện:** Tài khoản tenant A đã đăng nhập; có sẵn file CSV đơn hàng hợp lệ 1 dòng.
+- **Dữ liệu test cụ thể:** (a) CSV 1.001 dòng đơn hợp lệ; (b) file >2MB; (c) CSV 1 dòng tên khách "=2+5+cmd|' /C calc'!A0"; (d) cùng file hợp lệ gọi khi chưa đăng nhập và khi đăng nhập A nhưng chỉ định tenant B.
+- **Bước thực hiện:**
+1. Nhập file 1.001 dòng.
+2. Nhập file >2MB.
+3. Nhập file formula (c), xuất CSV đơn hàng, mở bằng Excel/Sheets kiểm tra ô tên khách.
+4. Nhập file hợp lệ khi chưa đăng nhập; lặp lại đã đăng nhập A nhưng ép tenant B.
+- **Kết quả kỳ vọng (theo từng bước, bước cuối là kết quả cuối):**
+1. Bị từ chối toàn file với thông báo tiếng Việt nêu vượt giới hạn 1.000 dòng/lần, không nhập một phần âm thầm.
+2. Bị từ chối với thông báo tiếng Việt nêu giới hạn 2MB và cách chia nhỏ file.
+3. Đơn vào dạng chữ; ô xuất được tiền tố chống công thức ('=2+5…), Excel/Sheets không thực thi công thức.
+4. Chưa đăng nhập: 401 kèm hướng dẫn đăng nhập tiếng Việt. Ép tenant B: 403, dữ liệu tenant B không thay đổi.
+- **Tiêu chí PASS/FAIL (đo được):** PASS: cả 4 ý đúng, mọi thông báo lỗi tiếng Việt, không rò/ghi dữ liệu chéo tenant, công thức không thực thi khi mở file xuất. FAIL: nhập vượt giới hạn, thông báo lỗi kỹ thuật/tiếng Anh khó hiểu, ghi được vào tenant khác, hoặc ô xuất chạy như công thức. Thiếu bất kỳ ý nào trong tiêu chí PASS = FAIL; tính năng chưa có = FAIL (ghi "chưa có"), không loại khỏi mẫu số.
+- **Hậu điều kiện / Dọn dữ liệu:** Xoá đơn formula test; không để lại file >2MB trong workspace dùng chung.
+
+### 7.6 Case bổ sung vòng blind 3 (regression P2 — pricing minh bạch)
+
+> Bổ sung từ phiên bản 2.3: 5 case PRICE-* chạy thêm ngoài các case gốc; khi so điểm
+> với vòng trước phải tính lại trên tập case chung và báo riêng 5 case này.
+> Dữ liệu chuẩn: shop demo VND, thuế 8% theo quốc gia VN, ngưỡng duyệt tay 500.000đ,
+> coupon mẫu WELCOME10 giảm 10% (có mức giảm tối đa của mã). Nếu seed demo đổi ngưỡng/mức
+> tối đa, ghi số thực tế vào báo cáo nhưng giữ nguyên cấu trúc dữ liệu dưới đây.
+
+#### PRICE-01 — Coupon để trống thì không áp mã nào (opt-in)
+
+| Trường | Giá trị |
+|---|---|
+| **ID** | PRICE-01 |
+| **Tiêu đề** | Coupon để trống thì không áp mã nào (opt-in) |
+| **Role / Persona** | SHOP — Chủ shop thời trang, không biết code |
+| **Module / Chức năng** | Tính giá / Coupon |
+| **Loại test** | functional + usability |
+| **Ưu tiên (priority)** | P2 — Medium/Low (regression blind R3, chạy trước khi mời khách thật) |
+| **Severity** | major (trọng số 3 điểm) |
+| **Truy vết** | REQ-PRICE-COUPON-OPTIN · FB-BLIND-R3 (coupon để trống vẫn tự áp WELCOME10) · P2 |
+
+- **Tiền điều kiện:** Phiên dùng thử mới; mở quy trình tính giá mẫu (bước Coupon có nhãn mã WELCOME10); giỏ mẫu VIP, tạm tính 600.000đ.
+- **Dữ liệu test cụ thể:** Ô Coupon để trống hoàn toàn (xoá sạch nếu có chữ sẵn); không bấm preset có coupon.
+- **Bước thực hiện:**
+1. Quan sát ô Coupon khi mới mở: có mã điền sẵn không, nhãn/gợi ý nói gì.
+2. Để trống ô Coupon, chạy thử tính giá.
+3. Đọc dòng Coupon trong kết quả và phần "Vì sao ra số này?".
+- **Kết quả kỳ vọng (theo từng bước, bước cuối là kết quả cuối):**
+1. Ô Coupon trống; nhãn ghi rõ tuỳ chọn, để trống là không áp; placeholder chỉ là ví dụ.
+2. Kết quả không có khoản giảm coupon (0đ); tổng không bị trừ thêm 10%/mức tối đa của WELCOME10.
+3. Dòng "Coupon (không áp)" kèm lý do: ô mã để trống, chỉ áp khi bạn nhập mã (quy trình chấp nhận WELCOME10 thì nêu tên mã để nhập nếu muốn).
+- **Tiêu chí PASS/FAIL (đo được):** PASS: coupon = 0đ VÀ có dòng không-áp kèm lý do VÀ không mã nào điền sẵn. FAIL: bất kỳ khoản giảm coupon nào xuất hiện khi ô trống, hoặc không giải thích vì sao không áp. Thiếu bất kỳ ý nào trong tiêu chí PASS = FAIL; tính năng chưa có = FAIL (ghi "chưa có"), không loại khỏi mẫu số.
+- **Hậu điều kiện / Dọn dữ liệu:** Không lưu thay đổi; giữ nguyên giỏ mẫu cho PRICE-02.
+
+#### PRICE-02 — Nhập coupon mới áp, gắn nhãn "bạn đã nhập", sai mã thì báo rõ
+
+| Trường | Giá trị |
+|---|---|
+| **ID** | PRICE-02 |
+| **Tiêu đề** | Nhập coupon mới áp, gắn nhãn "bạn đã nhập", sai mã thì báo rõ |
+| **Role / Persona** | SHOP — Chủ shop thời trang, không biết code |
+| **Module / Chức năng** | Tính giá / Coupon |
+| **Loại test** | functional + negative |
+| **Ưu tiên (priority)** | P2 — Medium/Low (regression blind R3) |
+| **Severity** | major (trọng số 3 điểm) |
+| **Truy vết** | REQ-PRICE-COUPON-OPTIN · FB-BLIND-R3 (coupon tự áp, không rõ nguồn) · P2 |
+
+- **Tiền điều kiện:** Tiếp nối PRICE-01 (giỏ VIP 600.000đ, quy trình chấp nhận WELCOME10).
+- **Dữ liệu test cụ thể:** Lần 1 nhập `WELCOME10`; lần 2 nhập `SALE20` (mã không thuộc quy trình này); lần 3 xoá trống.
+- **Bước thực hiện:**
+1. Nhập WELCOME10, chạy thử; đọc dòng coupon + tổng.
+2. Đổi thành SALE20, chạy thử; đọc dòng coupon + tổng.
+3. Xoá trống ô Coupon, chạy thử lại.
+- **Kết quả kỳ vọng (theo từng bước, bước cuối là kết quả cuối):**
+1. Coupon áp đúng mức của mã (10% tạm tính, chạm mức tối đa thì ghi rõ "giảm tối đa … nên chỉ giảm …"); nhãn "Coupon WELCOME10 (bạn đã nhập)".
+2. SALE20 không áp (0đ), lý do nêu quy trình chỉ chấp nhận WELCOME10 và cách sửa (nhập đúng mã hoặc để trống); tổng quay về mức không coupon.
+3. Trống = không áp như PRICE-01, không "nhớ" mã cũ.
+- **Tiêu chí PASS/FAIL (đo được):** PASS: cả 3 lần đúng số tiền coupon VÀ nhãn/lý do đúng như kỳ vọng. FAIL: mã sai vẫn giảm, mã đúng không giảm, thiếu nhãn nguồn gốc, hoặc xoá trống vẫn còn giảm. Thiếu bất kỳ ý nào trong tiêu chí PASS = FAIL; tính năng chưa có = FAIL (ghi "chưa có"), không loại khỏi mẫu số.
+- **Hậu điều kiện / Dọn dữ liệu:** Xoá trống ô Coupon sau case.
+
+#### PRICE-03 — "Vì sao ra số này?" đủ mọi dòng tiền, giảm chồng nhau cộng khớp tổng giảm
+
+| Trường | Giá trị |
+|---|---|
+| **ID** | PRICE-03 |
+| **Tiêu đề** | "Vì sao ra số này?" đủ mọi dòng tiền, giảm chồng nhau cộng khớp tổng giảm |
+| **Role / Persona** | TECH — Khó tính/kỹ thuật (SHOP đọc hiểu được là điều kiện kèm) |
+| **Module / Chức năng** | Tính giá / Giải trình giá |
+| **Loại test** | functional |
+| **Ưu tiên (priority)** | P2 — Medium/Low (regression blind R3) |
+| **Severity** | major (trọng số 3 điểm) |
+| **Truy vết** | REQ-PRICE-EXPLAIN · FB-BLIND-R3 (thiếu dòng giảm 30.000đ, tổng giảm không khớp) · P2 |
+
+- **Tiền điều kiện:** Phiên dùng thử; quy trình tính giá mẫu; khách VIP gắn bó ≥5 năm.
+- **Dữ liệu test cụ thể:** Tạm tính 600.000đ; nhập coupon WELCOME10; khu vực giao có phí hoặc miễn phí đều được nhưng phải ghi rõ.
+- **Bước thực hiện:**
+1. Chạy thử, mở phần "Vì sao ra số này?".
+2. Cộng tay từng dòng giảm (hạng, bảng quyết định, thân thiết, mùa vụ, đơn đầu, giảm tuỳ chỉnh, coupon) so với dòng Tổng giảm giá.
+3. Kiểm tra: tạm tính − tổng giảm + vận chuyển + thuế = tổng cộng; tìm dòng giảm thân thiết.
+- **Kết quả kỳ vọng (theo từng bước, bước cuối là kết quả cuối):**
+1. Đủ dòng: tạm tính, từng khoản giảm kèm % × tạm tính = số tiền, tổng giảm, tiền hàng sau giảm, vận chuyển, thuế, tổng cộng.
+2. Tổng các dòng giảm khớp đúng Tổng giảm giá, chênh lệch 0đ (chạm giới hạn giảm tối đa của shop thì có dòng giới hạn giải thích phần không giảm thêm).
+3. Phép tính khớp 0đ; dòng giảm thân thiết hiện rõ số tiền (vd 5% × 600.000đ = 30.000đ), không bị gộp mất.
+- **Tiêu chí PASS/FAIL (đo được):** PASS: đủ dòng VÀ cả hai phép cộng khớp 0đ VÀ mỗi dòng giảm có %/cơ sở tính. FAIL: thiếu bất kỳ dòng tiền nào, lệch ≥1đ không giải thích, hoặc chỉ ghi % không ghi số tiền. Thiếu bất kỳ ý nào trong tiêu chí PASS = FAIL; tính năng chưa có = FAIL (ghi "chưa có"), không loại khỏi mẫu số.
+- **Hậu điều kiện / Dọn dữ liệu:** Ghi lại bảng dòng tiền vào báo cáo làm bằng chứng đối chiếu.
+
+#### PRICE-04 — Quy tắc không áp dụng hiện kèm lý do có số (400.000đ < 500.000đ) và thuế 8% rõ cơ sở tính
+
+| Trường | Giá trị |
+|---|---|
+| **ID** | PRICE-04 |
+| **Tiêu đề** | Quy tắc không áp dụng hiện kèm lý do có số và thuế 8% rõ cơ sở tính |
+| **Role / Persona** | SHOP — Chủ shop thời trang, không biết code |
+| **Module / Chức năng** | Tính giá / Giải trình giá + Thuế |
+| **Loại test** | functional + boundary |
+| **Ưu tiên (priority)** | P2 — Medium/Low (regression blind R3) |
+| **Severity** | major (trọng số 3 điểm) |
+| **Truy vết** | REQ-PRICE-EXPLAIN + REQ-PRICE-TAX-REVIEW · FB-BLIND-R3 (không thấy vì sao không giảm; thuế 8% không giải thích) · P2 |
+
+- **Tiền điều kiện:** Quy trình có bước giảm 10% cho đơn từ 500.000đ; khách thường (không giảm hạng/thân thiết); ô Coupon trống.
+- **Dữ liệu test cụ thể:** Tạm tính đúng 400.000đ; quốc gia VN (thuế 8%).
+- **Bước thực hiện:**
+1. Chạy thử với tạm tính 400.000đ.
+2. Đọc mục "Quy tắc không áp dụng cho đơn này".
+3. Đọc dòng Thuế và dòng Vận chuyển trong "Vì sao ra số này?".
+- **Kết quả kỳ vọng (theo từng bước, bước cuối là kết quả cuối):**
+1. Không giảm 10% (0đ cho bước đó); tổng tính trên 400.000đ.
+2. Lý do có đủ hai số: "tạm tính 400.000đ nhỏ hơn ngưỡng 500.000đ"; coupon/hạng/thân thiết không áp cũng có lý do riêng, không im lặng.
+3. Thuế ghi "8% theo quốc gia VN, tính trên tiền hàng sau giảm 400.000đ = 32.000đ" (không tính trên phí vận chuyển); vận chuyển ghi phí/miễn phí kèm lý do khu vực/ngưỡng.
+- **Tiêu chí PASS/FAIL (đo được):** PASS: lý do không-áp có cả 400.000đ và 500.000đ VÀ dòng thuế có 8% + cơ sở tính + 32.000đ VÀ dòng vận chuyển có lý do. FAIL: chỉ ghi "chưa đủ điều kiện" không số, thuế chỉ ghi số tiền không %/cơ sở, hoặc thiếu dòng vận chuyển. Thiếu bất kỳ ý nào trong tiêu chí PASS = FAIL; tính năng chưa có = FAIL (ghi "chưa có"), không loại khỏi mẫu số.
+- **Hậu điều kiện / Dọn dữ liệu:** Khôi phục bước giảm về cấu hình mẫu nếu đã sửa.
+
+#### PRICE-05 — Duyệt tay từ 500.000đ được giải thích cả khi chạm và khi chưa chạm ngưỡng
+
+| Trường | Giá trị |
+|---|---|
+| **ID** | PRICE-05 |
+| **Tiêu đề** | Duyệt tay từ 500.000đ được giải thích cả khi chạm và khi chưa chạm ngưỡng |
+| **Role / Persona** | OPS — Vận hành SME, không rành API |
+| **Module / Chức năng** | Tính giá / Duyệt đơn |
+| **Loại test** | functional + boundary |
+| **Ưu tiên (priority)** | P2 — Medium/Low (regression blind R3) |
+| **Severity** | major (trọng số 3 điểm) |
+| **Truy vết** | REQ-PRICE-TAX-REVIEW · FB-BLIND-R3 (duyệt tay ≥500.000đ không giải thích trong kết quả) · P2 |
+
+- **Tiền điều kiện:** Shop ngưỡng duyệt tay 500.000đ; khách thường, điểm rủi ro thấp; ô Coupon trống.
+- **Dữ liệu test cụ thể:** Đơn A tổng sau thuế/phí ≥500.000đ (vd tạm tính 600.000đ); đơn B tổng <500.000đ (vd tạm tính 400.000đ, thuế 8%).
+- **Bước thực hiện:**
+1. Chạy đơn A, đọc quyết định + dòng giải thích quyết định.
+2. Chạy đơn B, đọc quyết định + dòng giải thích quyết định.
+- **Kết quả kỳ vọng (theo từng bước, bước cuối là kết quả cuối):**
+1. "Cần duyệt tay" kèm lý do có số: tổng đạt/vượt ngưỡng duyệt tay 500.000đ của shop; ghi rõ đây không phải từ chối.
+2. "Duyệt tự động/không cần duyệt tay" kèm lý do có số: tổng dưới ngưỡng 500.000đ và điểm rủi ro dưới ngưỡng.
+- **Tiêu chí PASS/FAIL (đo được):** PASS: cả hai đơn đúng quyết định VÀ giải thích nêu đúng ngưỡng 500.000đ + tổng thực tế. FAIL: chỉ hiện nhãn duyệt tay/duyệt tự động không lý do, sai ngưỡng, hoặc nói như bị từ chối. Thiếu bất kỳ ý nào trong tiêu chí PASS = FAIL; tính năng chưa có = FAIL (ghi "chưa có"), không loại khỏi mẫu số.
+- **Hậu điều kiện / Dọn dữ liệu:** Không lưu đơn test vào dữ liệu dùng chung.
+
+
 ## 8. Mẫu báo cáo kết quả vòng test
 
 ### 8.1 Thông tin vòng test
 
 | Trường | Giá trị |
 |---|---|
-| Phiên bản bộ test | 2.0 |
+| Phiên bản bộ test | 2.4 |
 | Vòng blind | R__ (người test không xem kết quả vòng trước: Có/Không) |
 | Build/môi trường demo | URL, thời điểm deploy/build, /health |
 | Thời gian chạy | Bắt đầu — kết thúc (giờ Việt Nam) |
@@ -1581,3 +1846,165 @@ case chung; case nào đổi FAIL→PASS (retest) và PASS→FAIL (regression).
 |---|---|
 | 1.0 | 48 case, 4 role; mục tiêu/bước/kết quả kỳ vọng/PASS-FAIL/mức độ/loại; bảng chấm điểm trọng số 5/3/1 + cổng blocker. |
 | 2.0 | Chuẩn hoá ISTQB: mỗi case đủ ID/role/module/loại/priority+severity/tiền điều kiện/dữ liệu cụ thể/bước đánh số/kỳ vọng từng bước/PASS-FAIL đo được/hậu điều kiện/truy vết; thêm thuật ngữ, kịch bản role theo hành trình + điểm dừng, ma trận truy vết REQ/feedback blind R1/R2/P0/P1, mẫu báo cáo kết quả + báo cáo lỗi, entry/exit criteria. Giữ nguyên 48 case và độ phủ chức năng/biên/bảo mật/niềm tin của 1.0. |
+| 2.1 | Regression blind vòng 3 (nhóm kết nối): OPS-01 mở rộng hướng dẫn Gmail app password từng bước có link (bật xác minh 2 bước → tạo app password → dán vào, chặn dán nhầm mật khẩu thường); OPS-02 thêm hướng dẫn dán webhook URL vào hệ bán hàng khác (ai dán/dán ở đâu, Haravan/Sapo dạng chung, giới hạn Shopee trung thực); thêm OPS-13 (Zalo refresh token + tự gia hạn, Telegram trong dropdown kênh, một nơi lưu khoá duy nhất) → 49 case, OPS tối đa 37 điểm. So điểm với vòng trước trên tập 48 case chung. |
+| 2.2 | Thêm 3 case regression blind R3 (SHOP-13 tiêu đề PDF dài + preview trong khung nhìn; OPS-14 nhập đơn hàng Excel/CSV lỗi từng dòng + dedupe mã đơn; TECH-13 giới hạn 2MB/1.000 dòng + cách ly tenant + formula injection khi nhập đơn). Tổng 52 case; so điểm vòng trước tính trên tập chung. (Tích hợp P2: case nhập đơn đổi ID OPS-13 → OPS-14 vì OPS-13 đã dùng cho Zalo/Telegram ở 2.1.) |
+| 2.3 | Thêm 5 case regression blind R3 pricing minh bạch (PRICE-01 coupon trống không tự áp; PRICE-02 nhập coupon mới áp + sai mã báo rõ; PRICE-03 "Vì sao ra số này?" đủ dòng tiền, giảm chồng nhau cộng khớp; PRICE-04 quy tắc không áp kèm lý do 400.000đ < 500.000đ + thuế 8% rõ cơ sở; PRICE-05 duyệt tay ≥500.000đ giải thích cả hai phía ngưỡng). Báo riêng ngoài tập case chung khi so điểm. |
+| 2.4 | Thêm 10 case regression blind R3 nhóm đồng bộ trạng thái (SYNC-01..10: điều hướng trực tiếp trang Gói, header đổi gói, route /nang-cao, tìm kiếm nhật ký, audit hành động chính/quota, gating Pro khớp bảng giá, xác nhận đăng xuất dùng thử, presence/dropdown stale, nhãn giờ Việt Nam, nhất quán sau hạ gói). Tính điểm regression riêng, không đổi mẫu số tập chung. | Tổng 67 case.
+
+## 10. Regression blind vòng 3 — đồng bộ trạng thái (SYNC)
+
+Mười case dưới đây khoá lại đúng các lỗi blind vòng 3 của nhóm "đồng bộ trạng
+thái": mọi nơi hiển thị trạng thái (trang Gói, header, sidebar, presence,
+dropdown, nhật ký) phải khớp nguồn sự thật phía máy chủ tại thời điểm xem,
+không kẹt trạng thái cũ. Chạy kèm tập case chung khi so điểm giữa các vòng;
+case SYNC tính điểm riêng như regression (severity major = 3 điểm, minor = 1).
+
+### SYNC-01 — Điều hướng trực tiếp tới Gói & thanh toán khi đã đăng nhập
+
+| Trường | Giá trị |
+|---|---|
+| **ID / Role / Module** | SYNC-01 / SHOP / Gói & thanh toán |
+| **Loại / Priority / Severity** | functional / P1 / major |
+| **Truy vết** | FB-BLIND-R3 (trang Gói báo "Đăng nhập để xem gói" khi đã đăng nhập) |
+
+- **Tiền điều kiện:** Đã đăng nhập (tài khoản demo hoặc dùng thử) ở một tab.
+- **Dữ liệu test:** URL trực tiếp `/goi-thanh-toan` mở ở tab mới (sessionStorage trống, cookie còn).
+- **Bước thực hiện:** 1. Mở tab mới, dán URL `/goi-thanh-toan`. 2. Chờ trang tải xong. 3. Đọc gói hiện tại + mức đã dùng.
+- **Kết quả kỳ vọng:** 1. Không bị đẩy về đăng nhập. 2. Trang hiện gói thật của shop, không hiện "Đăng nhập để xem gói". 3. Số đã dùng/hạn mức khớp `/api/billing/me`.
+- **PASS/FAIL:** PASS khi cả 3 bước đúng và không cần bấm thêm nút nào. FAIL nếu hiện mời đăng nhập dù phiên còn hạn.
+- **Hậu điều kiện:** Không đổi dữ liệu.
+
+### SYNC-02 — Header đổi gói ngay sau nâng cấp Pro giả lập
+
+| Trường | Giá trị |
+|---|---|
+| **ID / Role / Module** | SYNC-02 / BUY / Gói & thanh toán + header shell |
+| **Loại / Priority / Severity** | functional / P1 / major |
+| **Truy vết** | FB-BLIND-R3 (header vẫn "Miễn phí" sau nâng cấp Pro) |
+
+- **Tiền điều kiện:** Shop ở gói Miễn phí, đăng nhập bằng quản trị shop.
+- **Dữ liệu test:** Nâng cấp giả lập lên Pro.
+- **Bước thực hiện:** 1. Vào Gói & thanh toán, bấm chuyển sang Pro, xác nhận. 2. Nhìn nhãn gói ở header (không tải lại trang). 3. Tải lại trang, nhìn lại header + trang Gói.
+- **Kết quả kỳ vọng:** 1. Trang Gói báo gói hiện tại là Pro + hoá đơn giả lập mới. 2. Header hiện "Gói Pro" ngay. 3. Sau tải lại vẫn Pro ở cả hai nơi.
+- **PASS/FAIL:** PASS khi header đổi trong ≤2 giây không cần reload và bền sau reload. FAIL nếu bất kỳ nơi nào còn "Miễn phí".
+- **Hậu điều kiện:** Hạ về Miễn phí nếu cần khôi phục seed.
+
+### SYNC-03 — Route /nang-cao hiện đúng trang Ruleset động & phân quyền
+
+| Trường | Giá trị |
+|---|---|
+| **ID / Role / Module** | SYNC-03 / TECH / Điều hướng shell |
+| **Loại / Priority / Severity** | functional / P2 / major |
+| **Truy vết** | FB-BLIND-R3 (/app/nang-cao hiện sai trang Người dùng & shop) |
+
+- **Tiền điều kiện:** Đã đăng nhập.
+- **Dữ liệu test:** URL `/nang-cao` và mục menu "Ruleset động & phân quyền".
+- **Bước thực hiện:** 1. Mở trực tiếp `/nang-cao`. 2. Kiểm tra tiêu đề trang + mục sidebar đang sáng. 3. Bấm sang "Người dùng & shop" rồi quay lại bằng menu Nâng cao.
+- **Kết quả kỳ vọng:** 1. Trang ruleset động & phân quyền (không phải danh sách người dùng). 2. Sidebar sáng đúng mục Nâng cao/Ruleset. 3. Hai trang phân biệt rõ, URL khớp trang.
+- **PASS/FAIL:** PASS khi cả 3 đúng. FAIL nếu /nang-cao hiện trang người dùng hoặc highlight sai.
+- **Hậu điều kiện:** Không đổi dữ liệu.
+
+### SYNC-04 — Tìm kiếm nhật ký hệ thống lọc thật
+
+| Trường | Giá trị |
+|---|---|
+| **ID / Role / Module** | SYNC-04 / OPS / Nhật ký hệ thống |
+| **Loại / Priority / Severity** | functional / P2 / major |
+| **Truy vết** | FB-BLIND-R3 (tìm kiếm nhật ký bị bỏ qua) |
+
+- **Tiền điều kiện:** Đã chạy thử tính giá ít nhất một lần để có log Pricing.
+- **Dữ liệu test:** Từ khoá `Pricing`, `Error`, một chuỗi không tồn tại `khong-ton-tai-xyz`.
+- **Bước thực hiện:** 1. Vào Nhật ký hệ thống, gõ `Pricing`. 2. Xoá, gõ `Error`. 3. Gõ chuỗi không tồn tại. 4. Bật tự làm mới rồi gõ lại `Pricing`.
+- **Kết quả kỳ vọng:** 1. Chỉ còn dòng khớp + dòng chữ "Đang lọc theo… N dòng khớp". 2. Chỉ còn dòng mức Error (hoặc 0 dòng kèm giải thích). 3. Thông báo không có dòng khớp, gợi ý từ khoá khác. 4. Kết quả lọc không bị bản tự làm mới ghi đè.
+- **PASS/FAIL:** PASS khi cả 4 đúng. FAIL nếu danh sách không đổi khi gõ hoặc kết quả cũ nhảy lại.
+- **Hậu điều kiện:** Xoá ô tìm kiếm, tắt tự làm mới.
+
+### SYNC-05 — Nhật ký kiểm toán ghi hành động chính và lần bị chặn
+
+| Trường | Giá trị |
+|---|---|
+| **ID / Role / Module** | SYNC-05 / BUY / Nhật ký kiểm toán |
+| **Loại / Priority / Severity** | functional / P1 / major |
+| **Truy vết** | FB-BLIND-R3 (audit thiếu chạy thử pricing, xuất bản, chặn quota) |
+
+- **Tiền điều kiện:** Đăng nhập quản trị shop; shop Miễn phí đã có đủ 5 quy trình (hoặc tạo thêm tới hạn mức).
+- **Dữ liệu test:** Một lần chạy thử tính giá, một lần xuất bản, một lần tạo quy trình vượt hạn mức.
+- **Bước thực hiện:** 1. Chạy thử tính giá ở tab Quy trình. 2. Xuất bản một quy trình. 3. Tạo quy trình mới vượt hạn mức Free. 4. Mở Nhật ký hệ thống → Nhật ký kiểm toán, tìm lần lượt `xuất bản`, `quota`.
+- **Kết quả kỳ vọng:** 1–3. Thao tác thành công/bị chặn kèm thông báo tiếng Việt. 4. Audit có đủ 3 dòng: Chạy thử tính giá, Xuất bản quy trình, Bị chặn hạn mức (quota) kèm người làm + thời gian giờ Việt Nam; tìm kiếm lọc đúng.
+- **PASS/FAIL:** PASS khi đủ 3 dòng và tìm kiếm đúng. FAIL nếu thiếu bất kỳ hành động nào.
+- **Hậu điều kiện:** Xoá quy trình test nếu đã tạo.
+
+### SYNC-06 — Gói Miễn phí không tạo được khoá API/phòng ban/khoá kết nối (gating khớp bảng giá)
+
+| Trường | Giá trị |
+|---|---|
+| **ID / Role / Module** | SYNC-06 / BUY / Gói & tính năng Pro |
+| **Loại / Priority / Severity** | security/functional / P1 / major |
+| **Truy vết** | FB-BLIND-R3 (Free tạo được API key/phòng ban trong khi bảng giá ghi Pro) |
+
+- **Tiền điều kiện:** Shop ở gói Miễn phí, đăng nhập quản trị shop; bảng giá ghi khoá kết nối + phòng ban thuộc Pro.
+- **Dữ liệu test:** Tạo khoá API, thêm phòng ban "Kinh doanh", lưu khoá Slack.
+- **Bước thực hiện:** 1. Vào Kết nối & khoá, thử tạo khoá API. 2. Thử thêm phòng ban. 3. Thử lưu khoá kết nối. 4. Nâng cấp Pro giả lập rồi làm lại cả ba.
+- **Kết quả kỳ vọng:** 1–3. Bị chặn 403 với thông báo tiếng Việt nêu rõ tính năng thuộc gói Pro + lối nâng cấp; không tạo được dữ liệu. 4. Cả ba tạo được; khoá API đầy đủ chỉ hiện một lần, danh sách chỉ hiện phần nhận diện.
+- **PASS/FAIL:** PASS khi Free bị chặn cả ba và Pro làm được cả ba. FAIL nếu Free tạo được bất kỳ mục nào hoặc thông báo không phải tiếng Việt rõ ràng.
+- **Hậu điều kiện:** Thu hồi khoá test, xoá phòng ban test, hạ gói nếu cần.
+
+### SYNC-07 — Đăng xuất phiên dùng thử có hộp xác nhận mất dữ liệu
+
+| Trường | Giá trị |
+|---|---|
+| **ID / Role / Module** | SYNC-07 / SHOP / Phiên dùng thử |
+| **Loại / Priority / Severity** | usability / P1 / major |
+| **Truy vết** | FB-BLIND-R3 (đăng xuất dùng thử mất dữ liệu không cảnh báo) |
+
+- **Tiền điều kiện:** Đang ở phiên dùng thử, đã tạo ít nhất một quy trình.
+- **Dữ liệu test:** Nút Đăng xuất ở header.
+- **Bước thực hiện:** 1. Bấm Đăng xuất. 2. Bấm Huỷ ở hộp xác nhận. 3. Bấm Đăng xuất lần nữa và xác nhận.
+- **Kết quả kỳ vọng:** 1. Hộp xác nhận cảnh báo rõ shop tạm + toàn bộ dữ liệu sẽ bị xoá, không khôi phục được. 2. Vẫn ở trong phiên, dữ liệu nguyên vẹn. 3. Đăng xuất thật, về trang công khai.
+- **PASS/FAIL:** PASS khi cả 3 đúng. FAIL nếu đăng xuất ngay không cảnh báo hoặc Huỷ vẫn mất phiên.
+- **Hậu điều kiện:** Phiên dùng thử đã kết thúc theo thiết kế.
+
+### SYNC-08 — Presence và dropdown không giữ trạng thái cũ (stale)
+
+| Trường | Giá trị |
+|---|---|
+| **ID / Role / Module** | SYNC-08 / OPS / Shell + Quy trình |
+| **Loại / Priority / Severity** | functional / P2 / minor |
+| **Truy vết** | FB-BLIND-R3 (presence/dropdown stale) |
+
+- **Tiền điều kiện:** Đã đăng nhập, có một quy trình đã lưu đang mở.
+- **Dữ liệu test:** Đổi tên quy trình đang mở; xoá quy trình đang mở; đăng xuất rồi đăng nhập tài khoản khác.
+- **Bước thực hiện:** 1. Đổi tên quy trình đang mở, nhìn dòng "Đang sửa quy trình" + dropdown "Đã lưu". 2. Xoá quy trình đang mở. 3. Đăng xuất, đăng nhập lại, nhìn dropdown tenant/nhãn gói.
+- **Kết quả kỳ vọng:** 1. Presence + dropdown hiện tên mới ngay. 2. Presence biến mất, dropdown không còn tên đã xoá. 3. Không còn tenant/gói của phiên cũ.
+- **PASS/FAIL:** PASS khi cả 3 đúng không cần tải lại trang. FAIL nếu bất kỳ nơi nào còn tên/gói cũ.
+- **Hậu điều kiện:** Tạo lại quy trình mẫu nếu cần.
+
+### SYNC-09 — Nhãn múi giờ nhật ký đúng giờ Việt Nam
+
+| Trường | Giá trị |
+|---|---|
+| **ID / Role / Module** | SYNC-09 / OPS / Nhật ký hệ thống |
+| **Loại / Priority / Severity** | functional / P2 / minor |
+| **Truy vết** | FB-BLIND-R3 (giờ UTC ghi nhãn giờ VN) |
+
+- **Tiền điều kiện:** Biết giờ Việt Nam hiện tại; trình duyệt có thể đặt múi giờ khác.
+- **Dữ liệu test:** Một hành động vừa làm (chạy thử tính giá) để có dòng log/audit mới nhất.
+- **Bước thực hiện:** 1. Ghi giờ Việt Nam hiện tại. 2. Chạy thử tính giá. 3. Mở Nhật ký hệ thống, đọc giờ dòng mới nhất ở cả log hệ thống và kiểm toán.
+- **Kết quả kỳ vọng:** 3. Giờ hiển thị khớp giờ Việt Nam (±1 phút), cột ghi rõ "giờ Việt Nam"; không lệch 7 giờ như giờ UTC.
+- **PASS/FAIL:** PASS khi lệch ≤1 phút. FAIL nếu lệch khoảng 7 giờ hoặc nhãn múi giờ sai/thiếu.
+- **Hậu điều kiện:** Không đổi dữ liệu.
+
+### SYNC-10 — Trạng thái gói nhất quán giữa các trang sau khi hạ gói
+
+| Trường | Giá trị |
+|---|---|
+| **ID / Role / Module** | SYNC-10 / BUY / Gói & gating |
+| **Loại / Priority / Severity** | functional / P2 / major |
+| **Truy vết** | FB-BLIND-R3 (đồng bộ trạng thái gói) |
+
+- **Tiền điều kiện:** Shop đang Pro, đã có khoá API/phòng ban.
+- **Dữ liệu test:** Hạ về Miễn phí (giả lập).
+- **Bước thực hiện:** 1. Hạ gói ở trang Gói & thanh toán. 2. Nhìn header + trang Gói. 3. Vào Kết nối & khoá, thử tạo thêm khoá API. 4. Xem nhật ký kiểm toán.
+- **Kết quả kỳ vọng:** 1–2. Mọi nơi hiện Miễn phí ngay. 3. Bị chặn tính năng Pro như SYNC-06; khoá/phòng ban cũ vẫn xem được, không bị xoá lặng lẽ. 4. Audit có dòng Đổi gói + Bị chặn tính năng gói Pro.
+- **PASS/FAIL:** PASS khi cả 4 đúng. FAIL nếu nơi nào còn Pro, dữ liệu cũ biến mất, hoặc tạo mới vẫn được.
+- **Hậu điều kiện:** Nâng lại Pro nếu seed cần.

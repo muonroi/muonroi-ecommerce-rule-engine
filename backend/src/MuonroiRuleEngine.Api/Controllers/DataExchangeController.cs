@@ -52,7 +52,7 @@ internal static class TenantAccess
     }
 }
 
-/// <summary>Excel/CSV import (products/customers), template download, CSV export.</summary>
+/// <summary>Excel/CSV import (products/customers/orders), template download, CSV export.</summary>
 [ApiController]
 [Route("api/data")]
 public sealed class DataExchangeController(
@@ -69,9 +69,9 @@ public sealed class DataExchangeController(
         if (error is not null) return error;
         entity = entity.ToLowerInvariant();
         if (!DataExchangeService.CanImport(entity))
-            return BadRequest(new { error = "Chỉ có file mẫu cho Sản phẩm hoặc Khách hàng." });
+            return BadRequest(new { error = "Chỉ có file mẫu cho Sản phẩm, Khách hàng hoặc Đơn hàng." });
         (string[] headers, string[] sample) = DataExchangeService.Template(entity);
-        string label = entity == "products" ? "san-pham" : "khach-hang";
+        string label = entity switch { "products" => "san-pham", "orders" => "don-hang", _ => "khach-hang" };
         return format.Equals("csv", StringComparison.OrdinalIgnoreCase)
             ? File(TabularData.WriteCsv(headers, [sample]), "text/csv; charset=utf-8",
                 $"mau-nhap-{label}.csv")

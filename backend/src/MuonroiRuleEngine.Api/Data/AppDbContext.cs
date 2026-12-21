@@ -231,6 +231,20 @@ public sealed class OrgUnit
 /// <summary>One subscription per tenant (billing). Plan mirrors Shop.Edition
 /// (Free|Pro|Enterprise); Provider is "simulated" until a real chuyển khoản/VNPay/MoMo adapter
 /// lands behind Muonroi.Billing.Abstractions.IBillingProvider.</summary>
+/// <summary>Tenant API key (Pro plan feature): only the SHA-256 hash is
+/// stored; the raw key is shown exactly once at creation.</summary>
+public sealed class TenantApiKey
+{
+    public int Id { get; set; }
+    public string TenantId { get; set; } = "default";
+    public string Name { get; set; } = string.Empty;
+    public string Prefix { get; set; } = string.Empty;
+    public string KeyHash { get; set; } = string.Empty;
+    public string CreatedByEmail { get; set; } = string.Empty;
+    public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+    public DateTime? RevokedAt { get; set; }
+}
+
 public sealed class Subscription
 {
     public int Id { get; set; }
@@ -365,6 +379,7 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
     public DbSet<Subscription> Subscriptions => Set<Subscription>();
     public DbSet<BillingInvoice> BillingInvoices => Set<BillingInvoice>();
     public DbSet<RuleSetControlRecord> RuleSetControls => Set<RuleSetControlRecord>();
+    public DbSet<TenantApiKey> TenantApiKeys => Set<TenantApiKey>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {

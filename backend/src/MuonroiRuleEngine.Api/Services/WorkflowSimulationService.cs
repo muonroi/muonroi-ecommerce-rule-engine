@@ -136,11 +136,36 @@ public sealed class WorkflowSimulationService(
         var reachable = ReachableNodeIds(graph, ordered);
         bool Active(WorkflowNode n) => reachable.Contains(n.Id);
 
-        // Coupon / tier nodes override the sample cart before the real engine runs.
+        // Coupon is opt-in: only the code entered in the sample cart is ever
+        // evaluated. A coupon node's configured code is an allow-list label
+        // ("this workflow accepts WELCOME10"), never a default that fills an
+        // empty field. Tier nodes still override the sample cart.
+        string? enteredCoupon = string.IsNullOrWhiteSpace(request.CouponCode)
+            ? null : request.CouponCode.Trim().ToUpperInvariant();
+        request.CouponCode = enteredCoupon;
+        WorkflowNode? couponNode = ordered.FirstOrDefault(n => Active(n) && n.Type == "coupon");
+        string? acceptedCoupon = couponNode is null ? null
+            : GetString(couponNode, "code")?.Trim().ToUpperInvariant();
+        if (string.IsNullOrEmpty(acceptedCoupon)) acceptedCoupon = null;
+        string? couponGateStatus = null;
+        string? couponGateNote = null;
+        if (enteredCoupon is not null && couponNode is null)
+        {
+            request.CouponCode = null;
+            couponGateStatus = "disabled";
+            couponGateNote = $"Coupon {enteredCoupon} không được áp: quy trình chưa có bước " +
+                "Coupon đang được nối, nên mã bạn nhập không được xét.";
+        }
+        else if (enteredCoupon is not null && acceptedCoupon is not null &&
+                 !string.Equals(enteredCoupon, acceptedCoupon, StringComparison.Ordinal))
+        {
+            request.CouponCode = null;
+            couponGateStatus = "mismatch";
+            couponGateNote = $"Coupon {enteredCoupon} không được áp: quy trình này chỉ chấp nhận " +
+                $"mã {acceptedCoupon}. Nhập đúng mã {acceptedCoupon} nếu muốn dùng, hoặc để trống để không áp coupon.";
+        }
         foreach (WorkflowNode n in ordered.Where(Active))
         {
-            if (n.Type == "coupon" && GetString(n, "code") is { Length: > 0 } code)
-                request.CouponCode = code;
             if (n.Type == "tier" && GetString(n, "tierOverride") is { Length: > 0 } tier)
                 request.Customer.Tier = tier;
         }
@@ -155,13 +180,19 @@ public sealed class WorkflowSimulationService(
         decimal subtotal = baseline.Subtotal;
         decimal tierRate = Fact("tierDiscountRate");
         decimal extraRate = Fact("extraDiscountRate");
-        decimal generatedRate = Fact("LOYALTY_DISCOUNT:result")
-                              + Fact("SEASONAL_DISCOUNT:result")
-                              + Fact("FIRST_ORDER_DISCOUNT:result");
+        decimal loyaltyRate = Fact("LOYALTY_DISCOUNT:result");
+        decimal seasonalRate = Fact("SEASONAL_DISCOUNT:result");
+        decimal firstOrderRate = Fact("FIRST_ORDER_DISCOUNT:result");
+        decimal generatedRate = loyaltyRate + seasonalRate + firstOrderRate;
         decimal couponAmount = baseline.CouponDiscountAmount;
+        string couponStatus = couponGateStatus ?? baseline.CouponStatus;
+        string? couponNote = couponGateNote;
         decimal customDiscount = 0m;
+        var customLines = new List<ExtraDiscountLine>();
         decimal shipping = baseline.ShippingFee;
+        string? shippingNote = null;
         decimal taxRate = baseline.TaxRate;
+        string taxSourceNote = $"theo quốc gia {request.Country} (bảng thuế của shop)";
         int riskThreshold = shop.ReviewRiskScoreThreshold;
         string pdfType = "invoice";
         var explanations = new List<string>(baseline.Reasons);
@@ -184,8 +215,11 @@ public sealed class WorkflowSimulationService(
             bool ok = true;
             if (!active)
             {
-                text = "Chưa nối vào quy trình — không áp dụng.";
+                text = $"Bước '{node.Label}' chưa nối vào quy trình — không áp dụng, không ảnh hưởng tổng tiền.";
                 ok = false;
+                if (node.Type == "customDiscount")
+                    customLines.Add(new ExtraDiscountLine(
+                        $"custom-discount-{node.Id}", node.Label, 0m, false, text));
             }
             else switch (node.Type)
             {
@@ -204,8 +238,21 @@ public sealed class WorkflowSimulationService(
                     delta = -VndMoney.Round(subtotal * tierRate);
                     break;
                 case "generatedDiscount":
-                    text = "Quy tắc giảm giá tự động đã chạy trong hệ thống tính giá thật.";
+                {
+                    (string label, decimal rate, string notApplied) =
+                        node.Id.Contains("loyal", StringComparison.OrdinalIgnoreCase)
+                            ? ("Giảm thân thiết", loyaltyRate,
+                               $"khách gắn bó {request.Customer.LoyaltyYears} năm (từ 2 năm giảm 2%, từ 5 năm giảm 5%)")
+                            : node.Id.Contains("season", StringComparison.OrdinalIgnoreCase)
+                                ? ("Giảm mùa vụ/campaign", seasonalRate, "đơn không nằm trong đợt campaign/mùa vụ")
+                                : ("Giảm đơn đầu tiên", firstOrderRate, "khách đã từng đặt hàng trước đây");
+                    text = rate > 0
+                        ? $"{label}: giảm {VndMoney.Percent(rate)} × {VndMoney.Format(subtotal, shop.Currency)} = " +
+                          $"{VndMoney.Format(VndMoney.Round(subtotal * rate), shop.Currency)}."
+                        : $"{label}: không áp dụng vì {notApplied}.";
+                    delta = -VndMoney.Round(subtotal * rate);
                     break;
+                }
                 case "decisionTable":
                 {
                     string tableId = GetString(node, "tableId") ?? "discount-pricing";
@@ -213,19 +260,45 @@ public sealed class WorkflowSimulationService(
                         tableId, request, subtotal,
                         v => extraRate = v, v => shipping = v, v => taxRate = v, ct);
                     text = effect; delta = amount;
+                    if (tableId == "shipping-pricing") shippingNote = effect;
+                    if (tableId == "tax-pricing")
+                        taxSourceNote = $"theo bảng thuế của shop (bước '{node.Label}')";
                     break;
                 }
                 case "coupon":
                     if (GetBool(node, "enabled") == false)
                     {
                         delta = couponAmount; couponAmount = 0m;
-                        text = "Coupon đã tắt trong quy trình — không giảm nữa.";
+                        if (baseline.Facts.TryGetValue("freeShippingCoupon", out object? fs) && fs is true)
+                            shipping = Fact("shippingFee");
+                        couponStatus = "disabled";
+                        couponNote = enteredCoupon is null
+                            ? "Không áp coupon: ô mã giảm giá để trống và bước Coupon đang tắt trong quy trình."
+                            : $"Coupon {enteredCoupon} không được áp: bước Coupon đang tắt trong quy trình.";
+                        text = couponNote;
+                    }
+                    else if (enteredCoupon is null)
+                    {
+                        couponStatus = "none";
+                        couponNote = "Không áp coupon: ô mã giảm giá để trống. Coupon chỉ áp khi bạn nhập mã" +
+                            (acceptedCoupon is not null
+                                ? $" (quy trình này chấp nhận mã {acceptedCoupon} — nhập mã đó vào ô Coupon nếu muốn dùng)."
+                                : " — hệ thống không tự áp mã nào.");
+                        text = couponNote;
+                        delta = 0m;
+                    }
+                    else if (couponGateNote is not null)
+                    {
+                        text = couponGateNote;
+                        delta = 0m;
                     }
                     else
                     {
-                        text = couponAmount > 0
-                            ? $"Mã giảm giá {request.CouponCode}: giảm {VndMoney.Format(couponAmount, shop.Currency)}."
-                            : $"Mã giảm giá {request.CouponCode ?? "(không có)"}: không áp dụng được.";
+                        couponNote = baseline.Facts.TryGetValue("couponNote", out object? cn)
+                            ? cn?.ToString() : couponNote;
+                        text = couponNote ?? (couponAmount > 0
+                            ? $"Coupon {enteredCoupon} (bạn đã nhập): giảm {VndMoney.Format(couponAmount, shop.Currency)}."
+                            : $"Coupon {enteredCoupon}: không áp dụng được.");
                         delta = -couponAmount;
                     }
                     break;
@@ -235,14 +308,24 @@ public sealed class WorkflowSimulationService(
                     decimal value = GetDecimal(node, "value") ?? 0m;
                     decimal minSubtotal = GetDecimal(node, "minSubtotal") ?? 0m;
                     string requiredTier = GetString(node, "requiredTier") ?? "";
-                    bool eligible = subtotal >= minSubtotal &&
-                        (requiredTier.Length == 0 ||
-                         string.Equals(requiredTier, request.Customer.Tier, StringComparison.OrdinalIgnoreCase));
+                    bool tierOk = requiredTier.Length == 0 ||
+                        string.Equals(requiredTier, request.Customer.Tier, StringComparison.OrdinalIgnoreCase);
+                    bool eligible = subtotal >= minSubtotal && tierOk;
                     if (!eligible || value <= 0)
                     {
                         text = value <= 0
-                            ? "Chưa đặt mức giảm — bấm vào bước để cấu hình."
-                            : "Đơn chưa đủ điều kiện cho mức giảm này.";
+                            ? $"Bước '{node.Label}' chưa đặt mức giảm — bấm vào bước để cấu hình, nên chưa giảm đồng nào."
+                            : subtotal < minSubtotal
+                                ? $"Bước '{node.Label}' không áp dụng: tạm tính {VndMoney.Format(subtotal, shop.Currency)} " +
+                                  $"nhỏ hơn ngưỡng {VndMoney.Format(minSubtotal, shop.Currency)} của bước này" +
+                                  (mode == "fixed"
+                                      ? $" (giảm cố định {VndMoney.Format(value, shop.Currency)} chỉ áp cho đơn từ {VndMoney.Format(minSubtotal, shop.Currency)})."
+                                      : $" (giảm {value:0.##}% chỉ áp cho đơn từ {VndMoney.Format(minSubtotal, shop.Currency)}).")
+                                : $"Bước '{node.Label}' không áp dụng: bước này chỉ dành cho hạng " +
+                                  $"{requiredTier.ToUpperInvariant()}, khách hiện tại hạng {request.Customer.Tier.ToUpperInvariant()}.";
+                        customLines.Add(new ExtraDiscountLine(
+                            $"custom-discount-{node.Id}", node.Label, 0m, false, text));
+                        explanations.Add(text);
                     }
                     else
                     {
@@ -252,9 +335,13 @@ public sealed class WorkflowSimulationService(
                         customDiscount += amount;
                         delta = -amount;
                         text = mode == "fixed"
-                            ? $"Giảm cố định {VndMoney.Format(amount, shop.Currency)}."
-                            : $"Giảm thêm {value:0.##}% = {VndMoney.Format(amount, shop.Currency)}.";
-                        explanations.Add($"Bước '{node.Label}': {text}");
+                            ? $"Bước '{node.Label}': giảm cố định {VndMoney.Format(amount, shop.Currency)}" +
+                              (minSubtotal > 0 ? $" vì tạm tính {VndMoney.Format(subtotal, shop.Currency)} đạt ngưỡng {VndMoney.Format(minSubtotal, shop.Currency)}." : ".")
+                            : $"Bước '{node.Label}': giảm {value:0.##}% × tạm tính {VndMoney.Format(subtotal, shop.Currency)} = {VndMoney.Format(amount, shop.Currency)}" +
+                              (minSubtotal > 0 ? $" (đơn đạt ngưỡng {VndMoney.Format(minSubtotal, shop.Currency)})." : ".");
+                        customLines.Add(new ExtraDiscountLine(
+                            $"custom-discount-{node.Id}", node.Label, amount, true, text));
+                        explanations.Add(text);
                     }
                     break;
                 }
@@ -266,19 +353,32 @@ public sealed class WorkflowSimulationService(
                     if (mode == "flat" && flatFee > 0)
                     {
                         shipping = flatFee;
-                        text = $"Phí vận chuyển cố định {VndMoney.Format(shipping, shop.Currency)}.";
+                        text = $"Phí vận chuyển cố định {VndMoney.Format(shipping, shop.Currency)} theo cấu hình bước '{node.Label}'.";
+                        shippingNote = text;
                     }
                     else if (threshold > 0 && Merchandise() >= threshold)
                     {
                         shipping = 0m;
-                        text = $"Miễn phí vận chuyển vì đơn từ {VndMoney.Format(threshold, shop.Currency)}.";
+                        text = $"Miễn phí vận chuyển: tiền hàng sau giảm {VndMoney.Format(Merchandise(), shop.Currency)} " +
+                               $"đạt ngưỡng miễn phí {VndMoney.Format(threshold, shop.Currency)} của bước '{node.Label}'.";
+                        shippingNote = text;
                         explanations.Add(text);
+                    }
+                    else if (threshold > 0 && shipping > 0)
+                    {
+                        text = $"Chưa miễn phí vận chuyển: tiền hàng sau giảm {VndMoney.Format(Merchandise(), shop.Currency)} " +
+                               $"nhỏ hơn ngưỡng miễn phí {VndMoney.Format(threshold, shop.Currency)}; " +
+                               $"phí vận chuyển {VndMoney.Format(shipping, shop.Currency)} theo bảng phí khu vực {request.Region}.";
+                        shippingNote = text;
                     }
                     else
                     {
                         text = shipping == 0
-                            ? "Miễn phí vận chuyển theo bảng giá/coupon."
-                            : $"Phí vận chuyển {VndMoney.Format(shipping, shop.Currency)}.";
+                            ? $"Miễn phí vận chuyển: tạm tính {VndMoney.Format(subtotal, shop.Currency)} đạt ngưỡng miễn phí " +
+                              $"của khu vực {request.Region} trong bảng phí của shop (hoặc nhờ coupon miễn phí vận chuyển)."
+                            : $"Phí vận chuyển {VndMoney.Format(shipping, shop.Currency)} theo khu vực {request.Region} " +
+                              "trong bảng phí của shop (tạm tính chưa đạt ngưỡng miễn phí của khu vực này).";
+                        shippingNote ??= text;
                     }
                     delta = shipping;
                     break;
@@ -289,10 +389,12 @@ public sealed class WorkflowSimulationService(
                     if (overrideRate is { } pct)
                     {
                         taxRate = pct / 100m;
-                        text = $"Thuế suất tuỳ chỉnh {pct:0.##}%.";
+                        taxSourceNote = $"theo cấu hình bước '{node.Label}' trong quy trình";
+                        text = $"Thuế suất tuỳ chỉnh {pct:0.##}% (bước '{node.Label}'), tính trên tiền hàng sau giảm.";
                         explanations.Add(text);
                     }
-                    else text = $"Thuế suất {VndMoney.Percent(taxRate)} theo quốc gia {request.Country}.";
+                    else text = $"Thuế suất {VndMoney.Percent(taxRate)} theo quốc gia {request.Country} " +
+                                "(bảng thuế của shop), tính trên tiền hàng sau giảm.";
                     break;
                 }
                 case "risk":
@@ -333,6 +435,59 @@ public sealed class WorkflowSimulationService(
             !explanations.Any(e => e.Contains("giá trị cao")))
             explanations.Add($"Đơn giá trị cao: tạm tính {VndMoney.Format(subtotal, shop.Currency)} đạt ngưỡng duyệt tay {VndMoney.Format(shop.HighValueThreshold, shop.Currency)} — cần duyệt tay trước khi xác nhận.");
 
+        // Rebuild the full breakdown from the simulated state so every money
+        // line reconciles with the result total.
+        if (couponNode is null && enteredCoupon is null)
+        {
+            couponStatus = "none";
+            couponNote ??= "Không áp coupon: ô mã giảm giá để trống (coupon chỉ áp khi bạn nhập mã).";
+        }
+        couponNote ??= baseline.Breakdown.FirstOrDefault(l => l.Code == "coupon")?.Note
+            ?? "Không áp coupon: ô mã giảm giá để trống (coupon chỉ áp khi bạn nhập mã).";
+        shippingNote ??= baseline.Breakdown.FirstOrDefault(l => l.Code == "shipping")?.Note
+            ?? $"Phí vận chuyển {VndMoney.Format(shipping, shop.Currency)}.";
+        PricingExplanation explanation = PricingExplanationBuilder.Build(new PricingExplanationInput
+        {
+            Currency = shop.Currency,
+            Subtotal = subtotal,
+            Components = PricingExplanationBuilder.Components(
+                request.Customer.Tier, tierRate, extraRate,
+                loyaltyRate, seasonalRate, firstOrderRate,
+                request.Customer.LoyaltyYears, request.IsCampaignPeriod, request.Customer.IsFirstOrder),
+            MaxDiscountRate = shop.MaxDiscountRate,
+            RateDiscountAmount = discountAmount,
+            ExtraDiscounts = customLines,
+            CouponCode = enteredCoupon,
+            CouponStatus = couponStatus,
+            CouponAmount = couponAmount,
+            CouponNote = couponNote,
+            ShippingFee = shipping,
+            ShippingNote = shippingNote,
+            TaxRate = taxRate,
+            TaxAmount = taxAmount,
+            TaxSourceNote = taxSourceNote,
+            MerchandiseTotal = merchandise,
+            GrandTotal = grandTotal,
+            Decision = decision,
+            RejectNote = baseline.Reasons.FirstOrDefault(r =>
+                r.Contains("Hết hàng") || r.Contains("Giỏ hàng không hợp lệ")),
+            RiskScore = baseline.RiskScore,
+            RiskThreshold = riskThreshold,
+            RiskFlags = baseline.Facts.TryGetValue("riskFlags", out object? rf) && rf is List<string> flags
+                ? flags : [],
+            HighValueThreshold = shop.HighValueThreshold,
+            ReviewBasisAmount = subtotal,
+            ReviewBasisLabel = "tạm tính"
+        });
+        explanations = new List<string>(explanation.Explanations);
+        for (int i = 0; i < effects.Count; i++)
+            if (effects[i].Type == "final")
+                effects[i] = effects[i] with
+                {
+                    EffectText = $"Tổng cộng {VndMoney.Format(grandTotal, shop.Currency)}. {explanation.DecisionExplanation}",
+                    AmountDelta = grandTotal
+                };
+
         response.Result = new PricingResponse
         {
             ExecutionId = baseline.ExecutionId,
@@ -343,6 +498,9 @@ public sealed class WorkflowSimulationService(
             Subtotal = subtotal,
             TotalDiscountRate = totalRate,
             DiscountAmount = discountAmount + customDiscount,
+            TotalDiscountAmount = discountAmount + customDiscount + couponAmount,
+            CouponCode = enteredCoupon,
+            CouponStatus = couponStatus,
             CouponDiscountAmount = couponAmount,
             MerchandiseTotal = merchandise,
             ShippingFee = shipping,
@@ -352,6 +510,8 @@ public sealed class WorkflowSimulationService(
             RequiresReview = requiresReview && !hardReject,
             RiskScore = baseline.RiskScore,
             Reasons = explanations,
+            Breakdown = explanation.Lines,
+            DecisionExplanation = explanation.DecisionExplanation,
             Facts = baseline.Facts,
             Trace = baseline.Trace,
             DurationMs = baseline.DurationMs,

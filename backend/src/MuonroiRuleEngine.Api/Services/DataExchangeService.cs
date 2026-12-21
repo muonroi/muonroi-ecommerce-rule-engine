@@ -6,11 +6,12 @@ using MuonroiRuleEngine.Api.Data;
 namespace MuonroiRuleEngine.Api.Services;
 
 /// <summary>
-/// Excel/CSV import for products/customers + CSV export for every dynamic
+/// Excel/CSV import for products/customers/orders + CSV export for every dynamic
 /// entity. Import is partial-success: valid rows land, invalid rows come back
 /// with a Vietnamese reason per row (row number = spreadsheet row, header = 1).
 /// Existing records are matched inside the caller's tenant only — products by
-/// SKU, customers by email — and updated instead of duplicated.
+/// SKU, customers by email, orders by order code (mã đơn) — and updated
+/// instead of duplicated. Orders without a code always create a new record.
 /// </summary>
 public sealed class DataExchangeService(AppDbContext db)
 {
@@ -44,6 +45,15 @@ public sealed class DataExchangeService(AppDbContext db)
             new("totalSpent", "Tổng đã chi", ["totalspent", "tổng đã chi", "tong da chi", "đã chi"], "1500000"),
             new("lastOrderDays", "Ngày từ đơn cuối", ["lastorderdays", "ngày từ đơn cuối", "ngay tu don cuoi"], "30")
         ]
+        ,
+        ["orders"] =
+        [
+            new("code", "Mã đơn", ["code", "mã đơn", "ma don", "mã đơn hàng", "order code", "ordercode"], "DH-001"),
+            new("customerName", "Khách hàng", ["customername", "khách hàng", "khach hang", "tên khách", "customer", "name"], "Nguyễn Văn A"),
+            new("total", "Tổng tiền", ["total", "tổng tiền", "tong tien", "tổng", "thành tiền"], "540000"),
+            new("quantity", "Số lượng", ["quantity", "số lượng", "so luong", "sl"], "2"),
+            new("status", "Trạng thái", ["status", "trạng thái", "trang thai", "tình trạng"], "paid")
+        ]
     };
 
     public static bool CanImport(string entity) => ImportColumns.ContainsKey(entity.ToLowerInvariant());
@@ -60,7 +70,7 @@ public sealed class DataExchangeService(AppDbContext db)
     {
         entity = entity.ToLowerInvariant();
         if (!CanImport(entity))
-            throw new FormatException("Chỉ nhập được Sản phẩm hoặc Khách hàng. Hãy chọn đúng loại dữ liệu rồi thử lại.");
+            throw new FormatException("Chỉ nhập được Sản phẩm, Khách hàng hoặc Đơn hàng. Hãy chọn đúng loại dữ liệu rồi thử lại.");
         if (bytes.Length == 0)
             throw new FormatException("File trống — hãy tải file mẫu, điền dữ liệu rồi nhập lại.");
         if (bytes.Length > MaxFileBytes)
@@ -78,7 +88,7 @@ public sealed class DataExchangeService(AppDbContext db)
         // Existing tenant records for dedupe (never touches other tenants).
         List<DynamicRecord> existing = await db.DynamicRecords
             .Where(r => r.TenantId == tenantId && r.Entity == entity).ToListAsync(ct);
-        string keyField = entity == "products" ? "sku" : "email";
+        string keyField = entity switch { "products" => "sku", "orders" => "code", _ => "email" };
         var byKey = new Dictionary<string, DynamicRecord>(StringComparer.OrdinalIgnoreCase);
         foreach (DynamicRecord rec in existing)
         {
@@ -97,8 +107,12 @@ public sealed class DataExchangeService(AppDbContext db)
                 columnIndex.TryGetValue(field, out int idx) && idx < row.Length ? row[idx].Trim() : "";
             try
             {
-                Dictionary<string, object?> record = entity == "products"
-                    ? ValidateProduct(Cell) : ValidateCustomer(Cell);
+                Dictionary<string, object?> record = entity switch
+                {
+                    "products" => ValidateProduct(Cell),
+                    "orders" => ValidateOrder(Cell),
+                    _ => ValidateCustomer(Cell)
+                };
                 string key = record.TryGetValue(keyField, out object? kv)
                     ? kv?.ToString()?.Trim() ?? "" : "";
                 if (key.Length > 0 && byKey.TryGetValue(key, out DynamicRecord? found))
@@ -126,10 +140,10 @@ public sealed class DataExchangeService(AppDbContext db)
         }
         await db.SaveChangesAsync(ct);
         int failed = table.Rows.Count - created - updated;
-        string label = entity == "products" ? "sản phẩm" : "khách hàng";
+        string label = entity switch { "products" => "sản phẩm", "orders" => "đơn hàng", _ => "khách hàng" };
         string message = failed == 0
             ? $"Nhập xong: {created} {label} mới, {updated} {label} được cập nhật."
-            : $"Nhập xong: {created} mới, {updated} cập nhật, {failed} dòng lỗi (xem chi tiết bên dưới, sửa rồi nhập lại các dòng đó).";
+            : $"Nhập xong {label}: {created} mới, {updated} cập nhật, {failed} dòng lỗi (xem chi tiết bên dưới, sửa rồi nhập lại các dòng đó).";
         return new ImportResult(entity, table.Rows.Count, created, updated, failed, errors, message);
     }
 
@@ -145,11 +159,13 @@ public sealed class DataExchangeService(AppDbContext db)
                 c.Aliases.Contains(h));
             if (col is not null && !map.ContainsKey(col.Field)) map[col.Field] = i;
         }
-        if (!map.ContainsKey("name"))
+        string requiredField = entity == "orders" ? "customerName" : "name";
+        if (!map.ContainsKey(requiredField))
         {
             string expected = string.Join(", ", cols.Select(c => c.Header));
+            string requiredLabel = cols.First(c => c.Field == requiredField).Header;
             throw new FormatException(
-                $"Không tìm thấy cột tên trong file. Dòng đầu tiên phải là tiêu đề cột, ví dụ: {expected}. " +
+                $"Không tìm thấy cột \"{requiredLabel}\" trong file. Dòng đầu tiên phải là tiêu đề cột, ví dụ: {expected}. " +
                 "Hãy tải file mẫu để đối chiếu.");
         }
         return map;
@@ -206,6 +222,36 @@ public sealed class DataExchangeService(AppDbContext db)
         {
             ["name"] = name, ["email"] = email, ["tier"] = tier,
             ["totalSpent"] = totalSpent, ["lastOrderDays"] = lastOrderDays
+        };
+    }
+
+
+    private static Dictionary<string, object?> ValidateOrder(Func<string, string> cell)
+    {
+        string customerName = cell("customerName");
+        if (customerName.Length == 0) throw new FormatException("Thiếu tên khách hàng của đơn.");
+        decimal total = RequiredNumber(cell("total"), "Tổng tiền");
+        if (total < 0) throw new FormatException($"Tổng tiền không được âm (đang là {cell("total")}).");
+        decimal quantity = cell("quantity").Length == 0 ? 1 : RequiredNumber(cell("quantity"), "Số lượng");
+        if (quantity <= 0 || quantity != Math.Floor(quantity))
+            throw new FormatException($"Số lượng '{cell("quantity")}' phải là số nguyên lớn hơn 0 (ví dụ: 1, 2, 3).");
+        string status = cell("status").ToLowerInvariant();
+        status = status switch
+        {
+            "" or "new" or "mới" or "moi" or "đơn mới" => "new",
+            "paid" or "đã thanh toán" or "da thanh toan" or "đã trả" or "đã trả tiền" => "paid",
+            "pending-approval" or "pending approval" or "chờ duyệt" or "cho duyet"
+                or "cần duyệt" or "đang duyệt" => "pending-approval",
+            "shipped" or "đã giao" or "da giao" or "đang giao" or "đã gửi" => "shipped",
+            "cancelled" or "canceled" or "đã huỷ" or "đã hủy" or "da huy" or "huỷ" or "hủy" => "cancelled",
+            _ => throw new FormatException(
+                $"Trạng thái '{cell("status")}' chưa đúng. Chọn một trong: new (mới), paid (đã thanh toán), " +
+                "pending-approval (chờ duyệt), shipped (đã giao), cancelled (đã huỷ).")
+        };
+        return new Dictionary<string, object?>
+        {
+            ["code"] = cell("code"), ["customerName"] = customerName, ["total"] = total,
+            ["quantity"] = quantity, ["status"] = status
         };
     }
 

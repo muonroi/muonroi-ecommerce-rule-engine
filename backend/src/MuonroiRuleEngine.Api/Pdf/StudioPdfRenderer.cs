@@ -283,6 +283,10 @@ public sealed partial class StudioPdfRenderer(IMPdfService pdf,
         sb.Append($$"""
         <!DOCTYPE html><html><head><meta charset="utf-8"/><style>
           body { font-family: Arial, sans-serif; font-size: 11pt; color: #222; margin: 0; }
+          /* Long titles/labels wrap onto the next line instead of being
+             silently clipped at the page edge (blind round 3). */
+          h1, p, div, td, th { overflow-wrap: anywhere; word-break: break-word; }
+          h1 { line-height: 1.25; }
           .band { margin-bottom: 10px; }
           .band-label { font-size: 8pt; color: #999; border-bottom: 1px dashed #ddd; margin-bottom: 4px; }
           table { width: 100%; border-collapse: collapse; table-layout: fixed; margin-bottom: 10px; }
