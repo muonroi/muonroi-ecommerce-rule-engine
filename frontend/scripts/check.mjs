@@ -5,6 +5,7 @@ import { execFileSync } from 'node:child_process';
 import { readdirSync, readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { findCycleNode } from '../src/graph-cycle.js';
 
 const frontendDir = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const files = [
@@ -78,4 +79,48 @@ for (const key of ['pricing', 'crud', 'campaign', 'automation', 'schedule', 'adv
     failed = true;
     console.error(`TEMPLATE BUTTON missing data-template="${key}" in studio.html`);
   }
+// Regression: loop-back edge (body -> loop) is valid, not a cycle — the
+// advanced template showed a red cycle banner + badge on the loop node
+// while simulate succeeded, because the client validator counted the
+// body -> loop edge the backend validator excludes. Real cycles (also
+// inside a loop body) must still be reported.
+const advanced = {
+  nodes: [
+    {id:'start', type:'trigger'}, {id:'loop', type:'loop'},
+    {id:'line', type:'setField'}, {id:'check-a', type:'setField'},
+    {id:'check-b', type:'setField'}, {id:'merge', type:'merge'},
+    {id:'end', type:'end'}
+  ],
+  edges: [
+    {from:'start', to:'loop'}, {from:'loop', to:'line', kind:'each'},
+    {from:'line', to:'loop'}, {from:'loop', to:'check-a', kind:'done'},
+    {from:'loop', to:'check-b', kind:'done'}, {from:'check-a', to:'merge'},
+    {from:'check-b', to:'merge'}, {from:'merge', to:'end'}
+  ]
+};
+if (findCycleNode(advanced) !== null) {
+  failed = true;
+  console.error('CYCLE: loop-back edge body -> loop must not be reported as a cycle');
+}
+const realCycle = {
+  nodes: [{id:'a', type:'setField'}, {id:'b', type:'setField'}],
+  edges: [{from:'a', to:'b'}, {from:'b', to:'a'}]
+};
+if (!findCycleNode(realCycle)) {
+  failed = true;
+  console.error('CYCLE: a real cycle not through a loop must be reported');
+}
+const bodyCycle = {
+  nodes: [
+    {id:'loop', type:'loop'}, {id:'x', type:'setField'}, {id:'y', type:'setField'}
+  ],
+  edges: [
+    {from:'loop', to:'x', kind:'each'}, {from:'x', to:'y'},
+    {from:'y', to:'x'}, {from:'y', to:'loop'}
+  ]
+};
+if (!findCycleNode(bodyCycle)) {
+  failed = true;
+  console.error('CYCLE: a cycle inside a loop body must be reported');
+}
 process.exit(failed ? 1 : 0);

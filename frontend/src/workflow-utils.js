@@ -6,6 +6,7 @@
    the components, Vietnamese sentence summaries, client validation, and the
    small form helpers other tabs (data/PDF/simulation/wizard) still use. */
 import { loadContract } from '@muonroi/ui-engine-contract';
+import { cycleAdjacency, findCycleNode } from './graph-cycle.js';
 import { S } from './state.js';
 import { esc, money } from './util.js';
 
@@ -328,10 +329,10 @@ export function nextRunPreview(c) {
 
 export function topoOrder(g) {
   const indeg = new Map(g.nodes.map(n => [n.id, 0]));
-  const out = new Map(g.nodes.map(n => [n.id, []]));
-  for (const e of g.edges) if (indeg.has(e.from) && indeg.has(e.to)) {
-    out.get(e.from).push(e.to); indeg.set(e.to, indeg.get(e.to) + 1);
-  }
+  // Loop-back edges (body -> loop) close the loop body; excluding them
+  // (as the backend validator does) keeps loop/body in step order.
+  const out = cycleAdjacency(g);
+  for (const tos of out.values()) for (const to of tos) indeg.set(to, indeg.get(to) + 1);
   const ready = g.nodes.filter(n => indeg.get(n.id) === 0)
     .sort((a, b) => (a.order || 0) - (b.order || 0));
   const result = [];
@@ -357,16 +358,9 @@ export function validateClient() {
   const ids = new Set(S.graph.nodes.map(n => n.id));
   const out = new Map(S.graph.nodes.map(n => [n.id, []]));
   for (const e of S.graph.edges) if (out.has(e.from) && ids.has(e.to)) out.get(e.from).push(e.to);
-  const state = new Map(); let cycleNode = null;
-  const dfs = id => {
-    state.set(id, 1);
-    for (const to of out.get(id) || []) {
-      if (state.get(to) === 1) { cycleNode = to; return true; }
-      if (!state.get(to) && dfs(to)) return true;
-    }
-    state.set(id, 2); return false;
-  };
-  for (const n of S.graph.nodes) if (!state.get(n.id) && dfs(n.id)) break;
+  // Loop-back edges (body -> loop) are valid; findCycleNode excludes
+  // them exactly like the backend WorkflowValidator.
+  const cycleNode = findCycleNode(S.graph);
   if (cycleNode) issues.push({level:'error', nodeId:cycleNode,
     message:`Quy trình có vòng lặp quanh bước “${nodeById(cycleNode)?.label}”. Hãy bấm vào một đường nối trong vòng và xoá nó.`});
   if (S.templateType === 'pricing' && !S.graph.nodes.some(n => n.type === 'final'))
