@@ -215,3 +215,7 @@ workaround to every package consumer, not only Studio call sites.
   `IMRuleOrchestrator<AuthorizationRuleContext>`; DI validation fails in
   Development/tests. Demo re-registers it scoped; upstream should fix the
   lifetime.
+- `AddRedis` registers `RedisCacheService` which requires
+  `ITenantContext`, but nothing registers it — enabling Redis 500s every
+  request resolving `IMCacheService`. Demo adds an ambient adapter;
+  upstream `AddRedis` should TryAdd a default tenant context.

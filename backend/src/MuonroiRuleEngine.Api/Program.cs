@@ -139,6 +139,9 @@ builder.Services.AddSingleton(licenseMaterial);
     // Otherwise the in-memory IMCacheService adapter keeps AuthZ working
     // (upstream: Redis is the only IMCacheService implementation).
     builder.Services.AddMultiLevelCaching(builder.Configuration);
+    // RedisCacheService requires ITenantContext; AddRedis doesn't register it.
+    builder.Services.AddSingleton<Muonroi.Tenancy.Abstractions.ITenantContext,
+        AmbientTenantContext>();
     var redisConfigs = new RedisConfigs();
     builder.Configuration.GetSection(RedisConfigs.DefaultSectionName).Bind(redisConfigs);
     bool redisEnabled = redisConfigs.Enable && licenseActive &&
