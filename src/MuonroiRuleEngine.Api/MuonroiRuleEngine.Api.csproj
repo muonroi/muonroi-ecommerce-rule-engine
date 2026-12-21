@@ -16,7 +16,24 @@
     <PackageReference Include="Muonroi.RuleEngine.Core" Version="3.0.0" />
     <PackageReference Include="Muonroi.RuleEngine.DecisionTable" Version="3.0.0" />
     <PackageReference Include="Muonroi.Pdf" Version="3.0.0" />
+    <!-- OSS license governance (verifier). Commercial .Web packages are only
+         registered at startup when a valid license + MUONROI_ENABLE_LICENSED_WEB=true. -->
+    <PackageReference Include="Muonroi.Governance" Version="3.0.0" />
+    <PackageReference Include="Muonroi.RuleEngine.Runtime.Web" Version="3.0.0" />
+    <PackageReference Include="Muonroi.RuleEngine.DecisionTable.Web" Version="3.0.0" />
     <PackageReference Include="Muonroi.RuleEngine.SourceGenerators" Version="3.0.0"
                       OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
   </ItemGroup>
+  <!-- Muonroi.RuleEngine.DecisionTable.Web 3.0.0 declares a static web asset
+       (css/decision-table-editor.css) that is missing from the nupkg; without
+       this removal the app crashes at startup in Development. We do not use
+       that stylesheet (own Studio UI), so drop the broken asset reference. -->
+  <Target Name="RemoveBrokenMuonroiStaticWebAssets"
+          BeforeTargets="ResolveStaticWebAssetsInputs;GenerateStaticWebAssetsManifest;ComputeStaticWebAssetsPublishManifest">
+    <ItemGroup>
+      <StaticWebAsset Remove="@(StaticWebAsset)"
+                      Condition="'%(StaticWebAsset.SourceId)' == 'Muonroi.RuleEngine.DecisionTable.Web'" />
+    </ItemGroup>
+  </Target>
+
 </Project>

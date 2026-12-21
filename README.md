@@ -54,6 +54,36 @@ Mở `http://localhost:5000/` để dùng giao diện web: chọn kịch bản d
 decision + bảng giá + rule trace, tải hoá đơn/báo giá/báo cáo PDF,
 xem decision table và rule catalog. Swagger ở `/swagger`.
 
+### Muonroi Studio — kéo thả, không cần lập trình (`/studio.html`)
+
+Mở Studio và chọn 1 trong 4 việc (mỗi việc có ví dụ 1 dòng + nút **Thử ngay**):
+**Tạo quy tắc cho dữ liệu** (vd chặn sản phẩm giá âm), **Chạy campaign**
+(vd tặng coupon khách VIP), **Thiết kế PDF** (kéo thả hoá đơn theo vùng),
+**Tính giá đơn hàng**. Có hướng dẫn 5 bước ngay trên trang (nút `?` mở lại),
+mọi quy trình đọc thành câu tiếng Việt, JSON chỉ nằm trong mục "Nâng cao".
+
+- **Workflow Designer**: mẫu Tính giá / Quy tắc CRUD / Campaign / Trống.
+  Kéo bước từ palette lên canvas hoặc dùng chế độ **Từng bước** (danh sách
+  đánh số, nút ＋ chèn bước, kéo để đổi thứ tự) — hai chế độ dùng chung một
+  graph. Bước điều kiện rẽ nhánh **Đúng/Sai**. Bấm **Chạy thử** để xem từng
+  bước sáng lên kèm kết quả. Lưu nháp / xuất bản có version.
+- **Dữ liệu của tôi (CRUD sandbox)**: bảng + form tự sinh cho Sản phẩm /
+  Khách hàng / Đơn hàng / Khuyến mãi. Quy tắc CRUD đã **xuất bản** chạy thật
+  khi thêm/sửa/xoá: bước "trước khi lưu" có thể chặn (báo lỗi tiếng Việt)
+  hoặc biến đổi dữ liệu (vd giá điện tử +5%); mọi lần chạy hiện trace.
+- **Campaign**: chọn nhóm khách (hạng, tổng chi tiêu, ngày mua gần nhất),
+  **Chạy thử** xem số khách khớp + chi phí ước tính, **Chạy campaign** tạo
+  coupon thật trong DB và ghi thông báo vào **Hộp thư đi** (outbox) —
+  *không gửi email/SMS thật*.
+- **Thiết kế PDF (kiểu Report Designer)**: trái = danh sách trường dữ liệu +
+  hộp công cụ, giữa = 5 vùng (Đầu báo cáo / Đầu trang / Chi tiết /
+  Cuối báo cáo / Cuối trang) kéo thả control, phải = thuộc tính
+  (nội dung/biểu thức `{{customer.name}}`, cỡ chữ, màu, căn lề, điều kiện
+  hiển thị theo kết quả rule) + xem trước **PDF thật** bằng Muonroi Pdf
+  engine. Lưu mẫu có version theo shop. Lưu ý trung thực: bố cục theo vùng
+  (flow layout HTML/CSS), không phải định vị tuyệt đối từng pixel như
+  DevExpress; QR/logo là placeholder.
+
 Deploy lên Fly.io / Render / VPS: xem [`DEPLOY.md`](DEPLOY.md)
 (có sẵn `fly.toml`, `render.yaml`, Dockerfile, docker-compose;
 app đọc `PORT`, bảo vệ endpoint admin bằng env `ApiKey` khi public).
@@ -85,6 +115,18 @@ docker compose up --build
 | POST | `/api/pdf/invoice` | Hoá đơn PDF từ pricing request |
 | POST | `/api/pdf/quotation` | Báo giá PDF |
 | POST | `/api/pdf/decision-report` | Báo cáo quyết định giá PDF (kèm rule trace) |
+| GET | `/studio.html` | Muonroi Studio (workflow + CRUD + campaign + PDF designer) |
+| GET | `/api/studio/workflow-templates` | 4 mẫu quy trình (pricing/crud/campaign/blank) |
+| POST | `/api/studio/workflows/simulate` | Mô phỏng quy trình tính giá (graph + giỏ hàng) |
+| POST | `/api/studio/workflows/simulate-generic` | Chạy thử quy tắc CRUD/campaign với dữ liệu mẫu |
+| POST | `/api/studio/campaigns/simulate` · `/run` | Ước tính / chạy campaign (coupon + outbox) |
+| GET/POST | `/api/studio/workflows` (+`/versions`) | Lưu nháp/xuất bản quy trình, versioned |
+| GET/POST | `/api/studio/pdf-templates` (+`/versions`) | Mẫu PDF versioned theo tenant |
+| POST | `/api/studio/pdf-templates/preview` · `/render` | Render PDF thật từ mẫu nháp hoặc đã lưu |
+| GET | `/api/studio/outbox` | Hộp thư đi (thông báo/campaign — không gửi thật) |
+| GET | `/api/studio/capabilities` | Trạng thái license + component (OSS/thương mại) |
+| GET/POST/PUT/DELETE | `/api/dynamic/{entity}[/{id}]` | CRUD sandbox: products/customers/orders/promotions |
+| GET | `/api/license/status` | Tier/features/hạn license (không lộ chữ ký/khoá) |
 
 ## Ví dụ
 
@@ -160,6 +202,24 @@ dotnet test
 
 Unit test rule + decision table, integration test API (quote/order/catalog/
 promotion/execution) và PDF (200, `application/pdf`, bắt đầu `%PDF`).
+
+## License Muonroi (tuỳ chọn — app chạy Free khi không có)
+
+Không set gì cả: app chạy bản Free/OSS đầy đủ Studio. Khi có license hợp lệ,
+set biến môi trường (không bao giờ commit giá trị vào repo):
+
+| Biến | Giá trị |
+|---|---|
+| `MUONROI_LICENSE_JSON` | Toàn bộ nội dung file `license.json` (hoặc base64 của nó) |
+| `MUONROI_LICENSE_PUBLIC_KEY` | Toàn bộ nội dung file `public.pem` (PEM text, hoặc base64) |
+| `MUONROI_ACTIVATION_PROOF_JSON` | (tuỳ chọn) activation proof nếu được cấp |
+| `MUONROI_ACTIVATION_JWT` | (tuỳ chọn) JWT kích hoạt cho UI component thương mại |
+| `MUONROI_ENABLE_LICENSED_WEB` | `true` để bật endpoint thương mại `.Web` (cần license hợp lệ + `ApiKey`) |
+
+Kiểm tra tại `GET /api/license/status`. Chi tiết trạng thái tích hợp từng
+package thương mại: `GET /api/studio/capabilities`. Lưu ý: governance chỉ
+được đăng ký khi license hợp lệ tier Licensed trở lên — nếu đăng ký ở tier
+Free, premium guard của thư viện sẽ chặn cả tính năng OSS.
 
 ## Giới hạn đã biết
 

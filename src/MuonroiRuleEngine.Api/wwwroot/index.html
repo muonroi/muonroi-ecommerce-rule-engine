@@ -30,14 +30,37 @@
   .num{text-align:right} .muted{color:var(--muted)} .pass{color:#137333}.fail{color:#b3261e}
   pre { background:#0f2222; color:#d7f0f0; padding:12px; border-radius:8px; overflow:auto; font-size:12px; max-height:320px; }
   .scenario { margin:0 6px 8px 0; }
+  .entry-cards { max-width:1180px; margin:18px auto 0; padding:0 16px; display:grid; grid-template-columns:repeat(4,1fr); gap:14px; }
+  @media (max-width:900px){ .entry-cards{grid-template-columns:1fr 1fr;} }
+  @media (max-width:560px){ .entry-cards{grid-template-columns:1fr;} }
+  .entry-card { display:block; background:#fff; border:2px solid #d7e2e2; border-radius:16px; padding:18px;
+    text-decoration:none; color:var(--text); min-height:132px; }
+  .entry-card:hover { border-color:var(--brand); box-shadow:0 4px 16px rgba(12,107,107,.16); }
+  .entry-card .icon { font-size:30px; }
+  .entry-card strong { display:block; font-size:17px; color:#084f4f; margin:6px 0; }
+  .entry-card span { color:var(--muted); line-height:1.45; }
 </style>
 </head>
 <body>
 <header>
   <h1>Muonroi E-commerce Pricing Rule Engine</h1>
-  <nav><a href="/swagger">Swagger / OpenAPI</a><a href="/health">Health</a><a href="/api/rules/catalog">Rule catalog</a></nav>
+  <nav><a href="/studio.html"><strong>🎨 Studio kéo thả</strong></a><a href="/swagger">Swagger / OpenAPI</a><a href="/health">Health</a><a href="/api/rules/catalog">Rule catalog</a></nav>
 </header>
-<main>
+<section class="entry-cards" aria-label="Bắt đầu nhanh với Studio">
+  <a class="entry-card" href="/studio.html"><span class="icon">🧩</span>
+    <strong>Tạo quy tắc cho dữ liệu</strong>
+    <span>Ví dụ: chặn sản phẩm giá âm bằng kéo thả, không cần lập trình.</span></a>
+  <a class="entry-card" href="/studio.html"><span class="icon">🎁</span>
+    <strong>Chạy campaign</strong>
+    <span>Ví dụ: tặng coupon cho khách VIP, xem chi phí ước tính trước.</span></a>
+  <a class="entry-card" href="/studio.html"><span class="icon">🧾</span>
+    <strong>Thiết kế PDF</strong>
+    <span>Kéo thả hoá đơn theo vùng, chèn tên khách/tổng tiền, xem trước ngay.</span></a>
+  <a class="entry-card" href="#playground"><span class="icon">🏷️</span>
+    <strong>Tính giá đơn hàng</strong>
+    <span>Thử ngay bên dưới: khách VIP + coupon, xem trace từng rule.</span></a>
+</section>
+<main id="playground">
   <section class="card">
     <h2>Đơn hàng / Pricing request</h2>
     <div>

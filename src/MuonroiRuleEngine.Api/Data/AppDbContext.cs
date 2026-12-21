@@ -66,12 +66,71 @@ public sealed class ExecutionRecord
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
 }
 
+/// <summary>
+/// Workflow Studio definition: drag-drop graph JSON, versioned like PromotionRule.
+/// Saving creates a new row (Version+1); Status is draft|published.
+/// GraphJson keeps the UI Engine contract shape (nodes/edges/metadata).
+/// </summary>
+public sealed class WorkflowDefinition
+{
+    public int Id { get; set; }
+    public string TenantId { get; set; } = "default";
+    public string Name { get; set; } = string.Empty;
+    public string Status { get; set; } = "draft";
+    public string GraphJson { get; set; } = string.Empty;
+    public int Version { get; set; } = 1;
+    public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+}
+
+/// <summary>PDF Studio template: block-list JSON per tenant, versioned like PromotionRule.</summary>
+public sealed class PdfTemplateDefinition
+{
+    public int Id { get; set; }
+    public string TenantId { get; set; } = "default";
+    public string Name { get; set; } = string.Empty;
+    public string DocumentType { get; set; } = "invoice";
+    public string Status { get; set; } = "draft";
+    public string TemplateJson { get; set; } = string.Empty;
+    public int Version { get; set; } = 1;
+    public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+}
+
+/// <summary>Dynamic CRUD sandbox record: generic entity stored as JSON.
+/// Published CRUD workflows run on create/update/delete of these records.</summary>
+public sealed class DynamicRecord
+{
+    public int Id { get; set; }
+    public string TenantId { get; set; } = "default";
+    public string Entity { get; set; } = string.Empty; // products|customers|orders|promotions
+    public string DataJson { get; set; } = "{}";
+    public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+    public DateTime UpdatedAt { get; set; } = DateTime.UtcNow;
+}
+
+/// <summary>Outbox log: notifications/approvals/campaign sends are recorded here.
+/// No real email/SMS is sent — this is the honest demo boundary.</summary>
+public sealed class OutboxEntry
+{
+    public int Id { get; set; }
+    public string TenantId { get; set; } = "default";
+    /// <summary>notification|approval|campaign|pdf|coupon</summary>
+    public string Kind { get; set; } = "notification";
+    public string Recipient { get; set; } = string.Empty;
+    public string Subject { get; set; } = string.Empty;
+    public string Body { get; set; } = string.Empty;
+    public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+}
+
 public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(options)
 {
     public DbSet<Shop> Shops => Set<Shop>();
     public DbSet<PromotionRule> Promotions => Set<PromotionRule>();
     public DbSet<DecisionTableRecord> DecisionTables => Set<DecisionTableRecord>();
     public DbSet<ExecutionRecord> Executions => Set<ExecutionRecord>();
+    public DbSet<WorkflowDefinition> Workflows => Set<WorkflowDefinition>();
+    public DbSet<PdfTemplateDefinition> PdfTemplates => Set<PdfTemplateDefinition>();
+    public DbSet<DynamicRecord> DynamicRecords => Set<DynamicRecord>();
+    public DbSet<OutboxEntry> Outbox => Set<OutboxEntry>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -79,5 +138,9 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
         modelBuilder.Entity<PromotionRule>().HasIndex(p => new { p.TenantId, p.Code, p.Version }).IsUnique();
         modelBuilder.Entity<DecisionTableRecord>().HasIndex(t => new { t.TenantId, t.TableId }).IsUnique();
         modelBuilder.Entity<ExecutionRecord>().HasIndex(e => new { e.TenantId, e.CustomerId, e.CreatedAt });
+        modelBuilder.Entity<WorkflowDefinition>().HasIndex(w => new { w.TenantId, w.Name, w.Version }).IsUnique();
+        modelBuilder.Entity<PdfTemplateDefinition>().HasIndex(t => new { t.TenantId, t.Name, t.Version }).IsUnique();
+        modelBuilder.Entity<DynamicRecord>().HasIndex(r => new { r.TenantId, r.Entity });
+        modelBuilder.Entity<OutboxEntry>().HasIndex(o => new { o.TenantId, o.CreatedAt });
     }
 }

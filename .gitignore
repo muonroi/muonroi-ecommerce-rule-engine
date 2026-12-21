@@ -6,3 +6,10 @@ obj/
 .vs/
 .idea/
 TestResults/
+
+# License material — never commit
+license.json
+activation_proof.json
+activation_jwt.txt
+licenses/
+*.pem

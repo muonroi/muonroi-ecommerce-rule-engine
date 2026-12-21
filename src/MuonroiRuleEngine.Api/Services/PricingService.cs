@@ -19,7 +19,7 @@ public sealed class PricingService(
     TraceCollector trace)
 {
     public async Task<(PricingResponse Response, ShopSettings Settings)> EvaluateAsync(
-        PricingRequest request, string kind, CancellationToken ct)
+        PricingRequest request, string kind, CancellationToken ct, bool persistAudit = true)
     {
         Shop shop = await db.Shops.AsNoTracking().FirstOrDefaultAsync(s => s.TenantId == request.TenantId, ct)
             ?? throw new UnknownTenantException(request.TenantId);
@@ -59,20 +59,25 @@ public sealed class PricingService(
             EvaluatedAt = DateTimeOffset.UtcNow
         };
 
-        db.Executions.Add(new ExecutionRecord
+        // Studio simulations run on every edit: they must not pollute the audit
+        // history nor inflate the risk-velocity execution count.
+        if (persistAudit)
         {
-            Id = response.ExecutionId,
-            Kind = kind,
-            TenantId = shop.TenantId,
-            CustomerId = request.Customer.Id,
-            Decision = response.Decision,
-            GrandTotal = response.GrandTotal,
-            RequestJson = JsonSerializer.Serialize(request, SeedData.JsonOptions),
-            ResponseJson = JsonSerializer.Serialize(response, SeedData.JsonOptions),
-            DurationMs = response.DurationMs,
-            CreatedAt = response.EvaluatedAt.UtcDateTime
-        });
-        await db.SaveChangesAsync(ct);
+            db.Executions.Add(new ExecutionRecord
+            {
+                Id = response.ExecutionId,
+                Kind = kind,
+                TenantId = shop.TenantId,
+                CustomerId = request.Customer.Id,
+                Decision = response.Decision,
+                GrandTotal = response.GrandTotal,
+                RequestJson = JsonSerializer.Serialize(request, SeedData.JsonOptions),
+                ResponseJson = JsonSerializer.Serialize(response, SeedData.JsonOptions),
+                DurationMs = response.DurationMs,
+                CreatedAt = response.EvaluatedAt.UtcDateTime
+            });
+            await db.SaveChangesAsync(ct);
+        }
         return (response, settings);
     }
 }

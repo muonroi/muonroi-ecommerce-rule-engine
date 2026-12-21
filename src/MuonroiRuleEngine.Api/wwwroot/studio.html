@@ -1,0 +1,267 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1"/>
+<title>Muonroi Studio — Quy trình &amp; PDF kéo thả</title>
+<link rel="stylesheet" href="/studio.css"/>
+</head>
+<body>
+<header>
+  <div>
+    <h1>Muonroi Studio</h1>
+    <p class="subtitle">Tạo quy tắc, chạy campaign và thiết kế PDF bằng kéo thả — không cần biết lập trình.</p>
+  </div>
+  <nav>
+    <span id="licenseBadge" class="badge" title="Trạng thái license Muonroi">Đang kiểm tra license…</span>
+    <a href="/">Trang chủ</a>
+    <a href="/swagger">Swagger</a>
+    <button id="helpBtn" class="icon-btn" aria-label="Mở hướng dẫn" title="Hướng dẫn nhanh">?</button>
+  </nav>
+</header>
+
+<section id="guidePanel" class="guide" hidden>
+  <button id="guideClose" class="guide-close" aria-label="Đóng hướng dẫn">✕</button>
+  <h2>Hướng dẫn nhanh — 5 bước là dùng được</h2>
+  <ol>
+    <li><b>Chọn việc bạn muốn làm</b> ở 4 thẻ lớn bên dưới (quy tắc dữ liệu, campaign, PDF, tính giá).</li>
+    <li><b>Kéo thả các bước</b> từ cột bên trái vào giữa, hoặc bấm vào bước để thêm. Nối các bước bằng nút tròn ● trên mỗi bước.</li>
+    <li><b>Bấm vào một bước</b> để sửa bằng tiếng Việt ở cột bên phải — ví dụ “giảm 10%” hay “giá phải lớn hơn 0”.</li>
+    <li><b>Xem kết quả ngay</b>: hệ thống tự chạy thử và giải thích bằng câu chữ. Bấm “Chạy thử” để xem từng bước sáng lên.</li>
+    <li><b>Lưu nháp</b> để sửa tiếp, hoặc <b>Xuất bản</b> để quy tắc bắt đầu áp dụng thật lên dữ liệu.</li>
+  </ol>
+  <p class="muted">Mẹo: bấm các nút “Thử ngay” bên dưới để xem ví dụ chạy sẵn trong chưa đầy 1 phút.</p>
+</section>
+
+<section class="hero" aria-label="Bắt đầu nhanh">
+  <button class="hero-card" data-start="crud">
+    <span class="hero-icon">🧩</span>
+    <strong>Tạo quy tắc cho dữ liệu</strong>
+    <span>Ví dụ: chặn sản phẩm giá âm, tự cộng phí, cần duyệt đơn lớn.</span>
+  </button>
+  <button class="hero-card" data-start="campaign">
+    <span class="hero-icon">🎁</span>
+    <strong>Chạy campaign</strong>
+    <span>Ví dụ: tặng coupon VIP15 cho khách VIP và xem chi phí ước tính.</span>
+  </button>
+  <button class="hero-card" data-start="pdf">
+    <span class="hero-icon">🧾</span>
+    <strong>Thiết kế PDF</strong>
+    <span>Ví dụ: kéo thả hoá đơn, chèn tên khách và tổng tiền, xem trước ngay.</span>
+  </button>
+  <button class="hero-card" data-start="pricing">
+    <span class="hero-icon">🏷️</span>
+    <strong>Tính giá đơn hàng</strong>
+    <span>Ví dụ: khách VIP giảm 15%, thêm coupon, miễn phí vận chuyển.</span>
+  </button>
+</section>
+
+<section class="demo-row" aria-label="Ví dụ chạy sẵn">
+  <span class="demo-label">Thử ngay:</span>
+  <button class="chip" data-demo="negative-price">🚫 Chặn sản phẩm giá âm</button>
+  <button class="chip" data-demo="vip-campaign">🎁 Campaign khách VIP</button>
+  <button class="chip" data-demo="invoice">🧾 Hóa đơn mẫu</button>
+  <button class="chip" data-demo="vip-discount">🏷️ Giảm thêm 10% cho đơn VIP</button>
+</section>
+
+<nav class="tabs" aria-label="Khu vực làm việc">
+  <button class="tab active" data-tab="workflow">🔀 Quy trình</button>
+  <button class="tab" data-tab="data">🗂️ Dữ liệu của tôi</button>
+  <button class="tab" data-tab="pdf">🧾 Thiết kế PDF</button>
+  <button class="tab" data-tab="outbox">📬 Hộp thư đi</button>
+</nav>
+
+<main>
+  <!-- ═══════════ WORKFLOW TAB ═══════════ -->
+  <section id="tab-workflow" class="tab-panel active">
+    <div class="toolbar card">
+      <div class="toolbar-group" role="group" aria-label="Mẫu quy trình">
+        <button class="btn secondary" data-template="pricing">Tính giá</button>
+        <button class="btn secondary" data-template="crud">Quy tắc dữ liệu</button>
+        <button class="btn secondary" data-template="campaign">Campaign</button>
+        <button class="btn secondary" data-template="blank">Trang trắng</button>
+      </div>
+      <div class="toolbar-group">
+        <label class="inline">Tên quy trình
+          <input id="wfName" value="Quy trình của tôi"/></label>
+        <button class="btn secondary" id="wfUndo" title="Hoàn tác thay đổi gần nhất">↩ Hoàn tác</button>
+        <button class="btn secondary" id="wfReset" title="Đặt lại theo mẫu">⟲ Đặt lại</button>
+        <button class="btn" id="wfSaveDraft">Lưu nháp</button>
+        <button class="btn primary" id="wfPublish">Xuất bản</button>
+      </div>
+      <div class="toolbar-group">
+        <label class="inline">Đã lưu
+          <select id="wfSaved"><option value="">— chọn để mở —</option></select></label>
+        <div class="segmented" role="group" aria-label="Chế độ xem">
+          <button id="viewCanvas" class="seg active">Canvas kéo thả</button>
+          <button id="viewWizard" class="seg">Từng bước</button>
+        </div>
+      </div>
+    </div>
+
+    <p id="wfSentence" class="sentence card" aria-live="polite"></p>
+    <div id="wfValidation" class="validation" aria-live="polite"></div>
+
+    <div class="studio-grid">
+      <aside class="card palette-card">
+        <h2>Các bước <span class="muted">(kéo hoặc bấm để thêm)</span></h2>
+        <div id="palette"></div>
+        <details class="advanced">
+          <summary>Nâng cao: xem/sửa JSON</summary>
+          <textarea id="wfJson" rows="10" aria-label="JSON quy trình"></textarea>
+          <button class="btn secondary" id="wfJsonApply">Áp dụng JSON</button>
+        </details>
+        <details class="advanced">
+          <summary>Nâng cao: khoá API (ApiKey)</summary>
+          <p class="muted">Chỉ cần khi máy chủ bật bảo vệ. Lấy trong Render → Environment → ApiKey.</p>
+          <input id="apiKey" type="password" placeholder="X-Api-Key (nếu có)"/>
+        </details>
+      </aside>
+
+      <section class="card canvas-card">
+        <div class="canvas-tools">
+          <button class="btn secondary small" id="zoomOut" aria-label="Thu nhỏ">−</button>
+          <span id="zoomLabel">100%</span>
+          <button class="btn secondary small" id="zoomIn" aria-label="Phóng to">+</button>
+          <span class="muted">Kéo nền để di chuyển · bấm nút ● trên bước rồi bấm bước đích để nối</span>
+        </div>
+        <div id="canvasWrap">
+          <div id="canvas">
+            <svg id="edges" width="2200" height="1100" aria-hidden="true"></svg>
+            <div id="nodes"></div>
+          </div>
+        </div>
+        <div id="wizard" hidden></div>
+      </section>
+
+      <aside class="side-col">
+        <section class="card" id="configCard">
+          <h2 id="configTitle">Cấu hình bước</h2>
+          <div id="configBody"><p class="muted">Bấm vào một bước trên canvas để sửa tại đây.</p></div>
+        </section>
+        <section class="card" id="simCard">
+          <h2 id="simTitle">Chạy thử &amp; kết quả</h2>
+          <div id="simBody"></div>
+        </section>
+      </aside>
+    </div>
+  </section>
+
+  <!-- ═══════════ DATA TAB ═══════════ -->
+  <section id="tab-data" class="tab-panel">
+    <div class="card">
+      <h2>Dữ liệu của tôi</h2>
+      <p class="muted">Thêm/sửa/xoá dữ liệu tại đây. Nếu bạn đã <b>Xuất bản</b> quy tắc cho loại dữ liệu này,
+        quy tắc sẽ chạy thật: có thể chặn lưu, tự sửa giá trị, hoặc tạo yêu cầu duyệt/thông báo.
+        Kết quả từng bước hiện ngay bên dưới.</p>
+      <div id="entityTabs" class="toolbar-group"></div>
+      <div class="data-grid">
+        <div>
+          <div id="dataTable"><p class="muted">Đang tải dữ liệu…</p></div>
+        </div>
+        <div>
+          <h3 id="dataFormTitle">Thêm mới</h3>
+          <form id="dataForm"></form>
+          <div class="toolbar-group">
+            <button class="btn primary" id="dataSave">Lưu</button>
+            <button class="btn secondary" id="dataClear">Làm mới form</button>
+            <button class="btn secondary" id="dataDemoNegative">Thử tạo sản phẩm giá âm</button>
+          </div>
+          <div id="dataTrace" aria-live="polite"></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ═══════════ PDF TAB ═══════════ -->
+  <section id="tab-pdf" class="tab-panel">
+    <div class="toolbar card">
+      <div class="toolbar-group">
+        <label class="inline">Tên mẫu <input id="pdfName" value="Hoá đơn mặc định"/></label>
+        <label class="inline">Khổ giấy
+          <select id="pdfPageSize"><option>A4</option><option>Letter</option></select></label>
+        <label class="inline">Hướng
+          <select id="pdfOrientation"><option value="Portrait">Dọc</option><option value="Landscape">Ngang</option></select></label>
+        <label class="inline">Lề (mm) <input id="pdfMargin" type="number" value="15" min="5" max="40" style="width:70px"/></label>
+      </div>
+      <div class="toolbar-group">
+        <label class="inline">Khách mẫu
+          <select id="pdfSampleTier"><option value="vip">VIP + coupon</option>
+          <option value="standard">Thường</option><option value="review">Cần duyệt</option></select></label>
+        <button class="btn secondary" id="pdfPreviewBtn">👁 Xem trước</button>
+        <button class="btn" id="pdfSaveDraft">Lưu nháp</button>
+        <button class="btn primary" id="pdfPublish">Xuất bản mẫu</button>
+        <button class="btn secondary" id="pdfDownload">⬇ Tải PDF</button>
+        <label class="inline">Đã lưu
+          <select id="pdfSaved"><option value="">— chọn để mở —</option></select></label>
+      </div>
+    </div>
+
+    <div class="pdf-grid">
+      <aside class="card">
+        <h2>Trường dữ liệu <span class="muted">(kéo vào mẫu)</span></h2>
+        <div id="fieldList"></div>
+        <h2 style="margin-top:16px">Hộp công cụ</h2>
+        <div id="pdfToolbox"></div>
+        <details class="advanced">
+          <summary>Nâng cao: xem/sửa JSON</summary>
+          <textarea id="pdfJson" rows="8" aria-label="JSON mẫu PDF"></textarea>
+          <button class="btn secondary" id="pdfJsonApply">Áp dụng JSON</button>
+        </details>
+      </aside>
+
+      <section class="card">
+        <h2>Bề mặt thiết kế <span class="muted">— kéo khối giữa các vùng (band)</span></h2>
+        <div id="bands"></div>
+        <p class="muted">Lưu ý thật lòng: đây là bố cục theo vùng (band) kiểu báo cáo, các khối xếp chồng
+          trong vùng — chưa phải đặt vị trí tuyệt đối từng pixel như DevExpress.</p>
+      </section>
+
+      <aside class="side-col">
+        <section class="card">
+          <h2>Thuộc tính khối</h2>
+          <div id="pdfProps"><p class="muted">Bấm vào một khối trong mẫu để sửa tại đây.</p></div>
+        </section>
+        <section class="card">
+          <h2>Xem trước PDF thật</h2>
+          <iframe id="pdfPreview" title="Xem trước PDF" style="width:100%;height:520px;border:1px solid #ccd6d6;border-radius:8px;background:#fff"></iframe>
+          <p class="muted" id="pdfPreviewStatus">PDF được tạo thật bằng Muonroi PDF Engine.</p>
+        </section>
+      </aside>
+    </div>
+  </section>
+
+  <!-- ═══════════ OUTBOX TAB ═══════════ -->
+  <section id="tab-outbox" class="tab-panel">
+    <div class="card">
+      <h2>Hộp thư đi (Outbox)</h2>
+      <p class="muted">Thông báo, yêu cầu duyệt và campaign được ghi tại đây.
+        Bản demo <b>không gửi email/SMS thật</b> — đây là nơi kiểm chứng quy tắc đã chạy.</p>
+      <button class="btn secondary" id="outboxRefresh">Tải lại</button>
+      <div id="outboxList" style="margin-top:12px"><p class="muted">Đang tải…</p></div>
+    </div>
+  </section>
+
+  <section class="card help-section">
+    <h2>Hướng dẫn nhanh</h2>
+    <div class="help-grid">
+      <div><strong>🧩 Quy tắc dữ liệu</strong>
+        <p>Chọn mẫu “Quy tắc dữ liệu”, sửa điều kiện, bấm <b>Xuất bản</b>, rồi sang tab
+        <b>Dữ liệu của tôi</b> tạo sản phẩm giá âm — hệ thống sẽ chặn và nói rõ lý do.</p></div>
+      <div><strong>🎁 Campaign</strong>
+        <p>Chọn nhóm khách (ví dụ hạng VIP), mức giảm và coupon. Bấm <b>Chạy thử</b> để xem
+        bao nhiêu khách khớp và chi phí ước tính trước khi chạy thật vào hộp thư đi.</p></div>
+      <div><strong>🧾 Thiết kế PDF</strong>
+        <p>Kéo trường dữ liệu như “Tổng tiền” vào vùng cuối báo cáo, đổi màu/cỡ chữ ở cột thuộc tính,
+        PDF xem trước cập nhật ngay. Khối có điều kiện chỉ hiện khi đơn VIP/cần duyệt/có coupon.</p></div>
+      <div><strong>🏷️ Tính giá</strong>
+        <p>Kéo thêm bước “Giảm giá tùy chỉnh”, đặt 10%, và xem tổng tiền thay đổi ngay kèm giải thích
+        từng bước bằng tiếng Việt.</p></div>
+    </div>
+  </section>
+</main>
+
+<div id="toast" role="status" aria-live="polite"></div>
+<script src="/studio.js"></script>
+</body>
+</html>

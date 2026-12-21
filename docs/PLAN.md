@@ -46,7 +46,22 @@ trả đủ lý do thay vì ném exception ở rule đầu tiên fail.
 | Test: unit rule + decision table (Testing package assertions), integration API + PDF | ✅ |
 | Docker + Compose, seed demo, README tiếng Việt | ✅ |
 
-## Phase 2 — Full (kế hoạch, điểm cắm đã chừa sẵn)
+## Phase 2 — Studio UX (ĐÃ BUILD 2026-12-21) + phần còn lại
+
+Đã build: **Muonroi Studio** (`/studio.html`) — Workflow Designer kéo thả +
+chế độ từng bước (mẫu pricing/CRUD/campaign/blank, nhánh Đúng/Sai),
+CRUD sandbox chạy quy tắc đã xuất bản thật trên `/api/dynamic/{entity}`,
+campaign mô phỏng/chạy (coupon + outbox, không gửi thật), PDF Designer
+theo vùng kiểu Report Designer render PDF thật, hướng dẫn tiếng Việt cho
+người không biết kỹ thuật + demo 1 chạm. Kích hoạt license qua env
+(`MUONROI_LICENSE_JSON`/`MUONROI_LICENSE_PUBLIC_KEY`); package thương mại
+`RuleEngine.Runtime.Web` + `DecisionTable.Web` đã tích hợp có điều kiện
+(`MUONROI_ENABLE_LICENSED_WEB=true` + license hợp lệ + ApiKey).
+Chưa tích hợp: UI rule-components npm (cần activation JWT cho frontend),
+`Pdf.Enterprise` (cần Governance.Enterprise + quota/metering wiring).
+Trạng thái từng component: `GET /api/studio/capabilities`.
+
+Phần phase 2 gốc còn lại (kế hoạch):
 
 1. **Dynamic ruleset bằng Muonroi.RuleEngine.Runtime**: thay/bổ sung promotion store
    bằng `AddRuleEngineStore` (file-backed, version + active + hot-reload trong process),

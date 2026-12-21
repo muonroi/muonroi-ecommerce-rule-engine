@@ -94,6 +94,22 @@ docker run -d -p 8080:8080 -e ApiKey=<bí-mật> -v rule-engine-data:/data \
 | `PdfConfigs__Policy__AllowModernLayout` | `true` | Bật flexbox cho template PDF |
 | `ApiKey` | trống = tắt (local) | Khi set: `POST/DELETE /api/rule-definitions`, `PUT /api/decision-tables/*` cần header `X-Api-Key` |
 | `Logging__LogLevel__Default` | Information | `Warning` trên Render free cho nhẹ log |
+| `MUONROI_LICENSE_JSON` | trống = Free | Toàn bộ nội dung `license.json` dán vào (hoặc base64); không commit vào repo |
+| `MUONROI_LICENSE_PUBLIC_KEY` | trống | Toàn bộ nội dung `public.pem` (PEM text hoặc base64) |
+| `MUONROI_ACTIVATION_PROOF_JSON` | trống | Tuỳ chọn: activation proof nếu được cấp |
+| `MUONROI_ACTIVATION_JWT` | trống | Tuỳ chọn: JWT cho UI component thương mại |
+| `MUONROI_ENABLE_LICENSED_WEB` | `false` | `true` + license hợp lệ + `ApiKey`: bật `/api/v1/decision-tables`, `/api/v1/rule-engine/*` |
+
+### Kích hoạt license trên Render
+
+1. Render Dashboard → service → **Environment** → Add Environment Variable.
+2. `MUONROI_LICENSE_JSON` = dán toàn bộ nội dung file `license.json`.
+3. `MUONROI_LICENSE_PUBLIC_KEY` = dán toàn bộ nội dung file `public.pem`.
+4. (Tuỳ chọn) `MUONROI_ENABLE_LICENSED_WEB=true` để bật endpoint thương mại;
+   các endpoint này yêu cầu header `X-Api-Key` trùng env `ApiKey`.
+5. Save → Render redeploy → kiểm tra `GET /api/license/status`
+   (chỉ hiện tier/features/hạn, không lộ chữ ký). Không set license thì app
+   vẫn chạy Free bình thường.
 
 Bảo mật demo public: giữ `ApiKey` bật; pricing/PDF đang mở để UI demo dùng được —
 bảo vệ thêm nếu đưa dữ liệu thật. CORS mở mọi origin cho demo.

@@ -1,5 +1,10 @@
+using Microsoft.AspNetCore.Authentication;
 using Microsoft.EntityFrameworkCore;
+using Muonroi.Governance.License;
 using Muonroi.Pdf.Extensions;
+using Muonroi.RuleEngine.DecisionTable.Web;
+using Muonroi.RuleEngine.Runtime.Web;
+using MuonroiRuleEngine.Api.License;
 using Muonroi.RuleEngine.Core;
 using Muonroi.RuleEngine.DecisionTable;
 using MuonroiRuleEngine.Api.Data;
@@ -18,6 +23,36 @@ if (!string.IsNullOrWhiteSpace(port) &&
 {
     builder.WebHost.UseUrls($"http://0.0.0.0:{port}");
 }
+
+// License activation (Muonroi.Governance): material from env/secret files only,
+// verified with the real LicenseVerifier. No license => Free/OSS fallback.
+LicenseBootstrap.LicenseMaterial licenseMaterial = LicenseBootstrap.Materialize(builder);
+LicenseState preVerifiedLicense = LicenseBootstrap.PreVerify(builder);
+// Registering governance activates premium feature gates inside Muonroi
+// packages, so only enable it with a valid Licensed+ license. Otherwise the
+// app must keep running in Free/OSS mode exactly like phase 1.
+bool licenseActive = preVerifiedLicense.IsValid &&
+                     preVerifiedLicense.TrustedTier >= LicenseTier.Licensed;
+if (licenseActive)
+    LicenseBootstrap.AddLicenseServices(builder);
+else
+    builder.Services.AddSingleton(preVerifiedLicense);
+builder.Services.AddSingleton(licenseMaterial);
+// Licensed .Web surfaces register only with a valid Licensed+ tier AND explicit opt-in.
+bool licensedWebEnabled =
+    string.Equals(Environment.GetEnvironmentVariable("MUONROI_ENABLE_LICENSED_WEB"), "true",
+        StringComparison.OrdinalIgnoreCase)
+    && licenseActive;
+if (licensedWebEnabled)
+{
+    builder.Services.AddDecisionTableWeb();
+    builder.Services.AddRuleEngineRuntimeWeb(builder.Configuration);
+}
+// ApiKey scheme protects [Authorize] licensed controllers (401 when no ApiKey set).
+builder.Services.AddAuthentication(ApiKeyAuthenticationHandler.SchemeName)
+    .AddScheme<AuthenticationSchemeOptions, ApiKeyAuthenticationHandler>(
+        ApiKeyAuthenticationHandler.SchemeName, _ => { });
+builder.Services.AddAuthorization();
 
 builder.Services.AddControllers();
 builder.Services.AddCors(options => options.AddDefaultPolicy(policy =>
@@ -67,6 +102,9 @@ builder.Services.AddPdf(builder.Configuration);
 
 builder.Services.AddScoped<PricingService>();
 builder.Services.AddScoped<PdfDocumentService>();
+builder.Services.AddScoped<WorkflowSimulationService>();
+builder.Services.AddScoped<DynamicWorkflowEngine>();
+builder.Services.AddScoped<StudioPdfRenderer>();
 
 WebApplication app = builder.Build();
 
@@ -89,11 +127,21 @@ if (!string.IsNullOrWhiteSpace(apiKey))
 {
     app.Use(async (context, next) =>
     {
+        string path = context.Request.Path.Value ?? "";
         bool isAdminMutation =
             (context.Request.Path.StartsWithSegments("/api/rule-definitions") &&
              context.Request.Method is "POST" or "DELETE") ||
             (context.Request.Path.StartsWithSegments("/api/decision-tables") &&
-             context.Request.Method is "PUT");
+             context.Request.Method is "PUT") ||
+            // Studio saves / campaign run / dynamic CRUD mutations (not simulate/preview)
+            (path.Equals("/api/studio/workflows", StringComparison.OrdinalIgnoreCase) &&
+             context.Request.Method is "POST") ||
+            (path.Equals("/api/studio/pdf-templates", StringComparison.OrdinalIgnoreCase) &&
+             context.Request.Method is "POST") ||
+            (path.Equals("/api/studio/campaigns/run", StringComparison.OrdinalIgnoreCase) &&
+             context.Request.Method is "POST") ||
+            (context.Request.Path.StartsWithSegments("/api/dynamic") &&
+             context.Request.Method is "POST" or "PUT" or "DELETE");
         if (isAdminMutation &&
             !string.Equals(context.Request.Headers["X-Api-Key"], apiKey, StringComparison.Ordinal))
         {
@@ -105,16 +153,23 @@ if (!string.IsNullOrWhiteSpace(apiKey))
     });
 }
 
+app.UseAuthentication();
+app.UseAuthorization();
 app.UseDefaultFiles();
 app.UseStaticFiles();
-app.MapControllers();
+if (licensedWebEnabled)
+    app.MapRuleEngineRuntimeWeb(); // maps controllers + tracing + SignalR hub
+else
+    app.MapControllers();
 app.MapGet("/health", () => Results.Ok(new { status = "Healthy", service = "muonroi-rule-engine" }));
 app.MapGet("/api/info", () => Results.Ok(new
 {
     service = "Muonroi E-commerce Pricing Rule Engine",
     swagger = "/swagger",
     health = "/health",
-    catalog = "/api/rules/catalog"
+    catalog = "/api/rules/catalog",
+    studio = "/studio.html",
+    licenseStatus = "/api/license/status"
 }));
 
 await app.RunAsync();

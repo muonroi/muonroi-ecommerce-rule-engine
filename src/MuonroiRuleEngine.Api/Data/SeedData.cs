@@ -12,7 +12,89 @@ public static class SeedData
     public static async Task SeedAsync(AppDbContext db, CancellationToken ct = default)
     {
         await db.Database.EnsureCreatedAsync(ct);
-        if (await db.Shops.AnyAsync(ct)) return;
+        await EnsureStudioTablesAsync(db, ct);
+        if (!await db.Shops.AnyAsync(ct))
+        {
+            await SeedShopsAsync(db, ct);
+        }
+        await SeedStudioDefaultsAsync(db, ct);
+    }
+
+    /// <summary>
+    /// EnsureCreated does not add tables to an existing database, so create the
+    /// phase-2 Studio tables explicitly (idempotent) for upgraded local DBs.
+    /// Render's ephemeral disk starts fresh, but local Docker volumes persist.
+    /// </summary>
+    private static async Task EnsureStudioTablesAsync(AppDbContext db, CancellationToken ct)
+    {
+        bool postgres = db.Database.ProviderName?.Contains("Npgsql", StringComparison.OrdinalIgnoreCase) == true;
+        string id = postgres ? "\"Id\" SERIAL PRIMARY KEY" : "\"Id\" INTEGER PRIMARY KEY AUTOINCREMENT";
+        string dt = postgres ? "TIMESTAMP" : "TEXT";
+        // Interpolated fragments are internal constants (provider-specific DDL), never user input.
+#pragma warning disable EF1002
+        await db.Database.ExecuteSqlRawAsync($"""
+            CREATE TABLE IF NOT EXISTS "Workflows" (
+                {id}, "TenantId" TEXT NOT NULL, "Name" TEXT NOT NULL, "Status" TEXT NOT NULL,
+                "GraphJson" TEXT NOT NULL, "Version" INTEGER NOT NULL, "CreatedAt" {dt} NOT NULL);
+            CREATE TABLE IF NOT EXISTS "PdfTemplates" (
+                {id}, "TenantId" TEXT NOT NULL, "Name" TEXT NOT NULL, "DocumentType" TEXT NOT NULL,
+                "Status" TEXT NOT NULL, "TemplateJson" TEXT NOT NULL, "Version" INTEGER NOT NULL,
+                "CreatedAt" {dt} NOT NULL);
+            CREATE TABLE IF NOT EXISTS "DynamicRecords" (
+                {id}, "TenantId" TEXT NOT NULL, "Entity" TEXT NOT NULL, "DataJson" TEXT NOT NULL,
+                "CreatedAt" {dt} NOT NULL, "UpdatedAt" {dt} NOT NULL);
+            CREATE TABLE IF NOT EXISTS "Outbox" (
+                {id}, "TenantId" TEXT NOT NULL, "Kind" TEXT NOT NULL, "Recipient" TEXT NOT NULL,
+                "Subject" TEXT NOT NULL, "Body" TEXT NOT NULL, "CreatedAt" {dt} NOT NULL);
+            """, ct);
+#pragma warning restore EF1002
+    }
+
+    private static async Task SeedStudioDefaultsAsync(AppDbContext db, CancellationToken ct)
+    {
+        if (!await db.Workflows.AnyAsync(ct))
+        {
+            var graph = Services.StudioDefaults.DefaultWorkflow();
+            db.Workflows.Add(new WorkflowDefinition
+            {
+                TenantId = "default", Name = "Quy trình tính giá mặc định", Status = "published",
+                GraphJson = JsonSerializer.Serialize(graph, JsonOptions), Version = 1
+            });
+        }
+        if (!await db.PdfTemplates.AnyAsync(ct))
+        {
+            var template = Services.StudioDefaults.DefaultPdfTemplate();
+            db.PdfTemplates.Add(new PdfTemplateDefinition
+            {
+                TenantId = "default", Name = template.Name, DocumentType = template.DocumentType,
+                Status = "published",
+                TemplateJson = JsonSerializer.Serialize(template, JsonOptions), Version = 1
+            });
+        }
+        if (!await db.DynamicRecords.AnyAsync(ct))
+        {
+            void Add(string entity, object data) => db.DynamicRecords.Add(new DynamicRecord
+            {
+                TenantId = "default", Entity = entity,
+                DataJson = JsonSerializer.Serialize(data, JsonOptions)
+            });
+            Add("products", new { name = "Laptop Pro 14", sku = "SKU1", price = 600, stock = 5, category = "electronics" });
+            Add("products", new { name = "Summer Dress", sku = "DRS1", price = 180, stock = 10, category = "fashion" });
+            Add("products", new { name = "Wireless Mouse", sku = "SKU7", price = 25, stock = 100, category = "electronics" });
+            Add("customers", new { name = "An Nguyen", email = "an@example.com", tier = "vip", totalSpent = 5200, lastOrderDays = 3 });
+            Add("customers", new { name = "Binh Tran", email = "binh@example.com", tier = "standard", totalSpent = 240, lastOrderDays = 45 });
+            Add("customers", new { name = "Chi Le", email = "chi@example.com", tier = "gold", totalSpent = 1800, lastOrderDays = 10 });
+            Add("customers", new { name = "Dung Pham", email = "dung@example.com", tier = "vip", totalSpent = 9100, lastOrderDays = 90 });
+            Add("customers", new { name = "Em Hoang", email = "em@example.com", tier = "silver", totalSpent = 640, lastOrderDays = 20 });
+            Add("orders", new { customerName = "An Nguyen", total = 600, quantity = 1, status = "new" });
+            Add("orders", new { customerName = "Chi Le", total = 360, quantity = 2, status = "paid" });
+            Add("promotions", new { code = "WELCOME10", discountPercent = 10, active = true });
+        }
+        await db.SaveChangesAsync(ct);
+    }
+
+    private static async Task SeedShopsAsync(AppDbContext db, CancellationToken ct)
+    {
 
         db.Shops.AddRange(
             new Shop { TenantId = "default", ShopName = "Muonroi Store", BrandColor = "#0c6b6b", Currency = "USD", HighValueThreshold = 1000m, MaxDiscountRate = 0.40m, ReviewRiskScoreThreshold = 60 },
