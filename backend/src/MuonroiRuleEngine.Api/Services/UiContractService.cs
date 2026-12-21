@@ -204,7 +204,19 @@ public sealed class UiContractService
                 "A step is not connected into the workflow, so it has no effect yet."),
             Rule("branch-incomplete", "warning",
                 "Bước điều kiện chưa nối đủ hai nhánh Đúng và Sai.",
-                "A condition step does not have both True and False branches connected.")
+                "A condition step does not have both True and False branches connected."),
+            Rule("loop-body-missing", "error",
+                "Bước lặp chưa nối cổng Mỗi mục tới bước xử lý từng mục.",
+                "A loop step has no Each item connection to its per-item steps."),
+            Rule("loop-done-missing", "warning",
+                "Bước lặp chưa nối cổng Xong vòng lặp.",
+                "A loop step has no After loop connection."),
+            Rule("loop-max-invalid", "error",
+                "Số vòng lặp tối đa phải từ 1 đến 100.",
+                "Max loop iterations must be between 1 and 100."),
+            Rule("merge-single-input", "warning",
+                "Bước gộp nhánh cần ít nhất hai đường nối vào.",
+                "A merge step needs at least two incoming connections.")
         },
         errorCodes = new object[]
         {
@@ -272,7 +284,18 @@ public sealed class UiContractService
             "Dry runs only report the expected size and store nothing.",
         "notification-outputs: After a notification node: notificationChannel, notificationSent " +
             "(real SMTP/Slack send succeeded) and notificationOutbox. Credentials come from the " +
-            "vault; secrets never enter facts/history."
+            "vault; secrets never enter facts/history.",
+        "loop-outputs: A loop node iterates a list fact via its each port; inside the body " +
+            "item/index facts hold the current item (object items flatten to item_<field>). " +
+            "After the done port: loopCount and the resultFact JSON list of collected values. " +
+            "Iterations are capped (maxIterations, hard cap 100).",
+        "merge-join: A step with several outgoing paths forks parallel branches only when " +
+            "at least two branches converge at a merge node; branch facts merge at the join " +
+            "per mergePolicy/onBranchError. True/False branches may also join at a merge node.",
+        "sub-workflow: A subWorkflow node calls a published workflow of the same tenant " +
+            "(optionsSource publishedWorkflows). inputMapping lines childFact=parentFact, " +
+            "outputMapping lines parentFact=childFact; empty mapping shares all facts. " +
+            "Cycles are blocked and nesting is capped at depth 3."
     ];
 
     private static readonly string[] ValidationRuleStrings =

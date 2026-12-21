@@ -51,6 +51,10 @@ public sealed class StudioController(
         new { key = "schedule", title = "Automation theo lịch",
               description = "Ví dụ: mỗi ngày 9 giờ sáng tự nhắc việc (giờ Việt Nam).",
               graph = StudioDefaults.ScheduleTemplate() },
+        new { key = "advanced", title = "Luồng nâng cao: lặp + gộp nhánh + quy trình con",
+              description = "Ví dụ: lặp qua từng món hàng (dữ liệu mẫu items=[100,200,300], total=600), " +
+                            "hai nhánh kiểm tra gộp lại, rồi gọi quy trình con tính phí đóng gói.",
+              graph = StudioDefaults.AdvancedFlowTemplate() },
         new { key = "blank", title = "Trang trắng",
               description = "Bắt đầu từ đầu, tự kéo thả các bước.",
               graph = StudioDefaults.BlankTemplate() }

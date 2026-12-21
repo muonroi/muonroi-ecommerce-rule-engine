@@ -368,7 +368,7 @@ Following `docs/UI-ENGINE-UPGRADE-PLAN.md`, the backend declares each node
 once in `NodeCatalog` and publishes it to every consumer:
 
 - **`GET /api/ui/contract`** (`contractVersion: "1.0"`, no key required):
-  26 nodes with bilingual vi/en label/group/description, input/output ports
+  29 nodes with bilingual vi/en label/group/description, input/output ports
   (triggers have no input port; condition/segment have True/False output
   ports; end/pdfOutput have no output port), config metadata
   (type/required/default/options/label/description/example), the graph JSON

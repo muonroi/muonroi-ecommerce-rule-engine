@@ -154,6 +154,28 @@ public sealed class UiContractController(
                 .Select(c => (c.Id.ToString(), $"{c.Name} (••••{c.Last4})", c.Type))
                 .ToList();
         }
+        // Published sub-workflow choices: signed-in users only, own tenant
+        // (host admin may target the requested tenant), latest version per name.
+        var publishedWorkflows = new List<object>();
+        if (session is not null)
+        {
+            string workflowTenant = session.IsHostAdmin ? tenantId : session.TenantId;
+            var workflowRecords = await db.Workflows.AsNoTracking()
+                .Where(w => w.TenantId == workflowTenant && w.Status == "published")
+                .OrderByDescending(w => w.Version).ToListAsync(ct);
+            publishedWorkflows = workflowRecords
+                .GroupBy(w => w.Name, StringComparer.OrdinalIgnoreCase)
+                .Select(g => g.First())
+                .OrderBy(w => w.Name)
+                .Select(w => (object)new
+                {
+                    value = w.Id.ToString(),
+                    label = $"{w.Name} (bản {w.Version})",
+                    name = w.Name,
+                    version = w.Version
+                }).ToList();
+        }
+
         object[] OfType(string type) => credentialOptions
             .Where(o => o.Type == type)
             .Select(o => (object)new { value = o.Value, label = o.Label, type = o.Type })
@@ -166,6 +188,7 @@ public sealed class UiContractController(
             httpCredentials = OfType(CredentialVaultService.TypeHttpHeader),
             smtpCredentials = OfType(CredentialVaultService.TypeSmtp),
             slackCredentials = OfType(CredentialVaultService.TypeSlackWebhook),
+            publishedWorkflows,
             editions = Permissions.Editions,
             permissions = Permissions.Catalog.Select(c => new
             {

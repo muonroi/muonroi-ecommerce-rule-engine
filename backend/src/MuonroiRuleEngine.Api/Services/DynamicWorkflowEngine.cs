@@ -59,7 +59,7 @@ public static class DynamicSchemas
 /// Credential secrets are decrypted in-memory at send time only and never
 /// written to the record, trace, outbox or logs.
 /// </summary>
-public sealed class DynamicWorkflowEngine(AppDbContext db, HttpNodeExecutor? httpExecutor = null,
+public sealed partial class DynamicWorkflowEngine(AppDbContext db, HttpNodeExecutor? httpExecutor = null,
     IDecisionTableExecutor? tableExecutor = null, StudioPdfRenderer? pdfRenderer = null,
     CredentialVaultService? vault = null, INotificationSender? notificationSender = null)
 {
@@ -68,6 +68,7 @@ public sealed class DynamicWorkflowEngine(AppDbContext db, HttpNodeExecutor? htt
         "trigger", "webhook-trigger", "schedule-trigger", "http-request",
         "condition", "validation", "setField", "decisionTable", "discount",
         "approval", "createCoupon", "segment", "notification", "generatePdf", "end",
+        "loop", "merge", "subWorkflow",
         // pricing node types are also valid graph citizens
         "cart", "stock", "tier", "generatedDiscount", "coupon", "customDiscount",
         "shipping", "tax", "risk", "final", "pdfOutput"
@@ -79,7 +80,18 @@ public sealed class DynamicWorkflowEngine(AppDbContext db, HttpNodeExecutor? htt
         public required string Entity { get; init; }
         public required string Operation { get; init; }
         public bool DryRun { get; init; }
+        /// <summary>Sub-workflow nesting depth (0 = top-level run).</summary>
+        public int SubDepth { get; init; }
+        /// <summary>Workflow keys on the sub-workflow call stack (cycle guard,
+        /// mirrors building-block SubFlowCallStack semantics).</summary>
+        public IReadOnlyList<string> CallStack { get; init; } = [];
+        /// <summary>Trace label prefix for nested runs (sub-workflow / loop).</summary>
+        public string TracePrefix { get; init; } = "";
     }
+
+    /// <summary>Outcome of executing one node (see Flow partial for traversal).</summary>
+    internal sealed record NodeOutcome(
+        string Effect, bool Ok, string Status, string? Error, string? Branch, bool StopRun);
 
     /// <summary>Run one graph against a record. Returns rejection/transform/trace.
     /// Every node ends up in the trace: ran, error, or skipped (branch not taken
@@ -88,306 +100,281 @@ public sealed class DynamicWorkflowEngine(AppDbContext db, HttpNodeExecutor? htt
         WorkflowGraph graph, Dictionary<string, object?> record, Context ctx, CancellationToken ct)
     {
         var result = new GenericRunResult { Record = record };
-        var nodes = graph.Nodes ?? [];
-        var byId = nodes.GroupBy(n => n.Id, StringComparer.OrdinalIgnoreCase)
-            .ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase);
-        var outgoing = byId.Keys.ToDictionary(id => id, _ => new List<WorkflowEdge>(),
-            StringComparer.OrdinalIgnoreCase);
-        foreach (WorkflowEdge e in graph.Edges ?? [])
-            if (outgoing.ContainsKey(e.From) && byId.ContainsKey(e.To)) outgoing[e.From].Add(e);
-
-        WorkflowNode? current = nodes.FirstOrDefault(n =>
+        var state = new FlowState(this, graph, result, ctx, ct);
+        WorkflowNode? start = state.Nodes.FirstOrDefault(n =>
                                     n.Type is "webhook-trigger" or "schedule-trigger" or "trigger")
-                                ?? nodes.OrderBy(n => n.Order).FirstOrDefault();
-        var visited = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        int guard = 0;
-        while (current is not null && guard++ < 100)
-        {
-            var stopwatch = Stopwatch.StartNew();
-            if (!visited.Add(current.Id))
-            {
-                result.Trace.Add(new(current.Id, current.Type, current.Label,
-                    "Phát hiện vòng lặp — dừng quy trình.", false, "error", 0,
-                    "Quy trình có vòng lặp.", Snapshot(record)));
-                result.Failed = true;
-                result.ErrorMessage = "Quy trình có vòng lặp.";
-                break;
-            }
-            string? branch = null; // "true" | "false" for condition nodes
-            bool ok = true;
-            string status = "ran";
-            string? stepError = null;
-            bool stopRun = false;
-            string effect;
+                                ?? state.Nodes.OrderBy(n => n.Order).FirstOrDefault();
+        if (start is not null)
+            await RunSegmentAsync(state, start.Id, record, stopAt: null,
+                new HashSet<string>(StringComparer.OrdinalIgnoreCase));
+        AppendSkipped(result, state.Nodes, state.Visited);
+        return result;
+    }
 
-            switch (current.Type)
+    /// <summary>Execute a single node's logic against the record. Traversal
+    /// (branches, loop, fork/merge, sub-workflow) lives in the Flow partial;
+    /// loop/merge/subWorkflow nodes are handled there, not here.</summary>
+    internal async Task<NodeOutcome> ExecuteNodeAsync(
+        WorkflowNode current, Dictionary<string, object?> record,
+        Context ctx, GenericRunResult result, CancellationToken ct)
+    {
+        string? branch = null; // "true" | "false" for condition nodes
+        bool ok = true;
+        string status = "ran";
+        string? stepError = null;
+        bool stopRun = false;
+        string effect;
+
+        switch (current.Type)
+        {
+            case "trigger":
+                effect = $"Kích hoạt: {DescribeTrigger(current)}.";
+                break;
+            case "webhook-trigger":
+                effect = ctx.DryRun
+                    ? "Khi hệ thống khác gửi dữ liệu tới địa chỉ webhook (đang chạy thử với dữ liệu mẫu)."
+                    : "Đã nhận dữ liệu từ webhook.";
+                break;
+            case "schedule-trigger":
+                effect = $"Chạy theo lịch: {DescribeSchedule(current)} (giờ Việt Nam).";
+                break;
+            case "http-request":
             {
-                case "trigger":
-                    effect = $"Kích hoạt: {DescribeTrigger(current)}.";
-                    break;
-                case "webhook-trigger":
-                    effect = ctx.DryRun
-                        ? "Khi hệ thống khác gửi dữ liệu tới địa chỉ webhook (đang chạy thử với dữ liệu mẫu)."
-                        : "Đã nhận dữ liệu từ webhook.";
-                    break;
-                case "schedule-trigger":
-                    effect = $"Chạy theo lịch: {DescribeSchedule(current)} (giờ Việt Nam).";
-                    break;
-                case "http-request":
+                // Vault credential (optional): resolve name for the
+                // effect text; the secret header is attached server-side
+                // at send time and never enters the record/trace.
+                string credentialIdText = (GetString(current, "credentialId") ?? "").Trim();
+                TenantCredential? httpCredential = null;
+                Dictionary<string, string>? httpCredentialValues = null;
+                string? credentialError = null;
+                if (credentialIdText.Length > 0)
                 {
-                    // Vault credential (optional): resolve name for the
-                    // effect text; the secret header is attached server-side
-                    // at send time and never enters the record/trace.
-                    string credentialIdText = (GetString(current, "credentialId") ?? "").Trim();
-                    TenantCredential? httpCredential = null;
-                    Dictionary<string, string>? httpCredentialValues = null;
-                    string? credentialError = null;
-                    if (credentialIdText.Length > 0)
+                    if (vault is null || !int.TryParse(credentialIdText, out int credentialId))
                     {
-                        if (vault is null || !int.TryParse(credentialIdText, out int credentialId))
-                        {
-                            credentialError = "Khoá kết nối đã chọn không còn tồn tại. " +
-                                "Hãy mở bước gọi API và chọn lại khoá trong mục Kết nối & khoá.";
-                        }
+                        credentialError = "Khoá kết nối đã chọn không còn tồn tại. " +
+                            "Hãy mở bước gọi API và chọn lại khoá trong mục Kết nối & khoá.";
+                    }
+                    else
+                    {
+                        var resolved = await vault.ResolveAsync(ctx.TenantId, credentialId,
+                            CredentialVaultService.TypeHttpHeader, ct);
+                        if (resolved is null)
+                            credentialError = "Không dùng được khoá kết nối đã chọn (khoá đã bị xoá, " +
+                                "thuộc shop khác, hoặc không giải mã được). Hãy chọn lại khoá " +
+                                "trong bước gọi API, hoặc tạo khoá mới ở mục Kết nối & khoá.";
                         else
-                        {
-                            var resolved = await vault.ResolveAsync(ctx.TenantId, credentialId,
-                                CredentialVaultService.TypeHttpHeader, ct);
-                            if (resolved is null)
-                                credentialError = "Không dùng được khoá kết nối đã chọn (khoá đã bị xoá, " +
-                                    "thuộc shop khác, hoặc không giải mã được). Hãy chọn lại khoá " +
-                                    "trong bước gọi API, hoặc tạo khoá mới ở mục Kết nối & khoá.";
-                            else
-                                (httpCredential, httpCredentialValues) = resolved.Value;
-                        }
+                            (httpCredential, httpCredentialValues) = resolved.Value;
                     }
-                    var httpConfig = new HttpNodeExecutor.NodeConfig(
-                        GetString(current, "method") ?? "GET",
-                        GetString(current, "url") ?? "",
-                        GetString(current, "headers"),
-                        GetString(current, "body"),
-                        (int)(GetDecimal(current, "timeoutSeconds") ?? 15),
-                        (int)(GetDecimal(current, "retry") ?? 0),
-                        GetBool(current, "continueOnError"),
-                        httpCredentialValues is null ? null
-                            : (httpCredentialValues.GetValueOrDefault("headerName") ?? "Authorization",
-                               httpCredentialValues.GetValueOrDefault("headerValue") ?? ""));
-                    string credentialNote = httpCredential is null ? ""
-                        : $" kèm khoá kết nối “{httpCredential.Name}” (••••{httpCredential.Last4})";
-                    if (ctx.DryRun)
-                    {
-                        effect = credentialError is not null
-                            ? $"Sẽ gọi API {httpConfig.Method} " +
-                              $"{HttpNodeExecutor.Substitute(httpConfig.Url, record, maskEnv: true)} " +
-                              $"nhưng {credentialError}"
-                            : $"Sẽ gọi API {httpConfig.Method} " +
-                              $"{HttpNodeExecutor.Substitute(httpConfig.Url, record, maskEnv: true)}" +
-                              $"{credentialNote} (chạy thử nên chưa gọi thật; bấm “Chạy thật ngay” để gọi).";
-                        if (credentialError is not null)
-                        {
-                            ok = false; status = "error"; stepError = credentialError;
-                            result.HasErrors = true;
-                        }
-                        break;
-                    }
+                }
+                var httpConfig = new HttpNodeExecutor.NodeConfig(
+                    GetString(current, "method") ?? "GET",
+                    GetString(current, "url") ?? "",
+                    GetString(current, "headers"),
+                    GetString(current, "body"),
+                    (int)(GetDecimal(current, "timeoutSeconds") ?? 15),
+                    (int)(GetDecimal(current, "retry") ?? 0),
+                    GetBool(current, "continueOnError"),
+                    httpCredentialValues is null ? null
+                        : (httpCredentialValues.GetValueOrDefault("headerName") ?? "Authorization",
+                           httpCredentialValues.GetValueOrDefault("headerValue") ?? ""));
+                string credentialNote = httpCredential is null ? ""
+                    : $" kèm khoá kết nối “{httpCredential.Name}” (••••{httpCredential.Last4})";
+                if (ctx.DryRun)
+                {
+                    effect = credentialError is not null
+                        ? $"Sẽ gọi API {httpConfig.Method} " +
+                          $"{HttpNodeExecutor.Substitute(httpConfig.Url, record, maskEnv: true)} " +
+                          $"nhưng {credentialError}"
+                        : $"Sẽ gọi API {httpConfig.Method} " +
+                          $"{HttpNodeExecutor.Substitute(httpConfig.Url, record, maskEnv: true)}" +
+                          $"{credentialNote} (chạy thử nên chưa gọi thật; bấm “Chạy thật ngay” để gọi).";
                     if (credentialError is not null)
                     {
-                        effect = credentialError;
                         ok = false; status = "error"; stepError = credentialError;
                         result.HasErrors = true;
-                        if (httpConfig.ContinueOnError)
-                            effect += " Quy trình vẫn chạy tiếp vì bạn bật “tiếp tục khi lỗi”.";
-                        else { result.Failed = true; result.ErrorMessage = credentialError; stopRun = true; }
-                        break;
-                    }
-                    if (httpExecutor is null)
-                    {
-                        effect = "Bước gọi API chưa sẵn sàng trên máy chủ này.";
-                        ok = false; status = "error"; stepError = effect;
-                        result.HasErrors = true;
-                        if (!httpConfig.ContinueOnError) { result.Failed = true; result.ErrorMessage = effect; stopRun = true; }
-                        break;
-                    }
-                    HttpNodeExecutor.Result http = await httpExecutor.ExecuteAsync(httpConfig, record, ct);
-                    if (http.StatusCode is { } code) record["httpStatus"] = code;
-                    record["httpBody"] = http.Body;
-                    HttpNodeExecutor.FlattenJsonResponse(http.Body, record);
-                    if (http.Success)
-                    {
-                        effect = $"Đã gọi API {httpConfig.Method} {http.DisplayUrl}{credentialNote} → HTTP {http.StatusCode}" +
-                                 (http.Attempts > 1 ? $" (sau {http.Attempts} lần thử)" : "") + ".";
-                        result.Actions.Add(effect);
-                    }
-                    else
-                    {
-                        effect = $"Gọi API {httpConfig.Method} {http.DisplayUrl}{credentialNote} thất bại: {http.Error}";
-                        ok = false; status = "error"; stepError = http.Error;
-                        result.HasErrors = true;
-                        if (httpConfig.ContinueOnError)
-                            effect += " Quy trình vẫn chạy tiếp vì bạn bật “tiếp tục khi lỗi”.";
-                        else { result.Failed = true; result.ErrorMessage = http.Error; stopRun = true; }
                     }
                     break;
                 }
-                case "condition":
-                case "segment":
+                if (credentialError is not null)
                 {
-                    bool matched = EvaluateCondition(current, record);
-                    branch = matched ? "true" : "false";
-                    effect = $"Điều kiện {DescribeCondition(current, record)} → {(matched ? "ĐÚNG" : "SAI")}.";
-                    ok = matched;
+                    effect = credentialError;
+                    ok = false; status = "error"; stepError = credentialError;
+                    result.HasErrors = true;
+                    if (httpConfig.ContinueOnError)
+                        effect += " Quy trình vẫn chạy tiếp vì bạn bật “tiếp tục khi lỗi”.";
+                    else { result.Failed = true; result.ErrorMessage = credentialError; stopRun = true; }
                     break;
                 }
-                case "validation":
+                if (httpExecutor is null)
                 {
-                    bool bad = EvaluateCondition(current, record);
-                    string message = GetString(current, "message") ?? "Dữ liệu không hợp lệ theo quy tắc.";
-                    if (bad)
-                    {
-                        result.Rejected = true;
-                        result.RejectMessage = message;
-                        effect = $"Từ chối: {message}";
-                        stopwatch.Stop();
-                        result.Trace.Add(new(current.Id, current.Type, current.Label, effect, false,
-                            "error", stopwatch.Elapsed.TotalMilliseconds, message, Snapshot(record)));
-                        AppendSkipped(result, nodes, visited);
-                        return result;
-                    }
-                    effect = "Kiểm tra hợp lệ — đạt.";
+                    effect = "Bước gọi API chưa sẵn sàng trên máy chủ này.";
+                    ok = false; status = "error"; stepError = effect;
+                    result.HasErrors = true;
+                    if (!httpConfig.ContinueOnError) { result.Failed = true; result.ErrorMessage = effect; stopRun = true; }
                     break;
                 }
-                case "setField":
+                HttpNodeExecutor.Result http = await httpExecutor.ExecuteAsync(httpConfig, record, ct);
+                if (http.StatusCode is { } code) record["httpStatus"] = code;
+                record["httpBody"] = http.Body;
+                HttpNodeExecutor.FlattenJsonResponse(http.Body, record);
+                if (http.Success)
                 {
-                    string field = GetString(current, "field") ?? "";
-                    string formula = GetString(current, "formula") ?? "";
-                    if (field.Length > 0 && formula.Length > 0)
-                    {
-                        object? value = EvaluateFormula(formula, record);
-                        record[field] = value;
-                        effect = $"Đặt {field} = {FormatValue(value)} (công thức: {formula}).";
-                        result.Actions.Add(effect);
-                    }
-                    else effect = "Chưa cấu hình trường/công thức.";
-                    break;
-                }
-                case "discount":
-                {
-                    decimal pct = GetDecimal(current, "percent") ?? 0m;
-                    record["discountPercent"] = pct;
-                    effect = $"Áp dụng giảm {pct:0.##}% cho bản ghi/campaign.";
+                    effect = $"Đã gọi API {httpConfig.Method} {http.DisplayUrl}{credentialNote} → HTTP {http.StatusCode}" +
+                             (http.Attempts > 1 ? $" (sau {http.Attempts} lần thử)" : "") + ".";
                     result.Actions.Add(effect);
-                    break;
                 }
-                case "approval":
+                else
                 {
-                    // {fact} placeholders render like notification messages.
-                    string subject = RenderTemplate(
-                        GetString(current, "message") ?? "Yêu cầu duyệt", record);
-                    if (record.ContainsKey("status")) record["status"] = "pending-approval";
-                    effect = ctx.DryRun
-                        ? $"Sẽ tạo yêu cầu duyệt: {subject}."
-                        : $"Đã tạo yêu cầu duyệt: {subject}.";
-                    if (!ctx.DryRun) await AddOutboxAsync(ctx, "approval", "approver", subject,
-                        $"Entity {ctx.Entity} ({ctx.Operation}): {WorkflowRunService.MaskedJson(record)}", ct);
-                    result.Actions.Add(effect);
-                    break;
+                    effect = $"Gọi API {httpConfig.Method} {http.DisplayUrl}{credentialNote} thất bại: {http.Error}";
+                    ok = false; status = "error"; stepError = http.Error;
+                    result.HasErrors = true;
+                    if (httpConfig.ContinueOnError)
+                        effect += " Quy trình vẫn chạy tiếp vì bạn bật “tiếp tục khi lỗi”.";
+                    else { result.Failed = true; result.ErrorMessage = http.Error; stopRun = true; }
                 }
-                case "createCoupon":
-                {
-                    string code = (GetString(current, "code") ?? "STUDIO10").Trim().ToUpperInvariant();
-                    decimal pct = (GetDecimal(current, "percent") ?? 10m) / 100m;
-                    if (ctx.DryRun)
-                    {
-                        effect = $"Sẽ tạo coupon {code} giảm {pct:P0}.";
-                    }
-                    else
-                    {
-                        bool exists = await db.Promotions.AnyAsync(
-                            p => p.TenantId == ctx.TenantId && p.Code == code && p.IsActive, ct);
-                        if (!exists)
-                        {
-                            int version = (await db.Promotions
-                                .Where(p => p.TenantId == ctx.TenantId && p.Code == code)
-                                .MaxAsync(p => (int?)p.Version, ct) ?? 0) + 1;
-                            db.Promotions.Add(new PromotionRule
-                            {
-                                TenantId = ctx.TenantId, Code = code,
-                                Description = "Tạo từ Workflow Studio",
-                                DiscountType = "Percent", Value = pct,
-                                MaxDiscountAmount = GetDecimal(current, "maxDiscount"),
-                                Version = version
-                            });
-                            await db.SaveChangesAsync(ct);
-                        }
-                        effect = exists ? $"Coupon {code} đã tồn tại — giữ nguyên."
-                                        : $"Đã tạo coupon {code} giảm {pct:P0}.";
-                    }
-                    result.Actions.Add(effect);
-                    break;
-                }
-                case "notification":
-                {
-                    (effect, ok, stepError) = await RunNotificationAsync(current, record, ctx, ct);
-                    if (!ok)
-                    {
-                        status = "error";
-                        result.HasErrors = true;
-                        // A failed send does not stop the workflow; the step
-                        // is marked error so history shows it clearly.
-                    }
-                    result.Actions.Add(effect);
-                    break;
-                }
-                case "generatePdf":
-                {
-                    (effect, ok, stepError) = await RunGeneratePdfAsync(current, record, ctx, ct);
-                    if (!ok)
-                    {
-                        status = "error";
-                        result.HasErrors = true;
-                        result.Failed = true;
-                        result.ErrorMessage = stepError;
-                        stopRun = true;
-                    }
-                    else result.Actions.Add(effect);
-                    break;
-                }
-                case "decisionTable":
-                {
-                    (effect, ok, stepError) = await RunDecisionTableAsync(current, record, ctx, ct);
-                    if (!ok)
-                    {
-                        status = "error";
-                        result.HasErrors = true;
-                        result.Failed = true;
-                        result.ErrorMessage = stepError;
-                        stopRun = true;
-                    }
-                    else result.Actions.Add(effect);
-                    break;
-                }
-                case "end":
-                    effect = "Kết thúc quy trình.";
-                    break;
-                default:
-                    effect = $"Bước '{current.Label}' đã chạy.";
-                    break;
+                break;
             }
-
-            stopwatch.Stop();
-            result.Trace.Add(new(current.Id, current.Type, current.Label, effect, ok,
-                status, Math.Round(stopwatch.Elapsed.TotalMilliseconds, 2), stepError, Snapshot(record)));
-            if (current.Type == "end" || stopRun) break;
-
-            var nextEdges = outgoing[current.Id];
-            WorkflowEdge? next = branch is null
-                ? nextEdges.FirstOrDefault()
-                : nextEdges.FirstOrDefault(e => string.Equals(e.Kind, branch, StringComparison.OrdinalIgnoreCase))
-                  ?? nextEdges.FirstOrDefault(e => e.Kind is "dependsOn" or "next" or "");
-            current = next is null ? null : byId[next.To];
+            case "condition":
+            case "segment":
+            {
+                bool matched = EvaluateCondition(current, record);
+                branch = matched ? "true" : "false";
+                effect = $"Điều kiện {DescribeCondition(current, record)} → {(matched ? "ĐÚNG" : "SAI")}.";
+                ok = matched;
+                break;
+            }
+            case "validation":
+            {
+                bool bad = EvaluateCondition(current, record);
+                string message = GetString(current, "message") ?? "Dữ liệu không hợp lệ theo quy tắc.";
+                if (bad)
+                {
+                    result.Rejected = true;
+                    result.RejectMessage = message;
+                    effect = $"Từ chối: {message}";
+                    ok = false; status = "error"; stepError = message; stopRun = true;
+                }
+                effect = "Kiểm tra hợp lệ — đạt.";
+                break;
+            }
+            case "setField":
+            {
+                string field = GetString(current, "field") ?? "";
+                string formula = GetString(current, "formula") ?? "";
+                if (field.Length > 0 && formula.Length > 0)
+                {
+                    object? value = EvaluateFormula(formula, record);
+                    record[field] = value;
+                    effect = $"Đặt {field} = {FormatValue(value)} (công thức: {formula}).";
+                    result.Actions.Add(effect);
+                }
+                else effect = "Chưa cấu hình trường/công thức.";
+                break;
+            }
+            case "discount":
+            {
+                decimal pct = GetDecimal(current, "percent") ?? 0m;
+                record["discountPercent"] = pct;
+                effect = $"Áp dụng giảm {pct:0.##}% cho bản ghi/campaign.";
+                result.Actions.Add(effect);
+                break;
+            }
+            case "approval":
+            {
+                // {fact} placeholders render like notification messages.
+                string subject = RenderTemplate(
+                    GetString(current, "message") ?? "Yêu cầu duyệt", record);
+                if (record.ContainsKey("status")) record["status"] = "pending-approval";
+                effect = ctx.DryRun
+                    ? $"Sẽ tạo yêu cầu duyệt: {subject}."
+                    : $"Đã tạo yêu cầu duyệt: {subject}.";
+                if (!ctx.DryRun) await AddOutboxAsync(ctx, "approval", "approver", subject,
+                    $"Entity {ctx.Entity} ({ctx.Operation}): {WorkflowRunService.MaskedJson(record)}", ct);
+                result.Actions.Add(effect);
+                break;
+            }
+            case "createCoupon":
+            {
+                string code = (GetString(current, "code") ?? "STUDIO10").Trim().ToUpperInvariant();
+                decimal pct = (GetDecimal(current, "percent") ?? 10m) / 100m;
+                if (ctx.DryRun)
+                {
+                    effect = $"Sẽ tạo coupon {code} giảm {pct:P0}.";
+                }
+                else
+                {
+                    bool exists = await db.Promotions.AnyAsync(
+                        p => p.TenantId == ctx.TenantId && p.Code == code && p.IsActive, ct);
+                    if (!exists)
+                    {
+                        int version = (await db.Promotions
+                            .Where(p => p.TenantId == ctx.TenantId && p.Code == code)
+                            .MaxAsync(p => (int?)p.Version, ct) ?? 0) + 1;
+                        db.Promotions.Add(new PromotionRule
+                        {
+                            TenantId = ctx.TenantId, Code = code,
+                            Description = "Tạo từ Workflow Studio",
+                            DiscountType = "Percent", Value = pct,
+                            MaxDiscountAmount = GetDecimal(current, "maxDiscount"),
+                            Version = version
+                        });
+                        await db.SaveChangesAsync(ct);
+                    }
+                    effect = exists ? $"Coupon {code} đã tồn tại — giữ nguyên."
+                                    : $"Đã tạo coupon {code} giảm {pct:P0}.";
+                }
+                result.Actions.Add(effect);
+                break;
+            }
+            case "notification":
+            {
+                (effect, ok, stepError) = await RunNotificationAsync(current, record, ctx, ct);
+                if (!ok)
+                {
+                    status = "error";
+                    result.HasErrors = true;
+                    // A failed send does not stop the workflow; the step
+                    // is marked error so history shows it clearly.
+                }
+                result.Actions.Add(effect);
+                break;
+            }
+            case "generatePdf":
+            {
+                (effect, ok, stepError) = await RunGeneratePdfAsync(current, record, ctx, ct);
+                if (!ok)
+                {
+                    status = "error";
+                    result.HasErrors = true;
+                    result.Failed = true;
+                    result.ErrorMessage = stepError;
+                    stopRun = true;
+                }
+                else result.Actions.Add(effect);
+                break;
+            }
+            case "decisionTable":
+            {
+                (effect, ok, stepError) = await RunDecisionTableAsync(current, record, ctx, ct);
+                if (!ok)
+                {
+                    status = "error";
+                    result.HasErrors = true;
+                    result.Failed = true;
+                    result.ErrorMessage = stepError;
+                    stopRun = true;
+                }
+                else result.Actions.Add(effect);
+                break;
+            }
+            case "end":
+                effect = "Kết thúc quy trình.";
+                break;
+            default:
+                effect = $"Bước '{current.Label}' đã chạy.";
+                break;
         }
-        AppendSkipped(result, nodes, visited);
-        return result;
+        return new NodeOutcome(effect, ok, status, stepError, branch, stopRun);
     }
 
     /// <summary>

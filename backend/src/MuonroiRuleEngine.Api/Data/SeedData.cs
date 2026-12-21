@@ -236,6 +236,20 @@ public static class SeedData
                 GraphJson = JsonSerializer.Serialize(graph, JsonOptions), Version = 1
             });
         }
+        if (!await db.Workflows.AnyAsync(w =>
+                w.TenantId == "default" &&
+                w.Name == Services.StudioDefaults.PackingFeeWorkflowName, ct))
+        {
+            db.Workflows.Add(new WorkflowDefinition
+            {
+                TenantId = "default",
+                Name = Services.StudioDefaults.PackingFeeWorkflowName,
+                Status = "published",
+                GraphJson = JsonSerializer.Serialize(
+                    Services.StudioDefaults.PackingFeeTemplate(), JsonOptions),
+                Version = 1
+            });
+        }
         if (!await db.PdfTemplates.AnyAsync(ct))
         {
             var template = Services.StudioDefaults.DefaultPdfTemplate();

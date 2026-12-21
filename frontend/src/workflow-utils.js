@@ -36,6 +36,9 @@ export const NODE_DEFS = {
   approval:     {icon:'checkCircle', label:'Cần duyệt', group:'Hành động', desc:'Tạo yêu cầu duyệt trong hộp thư đi', generic:true},
   notification: {icon:'bell', label:'Gửi thông báo', group:'Hành động', desc:'Gửi email/Slack thật khi có khoá kết nối, chưa có thì ghi hộp thư đi', generic:true},
   generatePdf:  {icon:'file', label:'Tạo PDF', group:'Hành động', desc:'Xếp hàng tạo PDF vào hộp thư đi', generic:true},
+  loop:         {icon:'repeat', label:'Lặp qua danh sách', group:'Luồng nâng cao', desc:'Lặp từng mục, gom kết quả', generic:true},
+  merge:        {icon:'merge', label:'Gộp nhánh (chờ hội tụ)', group:'Luồng nâng cao', desc:'Chờ các nhánh xong rồi gộp dữ liệu', generic:true},
+  subWorkflow:  {icon:'layers', label:'Gọi quy trình con', group:'Luồng nâng cao', desc:'Chạy quy trình đã xuất bản khác như một bước', generic:true},
   end:          {icon:'flag', label:'Kết thúc', group:'Bắt đầu', desc:'Điểm kết thúc quy trình', generic:true}
 };
 export const LOCKED_TYPES = new Set(['cart','stock','generatedDiscount','final']);
@@ -107,12 +110,25 @@ export const CONFIG_FIELDS = {
   shipping: [F('mode','Cách tính','string','threshold',['threshold','flat']),
     F('freeShippingThreshold','Miễn phí khi đơn từ','number',300), F('flatFee','Phí cố định','number',0)],
   tax: [F('taxRatePercent','Thuế suất % (để trống = theo quốc gia)','number',null)],
-  risk: [F('reviewThreshold','Ngưỡng điểm cần duyệt (để trống = của shop)','number',null)]
+  risk: [F('reviewThreshold','Ngưỡng điểm cần duyệt (để trống = của shop)','number',null)],
+  loop: [F('sourceFact','Danh sách sẽ lặp','string','items',[],true),
+    F('itemFact','Dữ liệu mục hiện tại','string','item'), F('indexFact','Số thứ tự vòng','string','index'),
+    F('collectFact','Trường gom kết quả'), F('resultFact','Danh sách kết quả','string','loopResults'),
+    F('maxIterations','Số vòng tối đa','number',50),
+    F('onItemError','Khi một mục lỗi','string','stop',['stop','continue'])],
+  merge: [F('mergePolicy','Cách gộp dữ liệu','string','lastWins',['lastWins','firstWins']),
+    F('onBranchError','Khi một nhánh lỗi','string','continue',['continue','fail'])],
+  subWorkflow: [F('workflowId','Quy trình con','string','',[],true),
+    F('inputMapping','Ghép dữ liệu đưa vào (mỗi dòng: tenCon=tenHienTai)'),
+    F('outputMapping','Ghép kết quả lấy về (mỗi dòng: tenHienTai=tenCon)'),
+    F('onChildError','Khi quy trình con lỗi','string','stop',['stop','continue'])]
 };
 
 function portsFor(type) {
   const inputs = TRIGGER_TYPES.has(type) ? [] : [{kind:'in', label:{vi:'Đầu vào', en:'Input'}}];
   const outputs = NO_OUTPUT_TYPES.has(type) ? []
+    : type === 'loop'
+      ? [{kind:'each', label:{vi:'Mỗi mục', en:'Each item'}}, {kind:'done', label:{vi:'Xong vòng lặp', en:'After loop'}}]
     : BRANCH_TYPES.has(type)
       ? [{kind:'true', label:{vi:'Đúng', en:'True'}}, {kind:'false', label:{vi:'Sai', en:'False'}}]
       : [{kind:'dependsOn', label:{vi:'Tiếp theo', en:'Next'}}];
@@ -204,6 +220,10 @@ export function defaultConfig(type) {
     'webhook-trigger':{secret:''},
     'schedule-trigger':{scheduleKind:'daily', time:'09:00', everyMinutes:30, weekday:1,
       cron:'0 9 * * *', timezone:'Asia/Bangkok'},
+    loop:{sourceFact:'items', itemFact:'item', indexFact:'index', collectFact:'', resultFact:'loopResults',
+      maxIterations:50, onItemError:'stop'},
+    merge:{mergePolicy:'lastWins', onBranchError:'continue'},
+    subWorkflow:{workflowId:'', inputMapping:'', outputMapping:'', onChildError:'stop'},
     'http-request':{credentialId:'', method:'GET', url:'https://example.com/', headers:'', body:'',
       timeoutSeconds:15, retry:1, continueOnError:true}
   }[type] || {};
@@ -254,6 +274,9 @@ export function sentenceFor(node) {
         .find(o => String(o.value) === String(credId)) : null;
       return `Gửi ${channelLabel}: “${c.message || ''}”${cred ? ` qua khoá “${cred.label}”` : ''}`;
     }
+    case 'loop': return `Lặp qua từng mục của ${c.sourceFact || 'danh sách'} (tối đa ${c.maxIterations || 50} vòng)${c.collectFact ? `, gom ${c.collectFact} vào ${c.resultFact || 'loopResults'}` : ''}`;
+    case 'merge': return 'Chờ các nhánh hội tụ, gộp dữ liệu rồi đi tiếp';
+    case 'subWorkflow': return `Gọi quy trình con ${publishedWorkflowOptions().find(o => String(o.value) === String(c.workflowId))?.label || c.workflowId || '(chưa chọn)'}`;
     case 'webhook-trigger': return 'Khi hệ thống khác gửi dữ liệu tới địa chỉ webhook';
     case 'schedule-trigger': return `Tự chạy ${scheduleDescribe(c)} (giờ Việt Nam)`;
     case 'http-request': {
@@ -428,6 +451,14 @@ export function credentialOptions(source) {
   return list.map(t => ({value:optValue(t), label:optLabel(t)}))
     .filter(t => t.value !== '');
 }
+/* Published sub-workflow dropdown (publishedWorkflows from /api/ui/options;
+   signed-in users only, own tenant, latest version per name). */
+export function publishedWorkflowOptions() {
+  const list = S.uiOptions?.publishedWorkflows;
+  if (!Array.isArray(list)) return [];
+  return list.map(t => ({value:optValue(t), label:optLabel(t), name:t?.name || optLabel(t)}))
+    .filter(t => t.value !== '');
+}
 export function editionOptions() {
   const list = S.uiOptions?.editions;
   if (!Array.isArray(list) || !list.length) return [];
@@ -464,6 +495,18 @@ function nodeOutputFacts(node) {
         {name:'pdfBytes', label:'Dung lượng PDF (byte)'}];
     case 'createCoupon':
       return [{name:'code', label:'Mã coupon đã tạo'}];
+    case 'loop':
+      return [{name:c.resultFact || 'loopResults', label:'Danh sách kết quả đã gom sau vòng lặp'},
+        {name:'loopCount', label:'Số vòng lặp đã chạy'},
+        ...(c.itemFact ? [{name:c.itemFact, label:'Mục hiện tại trong vòng lặp'}] : []),
+        ...(c.indexFact ? [{name:c.indexFact, label:'Số thứ tự vòng lặp'}] : [])];
+    case 'subWorkflow': {
+      const mapped = String(c.outputMapping || '').split(/[\n;]/)
+        .map(line => line.split('=')[0]?.trim()).filter(Boolean)
+        .map(name => ({name, label:`Kết quả quy trình con: ${name}`}));
+      return mapped.length ? mapped
+        : [{name:'subWorkflowName', label:'Tên quy trình con đã chạy'}];
+    }
     default: // condition/validation/segment/triggers/actions: no new facts
       return [];
   }

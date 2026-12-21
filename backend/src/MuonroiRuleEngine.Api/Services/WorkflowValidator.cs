@@ -83,10 +83,13 @@ public static class WorkflowValidator
             .ToDictionary(g => g.Key, _ => 0, StringComparer.OrdinalIgnoreCase);
         var outgoing = indegree.Keys.ToDictionary(id => id, _ => new List<WorkflowEdge>(),
             StringComparer.OrdinalIgnoreCase);
+        var loopIds = nodes.Where(n => n.Type == "loop").Select(n => n.Id)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
         foreach (WorkflowEdge e in (graph.Edges ?? []).Where(e => ids.Contains(e.From) && ids.Contains(e.To)))
         {
             outgoing[e.From].Add(e);
-            indegree[e.To]++;
+            // An edge back into a loop node ends the loop body — not a cycle.
+            if (!loopIds.Contains(e.To)) indegree[e.To]++;
         }
         var queue = new Queue<string>(indegree.Where(kv => kv.Value == 0).Select(kv => kv.Key));
         int seen = 0;
@@ -117,6 +120,32 @@ public static class WorkflowValidator
                 warnings.Add(new("disconnected",
                     $"Bước '{n.Label}' chưa được nối vào quy trình nên chưa có tác dụng. " +
                     "Kéo nút ● của bước trước tới bước này để nối.", n.Id));
+        }
+        foreach (WorkflowNode n in nodes.Where(n => n.Type == "loop"))
+        {
+            var kinds = outgoing[n.Id].Select(e => e.Kind).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            if (!kinds.Contains("each"))
+                errors.Add(new("loop-body-missing",
+                    $"Bước lặp '{n.Label}' chưa nối cổng “Mỗi mục” tới bước xử lý từng mục. " +
+                    "Hãy kéo đường nối từ cổng Mỗi mục của bước lặp.", n.Id, "sourceFact"));
+            if (!kinds.Contains("done"))
+                warnings.Add(new("loop-done-missing",
+                    $"Bước lặp '{n.Label}' chưa nối cổng “Xong vòng lặp” — quy trình sẽ kết thúc sau vòng lặp. " +
+                    "Nối cổng Xong vòng lặp tới bước tiếp theo nếu còn bước sau.", n.Id));
+            decimal? max = DynamicWorkflowEngine.GetDecimal(n, "maxIterations");
+            if (max is < 1 or > DynamicWorkflowEngine.MaxLoopIterations)
+                errors.Add(new("loop-max-invalid",
+                    $"Bước lặp '{n.Label}' có số vòng tối đa chưa đúng — cần từ 1 đến " +
+                    $"{DynamicWorkflowEngine.MaxLoopIterations}.", n.Id, "maxIterations"));
+        }
+        foreach (WorkflowNode n in nodes.Where(n => n.Type == "merge"))
+        {
+            int incoming = (graph.Edges ?? []).Count(e =>
+                string.Equals(e.To, n.Id, StringComparison.OrdinalIgnoreCase));
+            if (incoming < 2)
+                warnings.Add(new("merge-single-input",
+                    $"Bước gộp nhánh '{n.Label}' mới có {incoming} đường nối vào — " +
+                    "nối ít nhất hai nhánh (song song hoặc Đúng/Sai) vào đây để gộp.", n.Id));
         }
         foreach (WorkflowNode n in nodes.Where(n => n.Type is "condition" or "segment"))
         {

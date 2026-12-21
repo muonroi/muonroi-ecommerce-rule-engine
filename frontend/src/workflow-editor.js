@@ -16,7 +16,7 @@ import { $, esc, toast } from './util.js';
 import {
   LOCKED_TYPES, NODE_DEFS, OPERATORS, WEEKDAYS_VI, availableFactsForNode,
   credentialOptions, cronFromChoices, decisionTables, defaultConfig, fieldOptionList,
-  mergedContract, pdfTemplateOptions,
+  mergedContract, pdfTemplateOptions, publishedWorkflowOptions,
   nextRunPreview, nodeById, sentenceFor, snapshot, topoOrder,
   validateClient, visibleTypes
 } from './workflow-utils.js';
@@ -303,6 +303,44 @@ function panelProps(node) {
     case 'coupon':
       props.infoText = 'Ví dụ WELCOME10, SALE20, FREESHIP, VIPONLY.';
       break;
+    case 'loop':
+      props.fieldOptions = {
+        sourceFact: fieldOptionList(c.sourceFact, node),
+        onItemError: opt([['stop','Dừng vòng lặp khi có lỗi'],
+          ['continue','Bỏ qua mục lỗi, chạy tiếp']])};
+      props.factFields = ['collectFact'];
+      props.factFormats = {collectFact: 'fact'};
+      props.infoText = 'Nối cổng “Mỗi mục” tới các bước xử lý từng mục (dùng dữ liệu item và index, ' +
+        'kéo đường nối từ bước cuối trong vòng quay lại bước lặp để kết thúc vòng), ' +
+        'cổng “Xong vòng lặp” tới bước tiếp theo. Danh sách mẫu: items = [100,200,300]. ' +
+        'Kết quả gom vào loopResults, số vòng đã chạy là loopCount.';
+      break;
+    case 'merge':
+      props.fieldOptions = {
+        mergePolicy: opt([['lastWins','Nhánh chạy sau ghi đè'],['firstWins','Giữ giá trị nhánh đầu tiên']]),
+        onBranchError: opt([['continue','Vẫn đi tiếp với nhánh còn lại'],
+          ['fail','Dừng quy trình khi có nhánh lỗi']])};
+      props.infoText = 'Nối ít nhất hai nhánh vào bước này: một bước nối ra nhiều đường (song song) ' +
+        'hoặc hai nhánh Đúng/Sai cùng hội tụ. Quy trình chờ các nhánh chạy xong, gộp dữ liệu rồi đi tiếp.';
+      break;
+    case 'subWorkflow': {
+      const options = publishedWorkflowOptions()
+        .map(o => ({value:o.value, label:o.label}));
+      if (c.workflowId && !options.some(o => String(o.value) === String(c.workflowId)))
+        options.push({value:c.workflowId, label:`Quy trình: ${c.workflowId}`});
+      props.fieldOptions = {
+        workflowId: options,
+        onChildError: opt([['stop','Dừng quy trình chính'],['continue','Vẫn chạy tiếp bước sau']])};
+      props.factFields = ['inputMapping', 'outputMapping'];
+      props.factFormats = {inputMapping: 'fact', outputMapping: 'fact'};
+      props.infoText = options.length
+        ? 'Chọn quy trình đã xuất bản của shop để gọi như một bước. Ghép dữ liệu mỗi dòng một cặp: ' +
+          'đưa vào dạng tenTrongQuyTrinhCon=tenHienTai, lấy về dạng tenHienTai=tenTrongQuyTrinhCon. ' +
+          'Để trống là dùng chung toàn bộ dữ liệu. Quy trình con không được gọi vòng lại chính nó.'
+        : 'Chưa có quy trình đã xuất bản nào để gọi (hoặc bạn chưa đăng nhập). ' +
+          'Hãy tạo và xuất bản quy trình con trước, rồi quay lại chọn tại đây.';
+      break;
+    }
     case 'customDiscount':
       props.fieldOptions = {
         mode: opt([['percent','Theo phần trăm (%)'],['fixed','Số tiền cố định']]),

@@ -259,4 +259,74 @@ public static class StudioDefaults
             new() { From = "notify", To = "end" }
         ]
     };
+
+    /// <summary>Demo child workflow for the subWorkflow node: computes a
+    /// packing fee from subtotal. Seeded as a published workflow (default
+    /// tenant) so the advanced-flow template runs out of the box.</summary>
+    public const string PackingFeeWorkflowName = "Tính phí đóng gói";
+
+    public static WorkflowGraph PackingFeeTemplate() => new()
+    {
+        Workflow = "packing-fee",
+        Metadata = new() { ["schema"] = "mui.engine.v2", ["templateType"] = "automation" },
+        Nodes =
+        [
+            Node("start", "trigger", "Bắt đầu", 10, 40, 180, new { triggerKind = "manual" }),
+            Node("fee", "setField", "Phí đóng gói 2% tạm tính", 20, 320, 180,
+                new { field = "packingFee", formula = "subtotal * 0.02" }),
+            Node("end", "end", "Kết thúc", 30, 600, 180)
+        ],
+        Edges =
+        [
+            new() { From = "start", To = "fee" },
+            new() { From = "fee", To = "end" }
+        ]
+    };
+
+    /// <summary>Advanced-flow demo: loop over item prices collecting line
+    /// totals, fork two checks that merge, then call the packing-fee
+    /// sub-workflow. Sample facts: items=[100,200,300], total=600.</summary>
+    public static WorkflowGraph AdvancedFlowTemplate() => new()
+    {
+        Workflow = "advanced-flow",
+        Metadata = new() { ["schema"] = "mui.engine.v2", ["templateType"] = "automation" },
+        Nodes =
+        [
+            Node("start", "trigger", "Bắt đầu", 10, 40, 260, new { triggerKind = "manual" }),
+            Node("loop", "loop", "Lặp qua từng món hàng", 20, 300, 260,
+                new { sourceFact = "items", itemFact = "item", indexFact = "index",
+                      collectFact = "lineTotal", resultFact = "loopResults",
+                      maxIterations = 50, onItemError = "stop" }),
+            Node("line", "setField", "Thành tiền từng món", 30, 580, 120,
+                new { field = "lineTotal", formula = "item * 1.1" }),
+            Node("check-a", "setField", "Nhánh A: ghi nhận tổng", 40, 580, 340,
+                new { field = "branchA", formula = "total" }),
+            Node("check-b", "setField", "Nhánh B: ghi nhận số món", 50, 580, 500,
+                new { field = "branchB", formula = "loopCount" }),
+            Node("merge", "merge", "Gộp hai nhánh kiểm tra", 60, 860, 420,
+                new { mergePolicy = "lastWins", onBranchError = "continue" }),
+            Node("sub", "subWorkflow", "Gọi quy trình tính phí đóng gói", 70, 1140, 420,
+                new { workflowId = PackingFeeWorkflowName,
+                      inputMapping = "subtotal=total",
+                      outputMapping = "packingFee=packingFee",
+                      onChildError = "stop" }),
+            Node("notify", "notification", "Thông báo kết quả", 80, 1420, 420,
+                new { channel = "email",
+                      message = "Đã xử lý {loopCount} món, phí đóng gói {packingFee}, chi tiết {loopResults}" }),
+            Node("end", "end", "Kết thúc", 90, 1700, 420)
+        ],
+        Edges =
+        [
+            new() { From = "start", To = "loop" },
+            new() { From = "loop", To = "line", Kind = "each" },
+            new() { From = "line", To = "loop" },
+            new() { From = "loop", To = "check-a", Kind = "done" },
+            new() { From = "loop", To = "check-b", Kind = "done" },
+            new() { From = "check-a", To = "merge" },
+            new() { From = "check-b", To = "merge" },
+            new() { From = "merge", To = "sub" },
+            new() { From = "sub", To = "notify" },
+            new() { From = "notify", To = "end" }
+        ]
+    };
 }

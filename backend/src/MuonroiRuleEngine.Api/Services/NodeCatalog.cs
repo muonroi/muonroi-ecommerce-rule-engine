@@ -56,11 +56,14 @@ public static class NodeCatalog
         /// expose the Đúng/Sai branch ports; everything else one output.</summary>
         public PortDef[] OutputPorts =>
             NoOutputTypes.Contains(Type) ? []
-            : BranchKinds.Contains("true") && BranchKinds.Contains("false")
-                ? [new PortDef("true", "Đúng", "True"), new PortDef("false", "Sai", "False")]
-            : BranchKinds.Contains("dependsOn")
-                ? [new PortDef("dependsOn", "Tiếp theo", "Next")]
-            : [];
+            : BranchKinds.Select(kind => kind switch
+            {
+                "true" => new PortDef("true", "Đúng", "True"),
+                "false" => new PortDef("false", "Sai", "False"),
+                "each" => new PortDef("each", "Mỗi mục", "Each item"),
+                "done" => new PortDef("done", "Xong vòng lặp", "After loop"),
+                _ => new PortDef(kind, "Tiếp theo", "Next")
+            }).ToArray();
     }
 
     private static ConfigField F(string key, string type, bool required, string desc,
@@ -73,6 +76,7 @@ public static class NodeCatalog
 
     private static readonly string[] Next = ["dependsOn"];
     private static readonly string[] Branches = ["true", "false"];
+    private static readonly string[] LoopPorts = ["each", "done"];
 
     // Expression formats the engine understands (see DynamicWorkflowEngine).
     private static readonly ExpressionDef FactFormula =
@@ -327,6 +331,76 @@ public static class NodeCatalog
                 F("documentType", "string", false, "Loại tài liệu PDF sẽ tạo.", "invoice",
                     "invoice", DocumentTypeOptions)
             ], Next),
+        new("loop", "Lặp qua danh sách", "Luồng nâng cao",
+            "Lặp qua từng mục của một danh sách (ví dụ danh sách sản phẩm từ API). " +
+            "Nối cổng “Mỗi mục” tới các bước xử lý từng mục, cổng “Xong vòng lặp” tới bước tiếp theo. " +
+            "Trong vòng lặp dùng dữ liệu mục hiện tại và số thứ tự vòng.",
+            [
+                F("sourceFact", "string", true,
+                    "Trường dữ liệu chứa danh sách sẽ lặp (danh sách JSON, ví dụ kết quả API hoặc dữ liệu mẫu dạng [1,2,3]).",
+                    "items", "items"),
+                F("itemFact", "string", false,
+                    "Tên dữ liệu chứa mục hiện tại trong mỗi vòng lặp.", "item", "item"),
+                F("indexFact", "string", false,
+                    "Tên dữ liệu chứa số thứ tự vòng lặp (bắt đầu từ 1).", "index", "index"),
+                F("collectFact", "string", false,
+                    "Trường sẽ gom lại sau mỗi vòng (ví dụ lineTotal). Để trống nếu chỉ cần chạy các bước trong vòng.",
+                    "", "lineTotal"),
+                F("resultFact", "string", false,
+                    "Tên dữ liệu chứa danh sách kết quả đã gom sau vòng lặp.", "loopResults", "loopResults"),
+                F("maxIterations", "number", false,
+                    "Số vòng lặp tối đa để tránh chạy vô hạn (1 đến 100).", 50, "50"),
+                F("onItemError", "string", false,
+                    "Khi một mục xử lý bị lỗi thì dừng vòng lặp hay bỏ qua mục đó và chạy tiếp?",
+                    "stop", "stop",
+                    [
+                        O("stop", "Dừng vòng lặp khi có lỗi", "Stop the loop on error"),
+                        O("continue", "Bỏ qua mục lỗi, chạy tiếp", "Skip the failed item and continue")
+                    ])
+            ], LoopPorts),
+        new("merge", "Gộp nhánh (chờ hội tụ)", "Luồng nâng cao",
+            "Điểm hội tụ: các nhánh song song (một bước nối ra nhiều đường) hoặc hai nhánh Đúng/Sai " +
+            "cùng nối vào đây; quy trình chờ các nhánh chạy xong, gộp dữ liệu rồi mới đi tiếp.",
+            [
+                F("mergePolicy", "string", false,
+                    "Khi hai nhánh cùng đặt một trường dữ liệu, lấy giá trị của nhánh nào?",
+                    "lastWins", "lastWins",
+                    [
+                        O("lastWins", "Nhánh chạy sau ghi đè", "Later branch wins"),
+                        O("firstWins", "Giữ giá trị nhánh đầu tiên", "First branch wins")
+                    ]),
+                F("onBranchError", "string", false,
+                    "Khi một nhánh bị lỗi, quy trình dừng hay vẫn gộp các nhánh còn lại và đi tiếp?",
+                    "continue", "continue",
+                    [
+                        O("continue", "Vẫn đi tiếp với nhánh còn lại", "Continue with the other branches"),
+                        O("fail", "Dừng quy trình khi có nhánh lỗi", "Stop the workflow on branch error")
+                    ])
+            ], Next),
+        new("subWorkflow", "Gọi quy trình con", "Luồng nâng cao",
+            "Chạy một quy trình đã xuất bản khác của cùng shop như một bước. " +
+            "Ghép dữ liệu đầu vào/đầu ra bằng từng dòng dạng tenMoi=tenCu; để trống là dùng chung toàn bộ dữ liệu. " +
+            "Quy trình con không được gọi vòng lại chính nó.",
+            [
+                F("workflowId", "string", true,
+                    "Quy trình đã xuất bản sẽ được gọi. Xuất bản quy trình con trước rồi chọn tại đây.",
+                    "", "", optionsSource: "publishedWorkflows"),
+                F("inputMapping", "text", false,
+                    "Dữ liệu đưa vào quy trình con, mỗi dòng một cặp dạng tenTrongQuyTrinhCon=tenHienTai " +
+                    "(ví dụ subtotal=total). Để trống để đưa toàn bộ dữ liệu hiện tại.",
+                    "", "subtotal=total"),
+                F("outputMapping", "text", false,
+                    "Kết quả lấy về từ quy trình con, mỗi dòng một cặp dạng tenHienTai=tenTrongQuyTrinhCon " +
+                    "(ví dụ finalTotal=total). Để trống để lấy toàn bộ kết quả của quy trình con.",
+                    "", "finalTotal=total"),
+                F("onChildError", "string", false,
+                    "Khi quy trình con bị lỗi hoặc từ chối dữ liệu, quy trình chính dừng hay chạy tiếp?",
+                    "stop", "stop",
+                    [
+                        O("stop", "Dừng quy trình chính", "Stop the main workflow"),
+                        O("continue", "Vẫn chạy tiếp bước sau", "Continue with the next step")
+                    ])
+            ], Next),
         new("end", "Kết thúc", "Bắt đầu", "Điểm kết thúc quy trình.", [], []),
         // Pricing pipeline nodes (template Tính giá; compiled rules are locked in UI).
         new("cart", "Giỏ hàng", "Tính giá", "Điểm bắt đầu tính giá đơn hàng (rule hệ thống).", [], Next),
@@ -394,6 +468,7 @@ public static class NodeCatalog
         ["Xử lý dữ liệu"] = "Process data",
         ["Tích hợp"] = "Integration",
         ["Hành động"] = "Actions",
+        ["Luồng nâng cao"] = "Advanced flow",
         ["Tính giá"] = "Pricing"
     };
 
@@ -413,6 +488,9 @@ public static class NodeCatalog
         ["createCoupon"] = ("Create coupon", "Creates a real discount code in the system."),
         ["notification"] = ("Send notification", "Sends real email via SMTP or a real Slack message when a vault credential exists; otherwise writes to the outbox. Insert data with {field}."),
         ["generatePdf"] = ("Generate PDF", "Generates a real PDF file from the current data using the chosen template; real runs get a download link, dry runs preview the size."),
+        ["loop"] = ("Loop over a list", "Iterates each item of a list fact (for example products from an API). Connect the Each item port to the per-item steps and After loop to the next step; inside the loop use the current item and iteration index facts."),
+        ["merge"] = ("Merge branches (join)", "Join point: parallel branches (one step connected to several paths) or the True/False branches converge here; the workflow waits for the branches, merges their data, then continues."),
+        ["subWorkflow"] = ("Call sub-workflow", "Runs another published workflow of the same shop as one step. Map input/output data line by line as newName=oldName; empty means share all data. A sub-workflow cannot call itself in a cycle."),
         ["end"] = ("End", "End point of the workflow."),
         ["cart"] = ("Cart", "Pricing start point for an order (system rule)."),
         ["stock"] = ("Check stock", "Rejects the order when out of stock (system rule)."),
@@ -491,6 +569,30 @@ public static class NodeCatalog
         ["freeShippingThreshold"] = ("Miễn phí khi đơn từ", "Free-shipping threshold", "Free shipping for orders from this amount."),
         ["flatFee"] = ("Phí cố định", "Flat fee", "Flat shipping fee per order."),
         ["taxRatePercent"] = ("Thuế suất %", "Tax rate %", "Tax rate percentage."),
+        ["sourceFact"] = ("Danh sách sẽ lặp", "List to iterate",
+            "Data field holding the list to iterate (a JSON list, for example an API result or sample data like [1,2,3])."),
+        ["itemFact"] = ("Dữ liệu mục hiện tại", "Current item fact",
+            "Fact name holding the current item inside each loop iteration."),
+        ["indexFact"] = ("Số thứ tự vòng", "Iteration index fact",
+            "Fact name holding the iteration number (starting at 1)."),
+        ["collectFact"] = ("Trường gom kết quả", "Collect field",
+            "Field collected after each iteration (for example lineTotal). Empty = just run the loop steps."),
+        ["resultFact"] = ("Danh sách kết quả", "Result list fact",
+            "Fact name holding the collected result list after the loop."),
+        ["maxIterations"] = ("Số vòng tối đa", "Max iterations",
+            "Safety cap on loop iterations (1 to 100) so a loop never runs forever."),
+        ["onItemError"] = ("Khi một mục lỗi", "On item error",
+            "Stop the loop or skip the failed item and continue."),
+        ["mergePolicy"] = ("Cách gộp dữ liệu", "Merge policy",
+            "When two branches set the same field, which branch value wins."),
+        ["onBranchError"] = ("Khi một nhánh lỗi", "On branch error",
+            "Continue with the other branches or stop the workflow."),
+        ["workflowId"] = ("Quy trình con", "Sub-workflow",
+            "Published workflow to call. Publish the child workflow first, then pick it here."),
+        ["outputMapping"] = ("Ghép kết quả lấy về", "Map outputs back",
+            "Results taken back from the sub-workflow, one pair per line as currentName=childName. Empty = take all child results."),
+        ["onChildError"] = ("Khi quy trình con lỗi", "On sub-workflow error",
+            "Stop the main workflow or continue with the next step."),
         ["reviewThreshold"] = ("Ngưỡng cần duyệt", "Review threshold", "Risk score threshold needing manual approval.")
     };
 }
