@@ -32,7 +32,9 @@ public sealed class UiContractActivationTests(ApiFactory factory, Phase3Factory 
         JsonElement contract = await ContractAsync();
         Assert.Equal("1.0", contract.GetProperty("contractVersion").GetString());
         Assert.Equal("muonroi-ecommerce-rule-engine", contract.GetProperty("appId").GetString());
-        Assert.True(contract.TryGetProperty("generatedAt", out _));
+        // generatedAt is ISO-8601 UTC ending in "Z" (not "+00:00").
+        string generatedAt = contract.GetProperty("generatedAt").GetString()!;
+        Assert.EndsWith("Z", generatedAt);
         Assert.Equal(33, contract.GetProperty("nodes").GetArrayLength());
         Assert.Equal(NodeCatalog.All.Length, contract.GetProperty("nodes").GetArrayLength());
 

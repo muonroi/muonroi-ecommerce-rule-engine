@@ -372,9 +372,10 @@ public static class NodeCatalog
                     "shop chưa có khoá Slack nào thì thông báo ghi vào hộp thư đi.",
                     "", "", optionsSource: "slackCredentials"),
                 F("to", "string", false,
-                    "Địa chỉ email người nhận. Để trống để lấy từ trường email của dữ liệu. " +
+                    "Địa chỉ email người nhận. Thông báo nội bộ hãy điền email đội vận hành của shop; " +
+                    "gửi cho khách thì điền {email}. Để trống sẽ lấy trường email trong dữ liệu (của khách). " +
                     "Chèn dữ liệu bằng {tenTruong}.",
-                    "", "{email}", expression: SingleBraceFact),
+                    "", "doi-van-hanh@cuahang.example", expression: SingleBraceFact),
                 F("subject", "string", false,
                     "Tiêu đề email. Chèn dữ liệu bằng {tenTruong}.",
                     "Thông báo từ Muonroi Studio", "Đơn mới từ {name}",

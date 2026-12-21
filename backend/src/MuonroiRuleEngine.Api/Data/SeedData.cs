@@ -25,7 +25,7 @@ public static class SeedData
     /// <summary>
     /// EnsureCreated does not add tables to an existing database, so create the
     /// phase-2 Studio tables explicitly (idempotent) for upgraded local DBs.
-    /// Render's ephemeral disk starts fresh, but local Docker volumes persist.
+    /// A fresh database starts empty, but local Docker volumes persist.
     /// </summary>
     private static async Task EnsureStudioTablesAsync(AppDbContext db, CancellationToken ct)
     {

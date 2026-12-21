@@ -98,8 +98,67 @@ export function refreshWorkflow() {
   scheduleSimulate();
 }
 
-export function fitToView() {
-  requestAnimationFrame(() => canvasEl?.fitToView());
+/* Đọc được quan trọng hơn thấy hết: fit vừa khung nhưng sàn zoom 70%.
+   Graph lớn hơn khung ở 70% thì neo góc trên-trái và cho kéo (pan) xem
+   phần còn lại, thay vì thu chữ li ti 35-53%. Component chưa có API
+   zoom/pan công khai nên host đặt qua thuộc tính runtime của nó, có
+   kiểm tra tồn tại và đường lui fitToView + nút phóng to của component. */
+export const MIN_READABLE_ZOOM = 0.7;
+const NODE_W = 190, NODE_H_EST = 124, FIT_PAD = 36;
+function canvasViewport() {
+  return canvasEl?.shadowRoot?.querySelector('.viewport') || null;
+}
+function applyView(zoom, panX, panY) {
+  if (typeof canvasEl.applyTransform === 'function'
+      && 'zoom' in canvasEl && 'panX' in canvasEl && 'panY' in canvasEl) {
+    canvasEl.zoom = zoom; canvasEl.panX = panX; canvasEl.panY = panY;
+    canvasEl.applyTransform();
+    return true;
+  }
+  return false;
+}
+export function fitToView(attempt = 0) {
+  requestAnimationFrame(() => {
+    if (!canvasEl || !S.graph?.nodes?.length) { canvasEl?.fitToView(); return; }
+    const viewport = canvasViewport();
+    const w = viewport?.clientWidth || 0, h = viewport?.clientHeight || 0;
+    if ((w < 50 || h < 50) && attempt < 12) { fitToView(attempt + 1); return; }
+    if (w < 50 || h < 50) { canvasEl.fitToView(); return; }
+    const minX = Math.min(...S.graph.nodes.map(n => n.x || 0));
+    const minY = Math.min(...S.graph.nodes.map(n => n.y || 0));
+    const maxX = Math.max(...S.graph.nodes.map(n => (n.x || 0) + NODE_W));
+    const maxY = Math.max(...S.graph.nodes.map(n => (n.y || 0) + NODE_H_EST));
+    const bw = Math.max(1, maxX - minX), bh = Math.max(1, maxY - minY);
+    const fitZoom = Math.min((w - FIT_PAD * 2) / bw, (h - FIT_PAD * 2) / bh);
+    const zoom = Math.min(1, Math.max(MIN_READABLE_ZOOM, fitZoom));
+    // Vừa khung thì căn giữa; tràn khung ở sàn zoom thì neo đầu graph
+    // vào khung để người dùng kéo xem tiếp, không mất node đầu tiên.
+    const panX = bw * zoom <= w - FIT_PAD * 2
+      ? (w - bw * zoom) / 2 - minX * zoom : FIT_PAD - minX * zoom;
+    const panY = bh * zoom <= h - FIT_PAD * 2
+      ? (h - bh * zoom) / 2 - minY * zoom : FIT_PAD - minY * zoom;
+    if (applyView(zoom, panX, panY)) return;
+    canvasEl.fitToView();
+    const zoomIn = canvasEl.shadowRoot?.querySelector('[data-act="zoom-in"]');
+    const label = canvasEl.shadowRoot?.querySelector('.zoom-label');
+    for (let i = 0; i < 8 && zoomIn && label
+        && parseInt(label.textContent, 10) < MIN_READABLE_ZOOM * 100; i++)
+      zoomIn.click();
+  });
+}
+/* Sau chạy thử/lưu: giữ nguyên zoom/pan của người dùng, trừ khi không
+   còn node nào trong khung (canvas trống) thì fit lại cho đọc được. */
+export function ensureNodesVisible() {
+  if (!canvasEl || !S.graph?.nodes?.length) return;
+  const viewport = canvasViewport();
+  const w = viewport?.clientWidth || 0, h = viewport?.clientHeight || 0;
+  if (w < 50 || h < 50 || !('zoom' in canvasEl)) return;
+  const {zoom, panX, panY} = canvasEl;
+  const anyVisible = S.graph.nodes.some(n => {
+    const x = (n.x || 0) * zoom + panX, y = (n.y || 0) * zoom + panY;
+    return x + NODE_W * zoom > 0 && x < w && y + NODE_H_EST * zoom > 0 && y < h;
+  });
+  if (!anyVisible) fitToView();
 }
 export function selectNode(id) {
   if (!canvasEl) return;
@@ -169,7 +228,7 @@ function onPanelChange(e) {
   const cfg = {...config};
   if (node.type === 'schedule-trigger') {
     cfg.cron = cronFromChoices(cfg);
-    cfg.timezone = 'Asia/Bangkok';
+    cfg.timezone = 'Asia/Ho_Chi_Minh';
   }
   canvasEl.updateNode(nodeId, {config: cfg});
   syncPanelProps(nodeById(nodeId));
@@ -467,8 +526,7 @@ function panelProps(node) {
         weekday: c.scheduleKind === 'weekly',
         time: c.scheduleKind !== 'everyMinutes'};
       props.infoText = `Lần chạy tới dự kiến: ${nextRunPreview(c)} (giờ Việt Nam). ` +
-        'Bấm Xuất bản để kích hoạt lịch. Lưu ý: bản demo miễn phí chỉ chạy lịch khi máy chủ đang thức — ' +
-        'muốn chạy đều 24/7 cần gói máy chủ trả phí hoặc dịch vụ ping bên ngoài.';
+        'Bấm Xuất bản để kích hoạt lịch; lịch chạy theo giờ Việt Nam khi máy chủ đang hoạt động.';
       break;
     case 'http-request': {
       const httpOptions = [{value:'', label:'Không dùng khoá (API công khai)'},

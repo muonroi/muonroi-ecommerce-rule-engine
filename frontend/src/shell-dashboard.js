@@ -6,7 +6,7 @@
 import { defineMuComponents } from '@muonroi/ui-engine-components';
 import { loadAdminPanel } from './admin.js';
 import { client } from './api.js';
-import { $, esc, toast } from './util.js';
+import { $, esc, fmtDateTime, planLabel, toast } from './util.js';
 
 const TAB_TITLES = {
   dashboard: 'Tổng quan',
@@ -31,8 +31,9 @@ function hasPermission(permission) {
   return (currentUser.permissions || []).includes(permission);
 }
 
-/* Menu sidebar theo quyền: chưa đăng nhập thấy mục cơ bản (bấm vào sẽ được
-   mời đăng nhập); User thường không thấy Quản trị; chỉ host thấy tenant. */
+/* Sidebar là lớp điều hướng duy nhất: tên/thứ tự khớp TAB_TITLES và hàng
+   tab ẩn trong studio.html. Mục kỹ thuật (nhúng thử giao diện, tài liệu
+   API) nằm trong "Nâng cao" ở Quản trị, không hiện mặc định. */
 function navItems() {
   const items = [
     {id: 'dashboard', label: 'Tổng quan', icon: 'home'},
@@ -41,14 +42,13 @@ function navItems() {
     {id: 'pdf', label: 'Thiết kế PDF', icon: 'receipt'},
     {id: 'runs', label: 'Lịch sử chạy', icon: 'history'},
     {id: 'logs', label: 'Nhật ký hệ thống', icon: 'list'},
-    {id: 'outbox', label: 'Hộp thư đi', icon: 'inbox'}
+    {id: 'outbox', label: 'Hộp thư đi', icon: 'inbox'},
+    {id: 'billing', label: 'Gói & thanh toán', icon: 'receipt'}
   ];
-  items.push({id: 'billing', label: 'Gói & thanh toán', icon: 'receipt'});
   if (hasPermission('credentials.manage') || currentUser?.isHostAdmin)
     items.push({id: 'credentials', label: 'Kết nối & khoá', icon: 'key'});
   if (hasPermission('users.manage') || currentUser?.isHostAdmin)
-    items.push({id: 'admin', label: currentUser?.isHostAdmin ? 'Quản trị hệ thống' : 'Người dùng & shop', icon: 'users'});
-  items.push({id: 'components', label: 'Nhúng thử component', icon: 'sparkles'});
+    items.push({id: 'admin', label: 'Quản trị', icon: 'users'});
   return items;
 }
 
@@ -57,8 +57,8 @@ function renderShellUser() {
   shellEl.navItems = navItems();
   shellEl.user = currentUser;
   shellEl.setAttribute('tenant-name',
-    currentUser?.isHostAdmin ? 'Host (toàn hệ thống)'
-      : (currentUser?.tenantId || 'Chưa đăng nhập'));
+    currentUser?.isHostAdmin ? 'Toàn hệ thống'
+      : (currentUser?.shopName || (currentUser ? 'Shop của bạn' : 'Chưa đăng nhập')));
 }
 
 export function setShellTitle(tab) {
@@ -74,14 +74,12 @@ export function initShell(switchTab) {
   if (!shellEl) return;
   renderShellUser();
   shellEl.addEventListener('navigate', (event) => {
-    const id = event.detail.id;
-    if (id === 'components') { location.href = '/components-demo.html'; return; }
-    switchTabFn?.(id);
+    switchTabFn?.(event.detail.id);
     document.querySelector('main')?.scrollIntoView({behavior: 'smooth'});
   });
   shellEl.addEventListener('logout', () => $('logoutBtn')?.click());
   shellEl.addEventListener('tenant-change', (event) => {
-    toast(`Đã chọn shop “${event.detail.tenantId}”. Danh sách người dùng bên dưới thuộc shop này.`);
+    toast('Đã chuyển shop đang xem. Danh sách người dùng bên dưới thuộc shop này.');
     loadAdmin(event.detail.tenantId);
   });
   // auth.js phát sự kiện này mỗi khi đăng nhập/đăng xuất/khôi phục phiên.
@@ -107,12 +105,15 @@ function loginPromptHtml(what) {
   return `<div class="locked-panel">
     <strong>Đăng nhập để xem ${esc(what)}</strong>
     <p class="muted">Số liệu thật của shop bạn chỉ hiện sau khi đăng nhập.
-      Thử ngay bằng tài khoản demo (quản trị shop demo) — một chạm là vào.</p>
-    <button class="btn primary" data-login-demo type="button">Đăng nhập bằng tài khoản demo</button>
+      Bấm Dùng thử ngay để có shop riêng, hoặc vào tài khoản demo chung một chạm.</p>
+    <button class="btn primary" data-guest-login type="button">Dùng thử ngay</button>
+    <button class="btn secondary" data-login-demo type="button">Vào tài khoản demo</button>
   </div>`;
 }
 
 function wireLoginDemo(container) {
+  container?.querySelector('[data-guest-login]')?.addEventListener('click', () =>
+    document.querySelector('#authArea [data-guest-login]')?.click());
   container?.querySelector('[data-login-demo]')?.addEventListener('click', () => {
     document.querySelector('#loginBtn')?.click();
     setTimeout(() => $('authDemo')?.click(), 50);
@@ -138,7 +139,7 @@ export async function loadDashboard() {
   }
   if (!hasPermission('dashboard.view')) {
     body.innerHTML = `<div class="locked-panel"><strong>Tài khoản của bạn chưa có quyền xem tổng quan.</strong>
-      <p class="muted">Hãy nhờ quản trị shop cấp quyền “dashboard.view”, hoặc đăng nhập bằng tài khoản demo để xem thử.</p></div>`;
+      <p class="muted">Hãy nhờ quản trị shop cấp quyền xem tổng quan, hoặc vào tài khoản demo để xem thử.</p></div>`;
     return;
   }
   body.innerHTML = '<p class="muted">Đang tải số liệu thật từ máy chủ…</p>';
@@ -157,18 +158,21 @@ export async function loadDashboard() {
          ${stats.recentRuns.map(r => `<tr><td>#${esc(r.id ?? '')}</td>
            <td>${esc(r.workflowName ?? r.workflowId ?? '')}</td>
            <td>${esc(r.status ?? '')}</td>
-           <td>${esc(r.startedAt ? new Date(r.startedAt).toLocaleString('vi-VN') : '')}</td></tr>`).join('')}
+           <td>${esc(r.startedAt ? fmtDateTime(r.startedAt) : '')}</td></tr>`).join('')}
          </table></div>`
-      : '<p class="muted">Chưa có lần chạy thật nào. Xuất bản một quy trình rồi bấm “Chạy thật ngay”, hoặc gửi webhook thử — lần chạy sẽ hiện tại đây và ở tab Lịch sử chạy.</p>';
+      : '<p class="muted">Chưa có lần chạy thật nào. Xuất bản một quy trình rồi bấm “Chạy thật ngay”, hoặc gửi dữ liệu thử — lần chạy sẽ hiện tại đây và ở mục Lịch sử chạy.</p>';
     body.innerHTML = `
       <div class="dash-head">
         <div>
-          <strong>${esc(stats.shopName || (stats.isHostAdmin ? 'Toàn hệ thống (host)' : stats.tenantId || ''))}</strong>
-          <span class="muted"> · Vai trò ${stats.isHostAdmin ? 'Host admin' : esc(stats.role || '')}</span>
+          <strong>${esc(stats.shopName || (stats.isHostAdmin ? 'Toàn hệ thống' : 'Shop của bạn'))}</strong>
+          <span class="muted"> · Vai trò ${stats.isHostAdmin ? 'Quản trị toàn hệ thống'
+            : stats.role === 'Admin' ? 'Quản trị shop' : 'Người dùng'}</span>
         </div>
-        <span class="edition-badge">Gói ${esc(stats.edition || 'Free')}${
-          stats.licenseTier ? ` · License ${esc(stats.licenseTier)}${stats.licenseValid ? '' : ' (chưa hợp lệ)'}` : ''}${
-          stats.subscriptionStatus ? ` · ${esc(stats.subscriptionStatus)}` : ''}</span>
+        <span class="edition-badge">Gói ${esc(planLabel(stats.subscriptionPlan || stats.plan || stats.edition || 'Free'))}${
+          stats.subscriptionStatus ? ` · ${esc({active:'đang hoạt động', trialing:'đang dùng thử',
+            'past-due':'quá hạn thanh toán', cancelled:'đã huỷ'}[stats.subscriptionStatus]
+            || stats.subscriptionStatus)}` : ''}</span>
+        ${stats.licenseTier ? `<span class="muted">Bản quyền hệ thống: ${esc(stats.licenseTier)}${stats.licenseValid ? '' : ' (chưa hợp lệ)'}</span>` : ''}
       </div>
       <div class="stat-grid">${cards}</div>
       <h3>Lần chạy gần đây</h3>${runs}`;

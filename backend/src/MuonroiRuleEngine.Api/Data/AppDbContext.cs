@@ -248,15 +248,16 @@ public sealed class Subscription
     public DateTime UpdatedAt { get; set; } = DateTime.UtcNow;
 }
 
-/// <summary>Simulated (or future Stripe) invoice. Amount in USD; simulated
-/// invoices are clearly labelled and never charge a real card.</summary>
+/// <summary>Simulated (or future Stripe) invoice. Amount in VND
+/// (BillingService.Currency); simulated invoices are clearly labelled
+/// and never charge a real card.</summary>
 public sealed class BillingInvoice
 {
     public int Id { get; set; }
     public string TenantId { get; set; } = "default";
     public string Plan { get; set; } = "Free";
     public decimal Amount { get; set; }
-    public string Currency { get; set; } = "USD";
+    public string Currency { get; set; } = "VND";
     /// <summary>paid | open | void</summary>
     public string Status { get; set; } = "paid";
     public string Provider { get; set; } = "simulated";

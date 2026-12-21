@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.Json;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
@@ -23,9 +24,14 @@ public sealed class BillingController(
 {
     public sealed record CheckoutRequest(string? Plan);
 
+    /// <summary>Vietnamese VND amount, e.g. 449.000đ (no decimals).</summary>
+    private static string VndText(decimal amount) =>
+        amount.ToString("N0", CultureInfo.GetCultureInfo("vi-VN")) + "đ";
+
     private static object PlanDto(BillingService.Plan p) => new
     {
-        key = p.Key, nameVi = p.NameVi, monthlyPriceUsd = p.MonthlyPriceUsd,
+        key = p.Key, nameVi = p.NameVi, monthlyPriceVnd = p.MonthlyPriceVnd,
+        currency = BillingService.Currency,
         maxWorkflows = p.MaxWorkflows == int.MaxValue ? (int?)null : p.MaxWorkflows,
         maxUsers = p.MaxUsers == int.MaxValue ? (int?)null : p.MaxUsers,
         maxRunsPerMonth = p.MaxRunsPerMonth == int.MaxValue ? (int?)null : p.MaxRunsPerMonth,
@@ -76,6 +82,7 @@ public sealed class BillingController(
     public IActionResult Plans() => Ok(new
     {
         simulated = true,
+        currency = BillingService.Currency,
         note = "Thanh toán đang ở chế độ giả lập để dùng thử: chưa thu tiền thật, " +
                "không cần thẻ. Khi nối Stripe thật, nút nâng gói sẽ chuyển tới trang thanh toán của Stripe.",
         plans = BillingService.Plans.Select(PlanDto)
@@ -88,10 +95,12 @@ public sealed class BillingController(
         var (user, shop, error) = await RequireShopAsync(Permissions.DashboardView, ct);
         if (error is not null) return error;
         Subscription sub = await billing.EnsureSubscriptionAsync(shop!, ct);
-        BillingService.Plan plan = BillingService.PlanFor(shop!.Edition);
-        BillingService.Usage usage = await billing.UsageAsync(shop.TenantId, ct);
+        // Subscription plan is the single source of truth (EnsureSubscription
+        // syncs it with the shop edition); never the license tier.
+        BillingService.Plan plan = BillingService.PlanFor(sub.Plan);
+        BillingService.Usage usage = await billing.UsageAsync(shop!.TenantId, ct);
         var invoices = await db.BillingInvoices.AsNoTracking()
-            .Where(i => i.TenantId == shop.TenantId)
+            .Where(i => i.TenantId == shop!.TenantId)
             .OrderByDescending(i => i.Id).Take(24).ToListAsync(ct);
         return Ok(new
         {
@@ -107,6 +116,9 @@ public sealed class BillingController(
                 cancelAtPeriodEnd = sub.CancelAtPeriodEnd
             },
             plan = PlanDto(plan),
+            planLabelVi = BillingService.PlanLabelVi(
+                sub.Plan, sub.Status, shop!.IsDemoSession),
+            isTrial = BillingService.IsTrial(sub.Status, shop!.IsDemoSession),
             usage = new
             {
                 workflows = usage.Workflows, users = usage.Users,
@@ -142,8 +154,8 @@ public sealed class BillingController(
         return Ok(new
         {
             simulated = true,
-            message = plan.MonthlyPriceUsd > 0
-                ? $"Đã nâng lên gói {plan.NameVi} (thanh toán giả lập ${plan.MonthlyPriceUsd}/tháng — " +
+            message = plan.MonthlyPriceVnd > 0
+                ? $"Đã nâng lên gói {plan.NameVi} (thanh toán giả lập {VndText(plan.MonthlyPriceVnd)}/tháng — " +
                   "chưa thu tiền thật, không cần thẻ)."
                 : $"Đã chuyển về gói {plan.NameVi}.",
             subscription = new
@@ -233,14 +245,18 @@ public sealed class BillingController(
         DateTime monthStart = new(DateTime.UtcNow.Year, DateTime.UtcNow.Month, 1,
             0, 0, 0, DateTimeKind.Utc);
         decimal mrr = shops.Where(s => !s.IsDemoSession)
-            .Sum(s => BillingService.PlanFor(s.Edition).MonthlyPriceUsd);
+            .Sum(s => BillingService.PlanFor(s.Edition).MonthlyPriceVnd);
         return Ok(new
         {
             simulated = true,
             note = "Doanh thu giả lập (chưa nối cổng thanh toán thật).",
-            mrrSimulatedUsd = mrr,
-            revenueThisMonthSimulatedUsd = invoices
-                .Where(i => i.Status == "paid" && i.CreatedAt >= monthStart)
+            currency = BillingService.Currency,
+            mrrSimulatedVnd = mrr,
+            // VND invoices only: legacy simulated USD rows (pre-VND
+            // unification) must not pollute the VND revenue total.
+            revenueThisMonthSimulatedVnd = invoices
+                .Where(i => i.Status == "paid" && i.CreatedAt >= monthStart
+                    && i.Currency == BillingService.Currency)
                 .Sum(i => i.Amount),
             subscriptions = shops.Select(s =>
             {
@@ -252,7 +268,8 @@ public sealed class BillingController(
                     status = sub?.Status ?? s.SubscriptionStatus,
                     isDemoSession = s.IsDemoSession,
                     demoExpiresAt = s.DemoExpiresAt,
-                    monthlyPriceUsd = BillingService.PlanFor(s.Edition).MonthlyPriceUsd,
+                    monthlyPriceVnd = BillingService.PlanFor(s.Edition).MonthlyPriceVnd,
+                    currency = BillingService.Currency,
                     currentPeriodEnd = sub?.CurrentPeriodEnd
                 };
             }),

@@ -121,7 +121,7 @@ export function initApiKeyField() {
       status.textContent = 'Khoá hợp lệ (hoặc máy chủ chưa bật bảo vệ ApiKey).';
     } catch (e) {
       status.textContent = e?.status
-        ? 'Khoá chưa đúng: dán giá trị ApiKey trong Render → Environment (không phải AgentApiKey).'
+        ? 'Khoá chưa đúng: dán giá trị ApiKey trong biến môi trường của máy chủ (không phải AgentApiKey).'
         : 'Chưa kiểm tra được khoá (mạng/máy chủ). Khoá vẫn áp dụng cho phiên này.';
     }
   });
@@ -131,8 +131,7 @@ export function initApiKeyField() {
 export function handleApiKeyError(e, action) {
   if (e?.status !== 401) { toast(action + ': ' + e.message); return; }
   if (!authToken()) {
-    toast(action + ': bạn cần đăng nhập trước (bấm “Đăng nhập” ở góc trên, ' +
-      'có sẵn tài khoản demo để thử ngay), rồi thử lại.', 8000);
+    toast(action + ': bạn cần đăng nhập trước (bấm “Dùng thử ngay” hoặc “Đăng nhập” ở góc trên), rồi thử lại.', 8000);
     document.getElementById('loginBtn')?.click();
     return;
   }
@@ -142,7 +141,7 @@ export function handleApiKeyError(e, action) {
   if (details) { details.open = true; details.classList.add('api-key-highlight');
     setTimeout(() => details.classList.remove('api-key-highlight'), 4000);
     details.scrollIntoView({behavior: 'smooth', block: 'center'}); }
-  if (status) status.textContent = 'Khoá chưa đúng: dán giá trị ApiKey trong Render → Environment (không phải AgentApiKey).';
+  if (status) status.textContent = 'Khoá chưa đúng: dán giá trị ApiKey trong biến môi trường của máy chủ (không phải AgentApiKey).';
   input?.focus(); input?.select();
 }
 
@@ -161,18 +160,18 @@ export async function loadUiActivation() {
     ]);
     if (license) window.__muonroiLicense = license;
     badge.textContent = status.scope === 'ui-components'
-      ? `License: ${status.tier} · UI components mở`
-      : 'License: Free (OSS)';
+      ? `Bản quyền hệ thống: ${status.tier}`
+      : 'Bản quyền hệ thống: Miễn phí';
     badge.title = status.scope === 'ui-components'
-      ? 'License hợp lệ — component UI thương mại được mở bằng token kích hoạt ngắn hạn'
-      : 'Chưa có license thương mại — Studio chạy bản OSS đầy đủ';
+      ? 'Bản quyền hệ thống hợp lệ (khác với gói đăng ký của shop)'
+      : 'Chưa có bản quyền thương mại — Studio vẫn dùng đầy đủ tính năng cơ bản';
     // Activation token requires login; anonymous visitors only see the badge.
     if (authToken()) {
       window.__muonroiActivation = (await sdk.activationToken()).raw;
     } else {
       window.__muonroiActivation = undefined;
       if (status.scope === 'ui-components')
-        badge.title = 'Đăng nhập để kích hoạt component UI thương mại cho shop của bạn';
+        badge.title = 'Đăng nhập để kích hoạt bản quyền hệ thống cho shop của bạn';
     }
-  } catch { badge.textContent = 'License: Free (OSS)'; }
+  } catch { badge.textContent = 'Bản quyền hệ thống: Miễn phí'; }
 }

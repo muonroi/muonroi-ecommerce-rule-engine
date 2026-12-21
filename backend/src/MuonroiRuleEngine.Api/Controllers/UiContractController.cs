@@ -75,7 +75,10 @@ public sealed class UiContractController(
             token = result.Token,
             tokenType = "Bearer",
             expiresAt = result.ExpiresAt,
+            plan = Permissions.NormalizeEdition(edition) ?? "Free",
             tier = result.Tier,
+            licenseTier = result.Tier,
+            licenseTierLabelVi = $"Giấy phép máy chủ: {result.Tier}",
             features = result.Features,
             scope = result.Scope,
             limited = result.Limited

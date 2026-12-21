@@ -8,7 +8,7 @@
 import { loadContract } from '@muonroi/ui-engine-contract';
 import { cycleAdjacency, findCycleNode } from './graph-cycle.js';
 import { S } from './state.js';
-import { esc, money } from './util.js';
+import { esc, fmtDateTime, money, planLabel } from './util.js';
 
 /* ───────────────────────── Node definitions ───────────────────────── */
 export const NODE_DEFS = {
@@ -40,10 +40,10 @@ export const NODE_DEFS = {
   loop:         {icon:'repeat', label:'Lặp qua danh sách', group:'Luồng nâng cao', desc:'Lặp từng mục, gom kết quả', generic:true},
   merge:        {icon:'merge', label:'Gộp nhánh (chờ hội tụ)', group:'Luồng nâng cao', desc:'Chờ các nhánh xong rồi gộp dữ liệu', generic:true},
   subWorkflow:  {icon:'layers', label:'Gọi quy trình con', group:'Luồng nâng cao', desc:'Chạy quy trình đã xuất bản khác như một bước', generic:true},
-  code:         {icon:'bot', label:'Mã JavaScript (sandbox)', group:'Luồng nâng cao', desc:'Biểu thức JS trong hộp cát Jint, rẽ nhánh Đúng/Sai', generic:true},
-  feel:         {icon:'branch', label:'Điều kiện FEEL', group:'Luồng nâng cao', desc:'Điều kiện FEEL (DMN), rẽ nhánh Đúng/Sai', generic:true},
-  liquid:       {icon:'note', label:'Mẫu Liquid (văn bản)', group:'Xử lý dữ liệu', desc:'Dựng văn bản từ mẫu và dữ liệu', generic:true},
-  cepCheck:     {icon:'shield', label:'Chống lạm dụng (CEP)', group:'Kiểm tra & rẽ nhánh', desc:'Cảnh báo khi khách thử coupon/đặt đơn quá nhanh', generic:true},
+  code:         {icon:'bot', label:'Mã JavaScript', group:'Luồng nâng cao', desc:'Biểu thức JavaScript chạy trong vùng cách ly an toàn (sandbox), rẽ nhánh Đúng/Sai', generic:true},
+  feel:         {icon:'branch', label:'Điều kiện nâng cao', group:'Luồng nâng cao', desc:'Viết điều kiện dạng total >= 100 (chuẩn FEEL/DMN), rẽ nhánh Đúng/Sai', generic:true},
+  liquid:       {icon:'note', label:'Mẫu văn bản', group:'Xử lý dữ liệu', desc:'Dựng văn bản từ mẫu chứa dữ liệu, vd Xin chào {{ name }} (cú pháp Liquid)', generic:true},
+  cepCheck:     {icon:'shield', label:'Chống lạm dụng', group:'Kiểm tra & rẽ nhánh', desc:'Cảnh báo khi khách thử coupon/đặt đơn quá nhanh trong ít phút (theo dõi hành vi theo thời gian)', generic:true},
   end:          {icon:'flag', label:'Kết thúc', group:'Bắt đầu', desc:'Điểm kết thúc quy trình', generic:true}
 };
 export const LOCKED_TYPES = new Set(['cart','stock','generatedDiscount','final']);
@@ -76,7 +76,7 @@ export const CONFIG_FIELDS = {
       ['everyMinutes','hourly','daily','weekly'],true),
     F('everyMinutes','Mỗi bao nhiêu phút?','number',30), F('time','Lúc mấy giờ? (giờ Việt Nam)','string','09:00'),
     F('weekday','Vào thứ mấy?','number',1), F('cron','Cron','string','0 9 * * *',[],true),
-    F('timezone','Múi giờ','string','Asia/Bangkok')],
+    F('timezone','Múi giờ','string','Asia/Ho_Chi_Minh')],
   condition: [F('field','Trường dữ liệu','string','tier',[],true),
     F('operator','So sánh','string','eq',OPERATORS.map(o => o[0]),true), F('value','Giá trị','string','vip')],
   segment: [F('field','Trường dữ liệu','string','tier',[],true),
@@ -93,7 +93,7 @@ export const CONFIG_FIELDS = {
       ['','First','Unique','Collect','Priority','OutputOrder','CollectSum','CollectMin','CollectMax','CollectCount'])],
   code: [F('expression','Biểu thức JavaScript','string','total > 100',[],true),
     F('outputFields','Trường ghi thêm khi Đúng (mỗi dòng: tenTruong=bieuThuc)')],
-  feel: [F('expression','Biểu thức FEEL','string','total >= 100',[],true),
+  feel: [F('expression','Biểu thức điều kiện','string','total >= 100',[],true),
     F('outputFields','Trường ghi thêm khi Đúng (mỗi dòng: tenTruong=giaTri)')],
   liquid: [F('template','Mẫu văn bản','string','Xin chào {{ name }}',[],true),
     F('outputField','Trường chứa kết quả','string','liquidOutput')],
@@ -162,6 +162,12 @@ function builtInDef(type) {
    any built-in type the payload is missing, so palette/canvas/panel always
    see all 26 types. A BE-only new type is registered in NODE_DEFS too, so
    sentences/wizard/palette filtering pick it up with no FE release. */
+const FRIENDLY_NODE_TEXT = {
+  feel: {label: NODE_DEFS.feel.label, desc: NODE_DEFS.feel.desc},
+  liquid: {label: NODE_DEFS.liquid.label, desc: NODE_DEFS.liquid.desc},
+  cepCheck: {label: NODE_DEFS.cepCheck.label, desc: NODE_DEFS.cepCheck.desc},
+  code: {label: NODE_DEFS.code.label, desc: NODE_DEFS.code.desc}
+};
 let contract = {contractVersion:'built-in', nodes:Object.keys(NODE_DEFS).map(builtInDef)};
 export function mergedContract() { return contract; }
 export function contractDef(type) { return contract.nodes.find(n => n.type === type); }
@@ -176,9 +182,16 @@ export async function loadUiContract() {
       if (node.label?.vi) local.label = node.label.vi;
       if (node.group?.vi) local.group = node.group.vi;
       if (node.description?.vi) local.desc = node.description.vi;
+      // Nhãn thân thiện cho bước nâng cao thắng nhãn kỹ thuật từ máy chủ
+      // (FEEL/Liquid/CEP chỉ còn trong mô tả giải thích một dòng).
+      const friendly = FRIENDLY_NODE_TEXT[node.type];
+      if (friendly) Object.assign(local, friendly);
       const keys = new Set((node.config || []).map(f => f.key));
       const extra = (CONFIG_FIELDS[node.type] || []).filter(f => !keys.has(f.key));
-      return {...node, icon:node.icon || local.icon, config:[...(node.config || []), ...extra]};
+      return {...node, icon:node.icon || local.icon,
+        label:{...(node.label || {}), vi:local.label},
+        description:{...(node.description || {}), vi:local.desc},
+        config:[...(node.config || []), ...extra]};
     });
     const seen = new Set(nodes.map(n => n.type));
     for (const type of Object.keys(NODE_DEFS)) if (!seen.has(type)) nodes.push(builtInDef(type));
@@ -238,7 +251,7 @@ export function defaultConfig(type) {
     generatePdf:{templateId:'', documentType:'invoice'}, pdfOutput:{templateId:'', documentType:'invoice'},
     'webhook-trigger':{secret:''},
     'schedule-trigger':{scheduleKind:'daily', time:'09:00', everyMinutes:30, weekday:1,
-      cron:'0 9 * * *', timezone:'Asia/Bangkok'},
+      cron:'0 9 * * *', timezone:'Asia/Ho_Chi_Minh'},
     loop:{sourceFact:'items', itemFact:'item', indexFact:'index', collectFact:'', resultFact:'loopResults',
       maxIterations:50, onItemError:'stop'},
     merge:{mergePolicy:'lastWins', onBranchError:'continue'},
@@ -295,12 +308,12 @@ export function sentenceFor(node) {
     }
     case 'loop': return `Lặp qua từng mục của ${c.sourceFact || 'danh sách'} (tối đa ${c.maxIterations || 50} vòng)${c.collectFact ? `, gom ${c.collectFact} vào ${c.resultFact || 'loopResults'}` : ''}`;
     case 'merge': return 'Chờ các nhánh hội tụ, gộp dữ liệu rồi đi tiếp';
-    case 'code': return `JavaScript (sandbox): ${c.expression || '(chưa có biểu thức)'} → nhánh Đúng/Sai`;
-    case 'feel': return `Điều kiện FEEL: ${c.expression || '(chưa có biểu thức)'} → nhánh Đúng/Sai`;
-    case 'liquid': return `Dựng văn bản Liquid vào ${c.outputField || 'liquidOutput'}`;
+    case 'code': return `Mã JavaScript: ${c.expression || '(chưa có biểu thức)'} → nhánh Đúng/Sai`;
+    case 'feel': return `Điều kiện nâng cao: ${c.expression || '(chưa có biểu thức)'} → nhánh Đúng/Sai`;
+    case 'liquid': return `Dựng văn bản từ mẫu vào ${c.outputField || 'liquidOutput'}`;
     case 'cepCheck': return c.cepKind === 'order'
-      ? 'Cảnh báo khi khách đặt ≥8 đơn trong 5 phút (CEP)'
-      : 'Cảnh báo khi khách thử coupon ≥5 lần trong 10 phút (CEP)';
+      ? 'Cảnh báo khi khách đặt ≥8 đơn trong 5 phút'
+      : 'Cảnh báo khi khách thử coupon ≥5 lần trong 10 phút';
     case 'subWorkflow': return `Gọi quy trình con ${publishedWorkflowOptions().find(o => String(o.value) === String(c.workflowId))?.label || c.workflowId || '(chưa chọn)'}`;
     case 'webhook-trigger': return 'Khi hệ thống khác gửi dữ liệu tới địa chỉ webhook';
     case 'schedule-trigger': return `Tự chạy ${scheduleDescribe(c)} (giờ Việt Nam)`;
@@ -348,7 +361,7 @@ export function nextRunPreview(c) {
       next.setDate(next.getDate() + add);
     } else if (next <= now) next.setDate(next.getDate() + 1);
   }
-  return next.toLocaleString('vi-VN');
+  return fmtDateTime(next);
 }
 
 export function topoOrder(g) {
@@ -480,7 +493,7 @@ export function publishedWorkflowOptions() {
 export function editionOptions() {
   const list = S.uiOptions?.editions;
   if (!Array.isArray(list) || !list.length) return [];
-  return list.map(e => ({value:optValue(e), label:optLabel(e)})).filter(e => e.value !== '');
+  return list.map(e => ({value:optValue(e), label:planLabel(optValue(e))})).filter(e => e.value !== '');
 }
 export function permissionOptions() {
   const list = S.uiOptions?.permissions;
@@ -526,11 +539,11 @@ function nodeOutputFacts(node) {
         : [{name:'subWorkflowName', label:'Tên quy trình con đã chạy'}];
     }
     case 'cepCheck':
-      return [{name:'cepCount', label:'Số lần trong cửa sổ CEP'},
+      return [{name:'cepCount', label:'Số lần trong khoảng theo dõi'},
         {name:'cepFlagged', label:'Có cảnh báo lạm dụng hay không'},
-        {name:'cepThreshold', label:'Ngưỡng cảnh báo CEP'}];
+        {name:'cepThreshold', label:'Ngưỡng cảnh báo lạm dụng'}];
     case 'liquid':
-      return [{name:c.outputField || 'liquidOutput', label:'Văn bản đã dựng từ mẫu Liquid'}];
+      return [{name:c.outputField || 'liquidOutput', label:'Văn bản đã dựng từ mẫu'}];
     case 'code': case 'feel': {
       return String(c.outputFields || '').split(/\n/)
         .map(line => line.split('=')[0]?.trim()).filter(Boolean)

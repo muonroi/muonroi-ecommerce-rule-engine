@@ -5,7 +5,7 @@ import { api, currentTenantId } from './api.js';
 import { fieldHtml, optionLabel } from './workflow-utils.js';
 import { icon } from './icons.js';
 import { loadOutbox } from './runs-logs.js';
-import { $, esc, toast } from './util.js';
+import { $, confirmDialog, esc, toast } from './util.js';
 
 /* ───────────────────────── Data tab ───────────────────────── */
 
@@ -18,8 +18,17 @@ export async function loadSchemas() {
 }
 export async function loadData() {
   const schema = S.schemas.find(s => s.entity === S.currentEntity);
-  if (!schema) return;
-  const records = await api(`/api/dynamic/${S.currentEntity}?tenantId=${currentTenantId()}`);
+  if (!schema) {
+    $('dataTable').innerHTML = '<p class="muted">Chưa tải được danh mục dữ liệu. Hãy tải lại trang sau ít phút.</p>';
+    return;
+  }
+  let records;
+  try {
+    records = await api(`/api/dynamic/${S.currentEntity}?tenantId=${currentTenantId()}`);
+  } catch (e) {
+    $('dataTable').innerHTML = `<p class="muted">Chưa tải được dữ liệu: ${esc(e.message || 'máy chủ chưa phản hồi')}. Hãy thử lại sau ít phút.</p>`;
+    return;
+  }
   $('dataTable').innerHTML = records.length ? `<div class="table-wrap"><table><tr>${schema.fields.map(f => `<th>${esc(f.label)}</th>`).join('')}<th></th></tr>
     ${records.map(r => `<tr>${schema.fields.map(f => `<td>${esc(r.data[f.name] ?? '')}</td>`).join('')}
       <td style="white-space:nowrap">
@@ -35,7 +44,9 @@ export async function loadData() {
     }));
   $('dataTable').querySelectorAll('[data-del-record]').forEach(b =>
     b.addEventListener('click', async () => {
-      if (!confirm('Xoá bản ghi này? Quy tắc đã xuất bản (nếu có) sẽ chạy trước khi xoá.')) return;
+      if (!await confirmDialog({title: 'Xoá bản ghi này?',
+        message: 'Quy tắc đã xuất bản (nếu có) sẽ chạy trước khi xoá.',
+        confirmLabel: 'Xoá', danger: true})) return;
       try {
         const result = await api(`/api/dynamic/${S.currentEntity}/${b.dataset.delRecord}?tenantId=${currentTenantId()}`, {method:'DELETE'});
         showDataTrace(result, 'Đã xoá bản ghi.');

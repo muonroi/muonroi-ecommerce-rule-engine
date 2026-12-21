@@ -40,7 +40,7 @@ using Muonroi.Templating.Scriban;
 
 WebApplicationBuilder builder = WebApplication.CreateBuilder(args);
 
-// Behind Render/Fly proxy TLS terminates at the edge; honour X-Forwarded-*
+// Behind the reverse proxy TLS terminates at the edge; honour X-Forwarded-*
 // so Request.Scheme/Host (webhook + studio URLs) are https in production.
 builder.Services.Configure<ForwardedHeadersOptions>(options =>
 {
@@ -51,7 +51,7 @@ builder.Services.Configure<ForwardedHeadersOptions>(options =>
 });
 
 // Muonroi structured logging (IMLog<T>): async queue + masking + ECS JSON
-// console lines for Render/host logs. Default providers cleared so output is
+// console lines for host logs. Default providers cleared so output is
 // one structured stream, not duplicated plain-text lines. Level via standard
 // Logging:LogLevel config / env (Logging__LogLevel__Default=Debug).
 builder.Logging.ClearProviders();
@@ -69,7 +69,7 @@ builder.Services.AddSingleton(logRingBuffer);
 builder.Logging.Services.AddSingleton<ILoggerProvider>(sp =>
     new RingBufferLogProvider(logRingBuffer, sp.GetRequiredService<MLogMasker>()));
 
-// Hosting platforms (Fly.io/Render/Railway/...) inject PORT. Bind 0.0.0.0:$PORT
+// Hosting platforms may inject PORT. Bind 0.0.0.0:$PORT
 // unless ASPNETCORE_URLS is explicitly configured.
 string? port = Environment.GetEnvironmentVariable("PORT");
 if (!string.IsNullOrWhiteSpace(port) &&
@@ -195,7 +195,40 @@ builder.Services.AddAuthentication(ApiKeyAuthenticationHandler.SchemeName)
         ApiKeyAuthenticationHandler.SchemeName, _ => { });
 builder.Services.AddAuthorization();
 
-builder.Services.AddControllers();
+builder.Services.AddControllers(options =>
+    // Muonroi Security Testing MSEC001 declarations (public vs auth-required
+    // per endpoint; undeclared endpoints fail the OSS gate in CI).
+    options.Conventions.Add(
+        new MuonroiRuleEngine.Api.Security.SecurityEndpointDeclarations()))
+    // Only this app's controllers are mapped. Referenced Muonroi packages
+    // ship their own controllers (Runtime.Web / DecisionTable.Web FEEL +
+    // ruleset surfaces, AspNetCore well-known, ...); AddControllers would
+    // auto-discover and expose them even when the licensed web surfaces
+    // are disabled and their services unregistered (anonymous FEEL
+    // evaluate + 500s, found by the MSEC001/boundary gate). The licensed
+    // .Web parts return only when licensedWebEnabled.
+    .ConfigureApplicationPartManager(parts =>
+    {
+        var ownAssembly = typeof(Program).Assembly;
+        for (int i = parts.ApplicationParts.Count - 1; i >= 0; i--)
+        {
+            if (parts.ApplicationParts[i] is not
+                Microsoft.AspNetCore.Mvc.ApplicationParts.AssemblyPart part)
+                continue;
+            if (part.Assembly == ownAssembly) continue;
+            string name = part.Assembly.GetName().Name ?? "";
+            bool licensedWebPart = licensedWebEnabled && name is
+                "Muonroi.RuleEngine.Runtime.Web" or
+                "Muonroi.RuleEngine.DecisionTable.Web";
+            if (!licensedWebPart) parts.ApplicationParts.RemoveAt(i);
+        }
+    })
+    .AddJsonOptions(options =>
+{
+    // All API timestamps: ISO-8601 UTC with explicit Z (see converter doc).
+    options.JsonSerializerOptions.Converters.Add(new UtcDateTimeJsonConverter());
+    options.JsonSerializerOptions.Converters.Add(new UtcDateTimeOffsetJsonConverter());
+});
 builder.Services.AddCors(options => options.AddDefaultPolicy(policy =>
     policy.AllowAnyOrigin().AllowAnyHeader().AllowAnyMethod()));
 builder.Services.AddEndpointsApiExplorer();
@@ -437,8 +470,14 @@ app.UseMiddleware<CorrelationMiddleware>();
     });
 }
 app.UseCors();
-app.UseSwagger();
-app.UseSwaggerUI();
+// Swagger is a public API map: Development only by default (MSEC004
+// posture gate). Set Swagger:Enabled=true to expose it elsewhere on purpose.
+if (app.Environment.IsDevelopment() ||
+    builder.Configuration.GetValue("Swagger:Enabled", false))
+{
+    app.UseSwagger();
+    app.UseSwaggerUI();
+}
 
 // Protection for admin/mutating endpoints: signed-in user session OR ApiKey.
 // Gate on when ApiKey configured or Auth:RequireUserForMutations=true; off by
@@ -550,8 +589,12 @@ if (licensedWebEnabled)
     app.MapRuleEngineRuntimeWeb(); // maps controllers + tracing + SignalR hub
 else
     app.MapControllers();
-app.MapHub<StudioHub>("/hubs/studio");
-app.MapGet("/health", () => Results.Ok(new { status = "Healthy", service = "muonroi-rule-engine" }));
+app.MapHub<StudioHub>("/hubs/studio")
+    .WithMetadata(new Muonroi.AspNetCore.Attributes.AuthorizePermissionAttribute(
+        MuonroiRuleEngine.Api.Services.Permissions.DashboardView));
+app.MapGet("/health", () => Results.Ok(new { status = "Healthy", service = "muonroi-rule-engine" }))
+    .WithMetadata(new Muonroi.Core.Abstractions.SecurityTesting.MPublicEndpointAttribute(
+        "Liveness probe for the reverse proxy / container healthcheck; no data."));
 app.MapGet("/api/info", () => Results.Ok(new
 {
     service = "Muonroi E-commerce Pricing Rule Engine",
@@ -565,7 +608,25 @@ app.MapGet("/api/info", () => Results.Ok(new
     uiActivationStatus = "/api/ui/activation-status",
     auth = "/api/auth/login",
     ruleDepth = "/api/rule-depth/capabilities"
-}));
+})).WithMetadata(new Muonroi.Core.Abstractions.SecurityTesting.MPublicEndpointAttribute(
+    "Public service index for the landing page; links only, no tenant data."));
+
+// Angular host (deployed separately, not in this repo) lives under /app;
+// SPA deep links fall back to its index.html when present.
+app.MapFallback("/app/{*path}", async context =>
+{
+    var index = Path.Combine(app.Environment.WebRootPath ?? "wwwroot", "app", "index.html");
+    if (File.Exists(index))
+    {
+        context.Response.ContentType = "text/html";
+        context.Response.Headers.CacheControl = "no-cache";
+        await context.Response.SendFileAsync(index);
+    }
+    else
+    {
+        context.Response.StatusCode = StatusCodes.Status404NotFound;
+    }
+});
 
 await app.RunAsync();
 

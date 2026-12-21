@@ -305,7 +305,7 @@ th,td{overflow-wrap:anywhere}
 
 /* Focus mode (mu-app-shell[focus] hides sidebar/topbar; body.focus-mode
    hides Studio chrome so only editor + palette + properties + run remain). */
-body.focus-mode header,body.focus-mode .hero,body.focus-mode .demo-row,body.focus-mode .tabs,
+body.focus-mode header,body.focus-mode .hero,body.focus-mode .tabs,
 body.focus-mode #guidePanel,body.focus-mode #sessionBanner{display:none}
 body.focus-mode main{padding-top:8px}
 body.focus-mode #tab-workflow .toolbar .toolbar-group:first-child,
@@ -319,3 +319,43 @@ body.focus-mode #pdfPreview{height:calc(100dvh - 300px)!important;min-height:360
 .run-live-steps{margin:6px 0 0;padding-left:18px;line-height:1.7}
 .rt-banner{background:#fef3c7;border:1px solid #f59e0b;color:#78350f;border-radius:12px;
   padding:12px 14px;margin-bottom:12px;line-height:1.55}
+
+/* ── P0 UX: một lớp điều hướng + nhúng + toast ── */
+/* Sidebar là lớp điều hướng duy nhất; hàng tab giữ trong DOM để đồng bộ
+   trạng thái nhưng không hiển thị (standalone lẫn embed). */
+.tabs{display:none!important}
+/* Hero/thẻ bắt đầu + hướng dẫn + trợ giúp chỉ ở màn Tổng quan (landing),
+   không lặp lại trên mọi mục. */
+body:not([data-active-tab="dashboard"]) .hero,
+body:not([data-active-tab="dashboard"]) .demo-row,
+body:not([data-active-tab="dashboard"]) .landing,
+body:not([data-active-tab="dashboard"]) .help-section{display:none}
+body:not([data-active-tab="dashboard"]) #guidePanel{display:none!important}
+.landing{max-width:1680px;margin:16px auto 0;padding:0 14px}
+.landing h1{margin:0 0 6px;font-size:28px;color:var(--brand-dark)}
+.landing p{margin:0;color:var(--muted);line-height:1.55;max-width:760px}
+header.studio-bar{padding:10px 22px}
+.studio-bar-text{margin:0;opacity:.92;font-size:14px}
+/* Embed (?embed=1): host bọc khung ngoài — ẩn chrome trùng lặp, giữ thanh
+   đăng nhập gọn để vẫn dùng thử/đăng nhập được trong khung. */
+html.embed-mode .tabs,body.embed-mode .tabs{display:none!important}
+body.embed-mode .studio-bar-text,body.embed-mode #licenseBadge,
+body.embed-mode .landing,html.embed-mode .studio-bar-text,
+html.embed-mode #licenseBadge,html.embed-mode .landing{display:none}
+body.embed-mode header.studio-bar{background:transparent;color:var(--text);
+  padding:8px 14px;justify-content:flex-end}
+body.embed-mode .badge{background:var(--soft);border-color:var(--border);color:var(--brand-dark)}
+body.embed-mode .icon-btn{border-color:var(--brand);color:var(--brand-dark)}
+body.embed-mode main{padding:0 8px 18px}
+body.embed-mode .hero,body.embed-mode .demo-row{padding:0 8px}
+body.embed-mode #guidePanel{margin-left:8px;margin-right:8px}
+/* Focus mode cũng ẩn landing/demo/help để chỉ còn editor. */
+body.focus-mode .landing,body.focus-mode .demo-row,
+body.focus-mode .help-section{display:none!important}
+/* Toast có nút đóng */
+#toast{display:flex;align-items:center;gap:12px;text-align:left}
+.toast-close{border:0;background:rgba(255,255,255,.16);color:#fff;border-radius:8px;
+  width:34px;height:34px;font-size:20px;line-height:1;cursor:pointer;flex:0 0 auto}
+.toast-close:hover{background:rgba(255,255,255,.3)}
+.advanced-card summary{cursor:pointer;padding:4px 0}
+.advanced-card>summary{font-size:16px}

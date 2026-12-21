@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8"/>
 <meta name="viewport" content="width=device-width, initial-scale=1"/>
-<title>Muonroi Pricing Rule Engine</title>
+<title>Muonroi Studio — Quy tắc tính giá cho shop</title>
 <style>
   :root { --brand:#0c6b6b; --bg:#f6f8f8; --card:#fff; --text:#1d2a2a; --muted:#5b6b6b; }
   * { box-sizing:border-box; }
@@ -44,8 +44,8 @@
 </head>
 <body>
 <header>
-  <h1>Muonroi E-commerce Pricing Rule Engine</h1>
-  <nav><a href="/studio.html"><strong><span data-icon="workflow" data-icon-size="15"></span> Studio kéo thả</strong></a><a href="/components-demo.html">Nhúng thử Web Components</a><a href="/swagger">Swagger / OpenAPI</a><a href="/health">Health</a><a href="/api/rules/catalog">Rule catalog</a></nav>
+  <h1>Muonroi Studio — Quy tắc tính giá</h1>
+  <nav><a href="/studio.html"><strong><span data-icon="workflow" data-icon-size="15"></span> Mở Studio kéo thả</strong></a><a href="#playground">Tính giá thử</a></nav>
 </header>
 <section class="entry-cards" aria-label="Bắt đầu nhanh với Studio">
   <a class="entry-card" href="/studio.html"><span class="icon"><span data-icon="puzzle" data-icon-size="28"></span></span>
@@ -63,7 +63,7 @@
 </section>
 <main id="playground">
   <section class="card">
-    <h2>Đơn hàng / Pricing request</h2>
+    <h2>Đơn hàng mẫu</h2>
     <div>
       <button class="secondary scenario" data-scenario="vip">VIP + coupon</button>
       <button class="secondary scenario" data-scenario="stock">Hết hàng</button>
@@ -71,9 +71,9 @@
       <button class="secondary scenario" data-scenario="fashion">Fashion shop</button>
     </div>
     <div class="row">
-      <div><label>Shop (tenant)</label>
-        <select id="tenantId"><option value="default">default — Muonroi Store</option>
-        <option value="fashion-shop">fashion-shop — Fashion Shop</option></select></div>
+      <div><label>Shop</label>
+        <select id="tenantId"><option value="default">Muonroi Store</option>
+        <option value="fashion-shop">Fashion Shop</option></select></div>
       <div><label>Hạng khách</label>
         <select id="tier"><option>standard</option><option>silver</option><option>gold</option><option>vip</option></select></div>
     </div>
@@ -86,7 +86,7 @@
       <div><label>SKU</label><input id="sku" value="SKU1"/></div>
     </div>
     <div class="row">
-      <div><label>Đơn giá (USD)</label><input id="unitPrice" type="number" step="0.01" value="600"/></div>
+      <div><label>Đơn giá (₫)</label><input id="unitPrice" type="number" step="0.01" value="600"/></div>
       <div><label>Số lượng / Tồn kho</label>
         <div class="row"><input id="quantity" type="number" value="1"/><input id="stock" type="number" value="5"/></div></div>
     </div>
@@ -111,7 +111,7 @@
     <label><input type="checkbox" id="isFirstOrder" style="width:auto"/> Đơn đầu tiên
       &nbsp; <input type="checkbox" id="isCampaignPeriod" style="width:auto"/> Đang campaign</label>
     <div class="actions">
-      <button id="evaluate">Đánh giá giá / Evaluate</button>
+      <button id="evaluate">Tính giá</button>
       <button class="secondary" id="pdfInvoice">Hoá đơn PDF</button>
       <button class="secondary" id="pdfQuotation">Báo giá PDF</button>
       <button class="secondary" id="pdfReport">Báo cáo quyết định PDF</button>
@@ -121,29 +121,35 @@
 
   <section>
     <div class="card">
-      <h2>Kết quả quyết định</h2>
+      <h2>Kết quả tính giá</h2>
       <div id="result"><p class="muted">Chọn kịch bản demo rồi bấm “Đánh giá giá”.</p></div>
     </div>
-    <div class="card" style="margin-top:16px">
-      <h2>Decision tables</h2>
+    <details class="card" style="margin-top:16px">
+      <summary><strong>Nâng cao cho nhà phát triển</strong>
+        <span class="muted">— bảng quyết định, danh mục quy tắc, tài liệu API.</span></summary>
+      <p class="muted"><a href="/swagger">Tài liệu API (Swagger)</a> ·
+        <a href="/components-demo.html">Nhúng thử giao diện</a> ·
+        <a href="/health">Kiểm tra máy chủ</a></p>
+      <h2>Bảng quyết định</h2>
       <div id="tables"><p class="muted">Đang tải…</p></div>
     </div>
     <div class="card" style="margin-top:16px">
-      <h2>Lịch sử chạy (execution history)</h2>
+      <h2>Lịch sử tính giá</h2>
       <div id="history"><p class="muted">Đang tải…</p></div>
       <button class="secondary" id="refreshHistory" style="margin-top:8px">Tải lại</button>
     </div>
-    <div class="card" style="margin-top:16px">
-      <h2>Rule catalog</h2>
+      <h2>Danh mục quy tắc</h2>
       <div id="catalog"><p class="muted">Đang tải…</p></div>
-    </div>
+    </details>
   </section>
 </main>
 <script type="module" src="/icons.js"></script>
 <script>
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const money = (v,c) => Number(v).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2}) + ' ' + c;
+const money = v => new Intl.NumberFormat('vi-VN',{style:'currency',currency:'VND',maximumFractionDigits:0}).format(Number(v||0));
+const fmtDateTime = v => new Intl.DateTimeFormat('vi-VN',{timeZone:'Asia/Ho_Chi_Minh',dateStyle:'short',timeStyle:'short'}).format(new Date(v));
+const decisionVi = d => ({approve:'Duyệt tự động',review:'Cần duyệt tay',reject:'Từ chối'}[d] || d);
 
 const scenarios = {
   vip:     {tenantId:'default',tier:'vip',customerName:'An Nguyen',customerId:'c1',itemName:'Laptop',sku:'SKU1',unitPrice:600,quantity:1,stock:5,category:'electronics',couponCode:'WELCOME10',region:'VN-HCM',country:'VN',loyaltyYears:6,ordersLastHour:0,failedPayments24h:0,couponUses24h:0,isFirstOrder:false,isCampaignPeriod:false},
@@ -179,24 +185,24 @@ async function evaluate() {
   const d = await res.json();
   if (!res.ok) { $('result').innerHTML = '<pre>'+esc(JSON.stringify(d,null,2))+'</pre>'; $('status').textContent=''; return; }
   const rows = [
-    ['Tạm tính', money(d.subtotal,d.currency)],
-    ['Giảm giá ('+(d.totalDiscountRate*100).toFixed(0)+'%)', '-'+money(d.discountAmount,d.currency)],
-    ['Coupon', '-'+money(d.couponDiscountAmount,d.currency)],
-    ['Vận chuyển', money(d.shippingFee,d.currency)],
-    ['Thuế ('+(d.taxRate*100).toFixed(0)+'%)', money(d.taxAmount,d.currency)],
-    ['<b>Tổng cộng</b>', '<b>'+money(d.grandTotal,d.currency)+'</b>']
+    ['Tạm tính', money(d.subtotal)],
+    ['Giảm giá ('+(d.totalDiscountRate*100).toFixed(0)+'%)', '-'+money(d.discountAmount)],
+    ['Coupon', '-'+money(d.couponDiscountAmount)],
+    ['Vận chuyển', money(d.shippingFee)],
+    ['Thuế ('+(d.taxRate*100).toFixed(0)+'%)', money(d.taxAmount)],
+    ['<b>Tổng cộng</b>', '<b>'+money(d.grandTotal)+'</b>']
   ].map(r=>`<tr><td>${r[0]}</td><td class="num">${r[1]}</td></tr>`).join('');
   const trace = d.trace.map(t=>`<tr><td>${esc(t.ruleCode)}</td><td>${t.order}</td>
-    <td class="${t.isSuccess?'pass':'fail'}">${t.isSuccess?'PASS':'FAIL'}</td>
+    <td class="${t.isSuccess?'pass':'fail'}">${t.isSuccess?'Đạt':'Không đạt'}</td>
     <td class="num">${t.durationMs.toFixed(2)} ms</td><td>${esc((t.errors||[]).join('; '))}</td></tr>`).join('');
   $('result').innerHTML = `
-    <div class="decision ${esc(d.decision)}">${esc(d.decision)}</div>
-    <p class="muted">Execution ${esc(d.executionId)} · ${d.durationMs} ms · risk score ${d.riskScore}</p>
+    <div class="decision ${esc(d.decision)}">${esc(decisionVi(d.decision))}</div>
+    <p class="muted">Lần tính ${esc(d.executionId)} · ${d.durationMs} ms · điểm rủi ro ${d.riskScore}</p>
     <table>${rows}</table>
     <h3>Lý do</h3><ul>${(d.reasons||[]).map(r=>`<li>${esc(r)}</li>`).join('') || '<li>—</li>'}</ul>
-    <h3>Rule trace</h3>
-    <table><tr><th>Rule</th><th>Order</th><th>Kết quả</th><th class="num">Thời gian</th><th>Lỗi</th></tr>${trace}</table>
-    <h3>Facts</h3><pre>${esc(JSON.stringify(d.facts,null,2))}</pre>`;
+    <h3>Từng quy tắc đã chạy</h3>
+    <table><tr><th>Quy tắc</th><th>Thứ tự</th><th>Kết quả</th><th class="num">Thời gian</th><th>Lỗi</th></tr>${trace}</table>
+    <h3>Dữ liệu đã dùng</h3><pre>${esc(JSON.stringify(d.facts,null,2))}</pre>`;
   $('status').textContent = '';
   loadHistory();
 }
@@ -236,26 +242,26 @@ fetch('/api/decision-tables').then(r=>r.json()).then(tables => {
         ${(row.inputCells||[]).map(c=>`<td>${esc(c.expression)}</td>`).join('')}
         ${(row.outputCells||[]).map(c=>`<td>${esc(c.expression)}</td>`).join('')}</tr>`).join('')}
       </table></details>`).join('');
-}).catch(e => $('tables').textContent = e.message);
+}).catch(() => $('tables').textContent = 'Chưa tải được bảng quyết định. Hãy tải lại trang sau ít phút.');
 
 function loadHistory() {
   fetch('/api/executions?pageSize=10').then(r=>r.json()).then(d => {
     $('history').innerHTML = d.items.length
-      ? '<table><tr><th>Thời gian</th><th>Loại</th><th>Shop</th><th>Khách</th><th>Quyết định</th><th class="num">Tổng</th></tr>' +
-        d.items.map(e=>`<tr><td>${esc(new Date(e.createdAt).toLocaleString())}</td><td>${esc(e.kind)}</td>
+      ? '<table><tr><th>Thời gian (giờ Việt Nam)</th><th>Loại</th><th>Shop</th><th>Khách</th><th>Quyết định</th><th class="num">Tổng</th></tr>' +
+        d.items.map(e=>`<tr><td>${esc(fmtDateTime(e.createdAt))}</td><td>${esc(e.kind)}</td>
           <td>${esc(e.tenantId)}</td><td>${esc(e.customerId)}</td>
-          <td class="${esc(e.decision)}"><b>${esc(e.decision)}</b></td>
-          <td class="num">${Number(e.grandTotal).toFixed(2)}</td></tr>`).join('') + '</table>'
+          <td class="${esc(e.decision)}"><b>${esc(decisionVi(e.decision))}</b></td>
+          <td class="num">${esc(money(e.grandTotal))}</td></tr>`).join('') + '</table>'
       : '<p class="muted">Chưa có lần chạy nào.</p>';
-  }).catch(e => $('history').textContent = e.message);
+  }).catch(() => $('history').textContent = 'Chưa tải được lịch sử. Hãy tải lại trang sau ít phút.');
 }
 $('refreshHistory').onclick = loadHistory;
 loadHistory();
 
 fetch('/api/rules/catalog').then(r=>r.json()).then(rules => {
-  $('catalog').innerHTML = '<table><tr><th>Rule</th><th>Order</th><th>DependsOn</th></tr>' +
+  $('catalog').innerHTML = '<table><tr><th>Quy tắc</th><th>Thứ tự</th><th>Chạy sau</th></tr>' +
     rules.map(r=>`<tr><td><b>${esc(r.code)}</b></td><td>${r.order}</td><td>${esc((r.dependsOn||[]).join(', '))}</td></tr>`).join('') + '</table>';
-}).catch(e => $('catalog').textContent = e.message);
+}).catch(() => $('catalog').textContent = 'Chưa tải được danh mục quy tắc. Hãy tải lại trang sau ít phút.');
 </script>
 </body>
 </html>

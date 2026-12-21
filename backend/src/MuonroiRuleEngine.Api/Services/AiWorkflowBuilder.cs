@@ -34,7 +34,7 @@ public sealed class AiWorkflowBuilder(IHttpClientFactory factory, IConfiguration
     {
         if (!IsConfigured)
             return new(false, false, null, null, null, null, [], [],
-                "Chưa bật AI trong app: admin cần đặt AI_API_KEY (Render → Environment).");
+                "Chưa bật AI trong app: admin cần đặt biến môi trường AI_API_KEY trên máy chủ.");
         if (string.IsNullOrWhiteSpace(prompt))
             return new(true, false, null, null, null, null, [], [],
                 "Hãy mô tả workflow bạn muốn bằng một hai câu tiếng Việt.");

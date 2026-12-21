@@ -54,6 +54,15 @@ public sealed class AuthController(AppDbContext db, UserAuthService auth,
                 isGuest = user.IsGuest,
                 isDemoSession = shop?.IsDemoSession ?? false,
                 demoExpiresAt = shop?.DemoExpiresAt,
+                // Subscription plan (guest trial = Free) — the single
+                // source of truth for UI plan display; the server license
+                // tier is reported separately by dashboard/activation.
+                plan = BillingService.PlanFor(shop?.Edition).Key,
+                planLabelVi = BillingService.PlanLabelVi(shop?.Edition,
+                    shop?.SubscriptionStatus, shop?.IsDemoSession ?? false),
+                isTrial = BillingService.IsTrial(shop?.SubscriptionStatus,
+                    shop?.IsDemoSession ?? false),
+                currency = shop?.Currency,
                 orgUnitId = user.OrgUnitId,
                 impersonatedBy = impersonator is null ? null : new
                 {
@@ -89,6 +98,8 @@ public sealed class AuthController(AppDbContext db, UserAuthService auth,
                 error = "Đây là phiên dùng thử tạm thời nên không đăng ký tài khoản vào được. " +
                         "Hãy tạo phiên dùng thử của riêng bạn hoặc đăng ký vào shop thật."
             });
+        // QuotaGate: check + insert must be atomic (parallel-register race).
+        using IDisposable quotaLock = await QuotaGate.AcquireAsync(ct);
         BillingService.QuotaCheck quota = await billing.CheckAsync(tenantId, "user", ct);
         if (!quota.Allowed)
             return StatusCode(StatusCodes.Status403Forbidden, new { error = quota.ErrorVi });
@@ -169,6 +180,8 @@ public sealed class AuthController(AppDbContext db, UserAuthService auth,
         if (!fresh.Ok)
             return StatusCode(fresh.Status, new { error = fresh.Error });
         UserAuthService.SessionUser user = fresh.User!;
+        Shop? shop = user.IsHostAdmin ? null : await db.Shops.AsNoTracking()
+            .FirstOrDefaultAsync(s => s.TenantId == user.TenantId, ct);
         return Ok(new
         {
             user = new
@@ -178,8 +191,14 @@ public sealed class AuthController(AppDbContext db, UserAuthService auth,
                 role = user.Role, isHostAdmin = user.IsHostAdmin,
                 permissions = user.PermissionsList,
                 isGuest = user.IsGuest,
-                isDemoSession = user.DemoExpiresAt is not null,
+                isDemoSession = shop?.IsDemoSession ?? user.DemoExpiresAt is not null,
                 demoExpiresAt = user.DemoExpiresAt,
+                plan = BillingService.PlanFor(shop?.Edition).Key,
+                planLabelVi = BillingService.PlanLabelVi(shop?.Edition,
+                    shop?.SubscriptionStatus, shop?.IsDemoSession ?? false),
+                isTrial = BillingService.IsTrial(shop?.SubscriptionStatus,
+                    shop?.IsDemoSession ?? false),
+                currency = shop?.Currency,
                 orgUnitId = user.OrgUnitId,
                 impersonatedBy = user.IsImpersonating ? new
                 {

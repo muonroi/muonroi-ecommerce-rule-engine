@@ -2,12 +2,12 @@
    Split from the former wwwroot/studio.js; user-facing strings stay Vietnamese. */
 import { S } from './state.js';
 import { api, apiHeaders, client, currentTenantId } from './api.js';
-import { highlightNode, renderWizard, syncNodeStates } from './workflow-editor.js';
+import { ensureNodesVisible, highlightNode, renderWizard, syncNodeStates } from './workflow-editor.js';
 import { cart, entityFields, fieldHtml, optionLabel, selectInput, validateClient } from './workflow-utils.js';
 import { icon } from './icons.js';
 import { switchTab } from './main.js';
 import { loadOutbox, loadRuns } from './runs-logs.js';
-import { $, debounce, esc, money, toast } from './util.js';
+import { $, confirmDialog, debounce, esc, money, toast } from './util.js';
 
 /* ───────────────────────── Simulation panels ───────────────────────── */
 export function cartPayload() {
@@ -41,7 +41,7 @@ export function renderPricingSim() {
     ${fieldHtml('Shop', selectInput('__tenant', cart.tenantId, [['default','Muonroi Store'],['fashion-shop','Fashion Shop']]))}
     ${fieldHtml('Hạng khách', selectInput('__tier', cart.tier, [['standard','Standard'],['silver','Silver'],['gold','Gold'],['vip','VIP']]))}
     <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
-      <div>${fieldHtml('Đơn giá', `<input data-cart="unitPrice" type="number" value="${cart.unitPrice}"/>`)}</div>
+      <div>${fieldHtml('Đơn giá (₫)', `<input data-cart="unitPrice" type="number" value="${cart.unitPrice}"/>`)}</div>
       <div>${fieldHtml('Số lượng', `<input data-cart="quantity" type="number" value="${cart.quantity}"/>`)}</div>
       <div>${fieldHtml('Tồn kho', `<input data-cart="stock" type="number" value="${cart.stock}"/>`)}</div>
       <div>${fieldHtml('Coupon', `<input data-cart="coupon" value="${esc(cart.coupon)}"/>`)}</div>
@@ -78,7 +78,7 @@ export function pricingResultHtml(r, b) {
     <div class="wf-bar"><div class="wf-fill ${cls || ''}" style="width:${Math.min(100, Math.abs(value) / max * 100)}%"></div></div>
     <span class="num">${money(value)}</span></div>`;
   return `<div class="result-big decision-${esc(r.decision)}">${decisionLabel}</div>
-    <p>Tổng cộng <strong>${money(r.grandTotal)} ${esc(r.currency)}</strong>
+    <p>Tổng cộng <strong>${money(r.grandTotal)}</strong>
     ${b ? `· so với quy trình gốc <strong>${S.simResult.deltaVsBaseline <= 0 ? 'giảm' : 'tăng'} ${money(Math.abs(S.simResult.deltaVsBaseline))}</strong>` : ''}</p>
     <div class="waterfall">
       ${bar('Tạm tính', r.subtotal)}
@@ -93,11 +93,16 @@ export function pricingResultHtml(r, b) {
 }
 
 export async function runPricingSim(animate) {
-  if (validateClient().some(i => i.level === 'error')) return;
+  if (validateClient().some(i => i.level === 'error')) {
+    const el = $('simResult');
+    if (el && !S.simResult)
+      el.innerHTML = '<p class="muted">Quy trình còn lỗi ở phần kiểm tra phía trên — sửa xong kết quả sẽ hiện tại đây.</p>';
+    return;
+  }
   try {
     S.simResult = await api('/api/studio/workflows/simulate', {
       method:'POST', body: JSON.stringify({graph: S.graph, request: cartPayload()})});
-    syncNodeStates(); renderWizard();
+    syncNodeStates(); renderWizard(); ensureNodesVisible();
     const el = $('simResult');
     if (el) el.innerHTML = pricingResultHtml(S.simResult.result, S.simResult.baseline);
     if (animate) await animateNodes(S.simResult.executionOrder);
@@ -105,7 +110,11 @@ export async function runPricingSim(animate) {
     if (e.data?.errors) {
       $('wfValidation').innerHTML = e.data.errors.map(i =>
         `<div class="issue error">${icon('ban', 15)} ${esc(i.message)}</div>`).join('');
-    } else toast('Không chạy thử được: ' + e.message);
+    } else {
+      toast('Không chạy thử được: ' + e.message);
+      const el = $('simResult');
+      if (el && !S.simResult) el.innerHTML = '<p class="muted">Chưa tính được kết quả. Hãy thử lại sau ít phút.</p>';
+    }
   }
 }
 
@@ -171,7 +180,9 @@ export function wireFactsForm() {
   });
 }
 export async function runManualReal() {
-  if (!confirm('Chạy thật ngay với dữ liệu mẫu? Các bước hành động (gọi API, tạo coupon, thông báo) sẽ thực thi thật và được ghi vào Run history.')) return;
+  if (!await confirmDialog({title: 'Chạy thật ngay với dữ liệu mẫu?',
+    message: 'Các bước hành động (gọi API, tạo coupon, thông báo) sẽ thực thi thật và được ghi vào Lịch sử chạy.',
+    confirmLabel: 'Chạy thật'})) return;
   try {
     const result = await client().runManual({
       tenantId: currentTenantId(), name: $('wfName').value.trim() || 'Quy trình của tôi',
@@ -180,9 +191,9 @@ export async function runManualReal() {
       record: result.record, trace: result.trace};
     const el = $('genericResult');
     if (el) el.innerHTML = genericResultHtml();
-    toast(result.status === 'success' ? 'Chạy thật xong. Xem chi tiết ở Run history.'
-      : result.status === 'partial' ? 'Chạy xong nhưng có bước lỗi — xem Run history.'
-      : 'Chạy thật bị lỗi/chặn — xem Run history để biết bước nào.');
+    toast(result.status === 'success' ? 'Chạy thật xong. Xem chi tiết ở Lịch sử chạy.'
+      : result.status === 'partial' ? 'Chạy xong nhưng có bước lỗi — xem Lịch sử chạy.'
+      : 'Chạy thật bị lỗi/chặn — xem Lịch sử chạy để biết bước nào.');
     await animateNodes((result.trace || []).filter(t => t.status !== 'skipped').map(t => t.nodeId));
     switchTab('runs');
     await loadRuns(result.runId);
@@ -200,7 +211,7 @@ export function renderGenericSim() {
     promotions:{code:'MOI10', discountPercent:10, active:true}}[entity] || {};
   $('simBody').innerHTML = `
     <p class="muted">Nhập dữ liệu mẫu rồi bấm chạy thử. Đây là chạy khô — chưa lưu gì cả.
-    Khi bạn <b>Xuất bản</b>, quy tắc sẽ áp dụng thật ở tab Dữ liệu của tôi.</p>
+    Khi bạn <b>Xuất bản</b>, quy tắc sẽ áp dụng thật ở mục Dữ liệu của tôi.</p>
     ${fields.map(f => fieldHtml(f.label,
       f.type === 'select'
         ? `<select data-sample="${f.name}">${(f.options || []).map(o =>
@@ -220,7 +231,7 @@ export function renderGenericSim() {
     try {
       S.genericResult = await client().simulate(
         {graph: S.graph, tenantId: currentTenantId(), entity, operation: t.operation || 'Create', record});
-      $('genericResult').innerHTML = genericResultHtml();
+      $('genericResult').innerHTML = genericResultHtml(); ensureNodesVisible();
       await animateNodes(S.genericResult.trace.map(x => x.nodeId));
     } catch (e) { toast('Không chạy thử được: ' + e.message); }
   });
@@ -234,7 +245,7 @@ export function renderAutomationSim() {
       <button class="btn" id="manualRunBtn">${icon('send', 15)} Chạy thật ngay</button>
     </div>
     <p class="muted">Chạy thử không gọi API thật và không lưu gì. Chạy thật thực thi mọi bước
-      và ghi lại ở tab <b>Run history</b>.</p>
+      và ghi lại ở mục <b>Lịch sử chạy</b>.</p>
     <div id="genericResult">${S.genericResult ? genericResultHtml() : ''}</div>`;
   wireFactsForm();
   $('genericRun').addEventListener('click', async () => {
@@ -242,7 +253,7 @@ export function renderAutomationSim() {
       S.genericResult = await client().simulate(
         {graph: S.graph, tenantId: currentTenantId(), entity:'automation',
           operation:'Simulate', record: factsFromRows()});
-      $('genericResult').innerHTML = genericResultHtml();
+      $('genericResult').innerHTML = genericResultHtml(); ensureNodesVisible();
       await animateNodes(S.genericResult.trace.filter(t => t.status !== 'skipped').map(t => t.nodeId));
     } catch (e) { toast('Không chạy thử được: ' + e.message); }
   });
@@ -299,8 +310,10 @@ export function renderCampaignSim() {
     } catch (e) { toast('Không chạy thử được: ' + e.message); }
   });
   $('campaignRunBtn').addEventListener('click', async () => {
-    if (!confirm('Chạy campaign thật? Coupon sẽ được tạo; nếu shop đã có khoá email SMTP/Slack, ' +
-        'thông báo sẽ GỬI THẬT cho từng khách khớp nhóm. Chưa có khoá thì chỉ ghi vào hộp thư đi.')) return;
+    if (!await confirmDialog({title: 'Chạy campaign thật?',
+        message: 'Coupon sẽ được tạo; nếu shop đã có khoá email/Slack, thông báo sẽ GỬI THẬT ' +
+          'cho từng khách khớp nhóm. Chưa có khoá thì chỉ ghi vào hộp thư đi.',
+        confirmLabel: 'Chạy campaign'})) return;
     try {
       S.campaignResult = await api('/api/studio/campaigns/run', {method:'POST',
         body: JSON.stringify({graph: S.graph, tenantId: currentTenantId()})});

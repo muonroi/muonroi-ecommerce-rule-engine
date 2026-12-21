@@ -6,7 +6,7 @@
    session token rides along; the server re-checks permissions and answers
    with friendly Vietnamese errors. */
 import { api, currentTenantId } from './api.js';
-import { $, esc, toast } from './util.js';
+import { $, esc, promptDialog, toast } from './util.js';
 
 let rulesets = [];
 let selected = '';
@@ -14,7 +14,7 @@ let versions = null;
 let busy = false;
 
 function errorText(e) {
-  if (e?.status === 401) return 'Bạn cần đăng nhập để dùng mục này (có sẵn tài khoản demo).';
+  if (e?.status === 401) return 'Bạn cần đăng nhập để dùng mục nâng cao này.';
   if (e?.status === 403) return 'Tài khoản của bạn chưa có quyền cho thao tác này. Hãy nhờ quản trị shop thực hiện.';
   return e?.data?.error || e?.message || 'Máy chủ chưa phản hồi. Hãy thử lại sau ít phút.';
 }
@@ -45,39 +45,39 @@ function render() {
       <td>${statusLabel(v)}</td>
       <td>${esc(v.submittedBy || '—')}</td>
       <td>${v.canaryTenantId || v.canaryPercent != null
-        ? `Canary: ${esc(v.canaryTenantId || (v.canaryPercent + '% tenant'))}` : '—'}</td>
+        ? `Đang chạy thử: ${esc(v.canaryTenantId ? 'một shop' : (v.canaryPercent + '% số shop'))}` : '—'}</td>
       <td class="row-actions">
         ${v.controlStatus === 'pending' ? `
           <button class="btn secondary small" data-rd="approve" data-v="${v.version}" ${busy ? 'disabled' : ''}>Duyệt &amp; chạy</button>
           <button class="btn secondary small" data-rd="reject" data-v="${v.version}" ${busy ? 'disabled' : ''}>Từ chối</button>` : ''}
         ${!v.isActive && v.controlStatus !== 'pending' && v.controlStatus !== 'rejected' ? `
-          <button class="btn secondary small" data-rd="activate" data-v="${v.version}" ${busy ? 'disabled' : ''}>Kích hoạt / rollback</button>
-          <button class="btn secondary small" data-rd="canary" data-v="${v.version}" ${busy ? 'disabled' : ''}>Chạy thử canary</button>` : ''}
+          <button class="btn secondary small" data-rd="activate" data-v="${v.version}" ${busy ? 'disabled' : ''}>Kích hoạt bản này</button>
+          <button class="btn secondary small" data-rd="canary" data-v="${v.version}" ${busy ? 'disabled' : ''}>Chạy thử cho một phần shop</button>` : ''}
         ${v.canaryTenantId || v.canaryPercent != null ? `
-          <button class="btn secondary small" data-rd="promote" data-v="${v.version}" ${busy ? 'disabled' : ''}>Promote canary</button>
-          <button class="btn secondary small" data-rd="canary-rollback" data-v="${v.version}" ${busy ? 'disabled' : ''}>Huỷ canary</button>` : ''}
+          <button class="btn secondary small" data-rd="promote" data-v="${v.version}" ${busy ? 'disabled' : ''}>Áp dụng cho mọi shop</button>
+          <button class="btn secondary small" data-rd="canary-rollback" data-v="${v.version}" ${busy ? 'disabled' : ''}>Huỷ chạy thử</button>` : ''}
       </td>
     </tr>`).join('');
   body.innerHTML = `
     <div class="dash-toolbar">
-      <label>Ruleset động
+      <label>Bộ quy tắc đã xuất bản
         <select id="rdRuleset" class="inline-select">
           ${rulesets.length
             ? rulesets.map(name =>
               `<option value="${esc(name)}" ${name === selected ? 'selected' : ''}>${esc(name)}</option>`).join('')
-            : '<option value="">(chưa có ruleset nào)</option>'}
+            : '<option value="">(chưa có bộ quy tắc nào)</option>'}
         </select>
       </label>
       <button class="btn secondary small" id="rdRefresh" type="button" ${busy ? 'disabled' : ''}>Tải lại</button>
       <button class="btn secondary small" id="rdProliferate" type="button" ${busy || !selected ? 'disabled' : ''}>Sinh kịch bản kiểm thử tự động</button>
-      <button class="btn secondary small" id="rdAuthz" type="button" ${busy ? 'disabled' : ''}>Đối chiếu phân quyền AuthZ</button>
+      <button class="btn secondary small" id="rdAuthz" type="button" ${busy ? 'disabled' : ''}>Đối chiếu phân quyền</button>
     </div>
     ${selected
       ? `<table class="data-table"><thead><tr>
-           <th>Phiên bản</th><th>Trạng thái</th><th>Người gửi</th><th>Canary</th><th></th>
+           <th>Phiên bản</th><th>Trạng thái</th><th>Người gửi</th><th>Chạy thử một phần</th><th></th>
          </tr></thead><tbody>${versionRows || '<tr><td colspan="5">Chưa có phiên bản.</td></tr>'}</tbody></table>`
-      : '<p class="muted">Chưa có ruleset động nào cho shop này. Xuất bản một quy trình qua API ' +
-        'POST /api/rule-depth/rulesets/publish (hoặc chạy shadow-run) rồi tải lại.</p>'}
+      : '<p class="muted">Chưa có bộ quy tắc đã xuất bản nào cho shop này. ' +
+        'Xuất bản một quy trình trước, rồi bấm Tải lại.</p>'}
     <div id="rdResult"></div>`;
   $('rdRefresh')?.addEventListener('click', () => loadRuleDepth());
   $('rdRuleset')?.addEventListener('change', e => { selected = e.target.value; loadVersions(); });
@@ -102,7 +102,7 @@ async function loadVersions() {
 export async function loadRuleDepth() {
   const body = $('ruleDepthBody');
   if (!body) return;
-  body.innerHTML = '<p class="muted">Đang tải ruleset động từ máy chủ…</p>';
+  body.innerHTML = '<p class="muted">Đang tải bộ quy tắc đã xuất bản…</p>';
   try {
     const result = await call(
       `/api/rule-depth/rulesets?tenantId=${encodeURIComponent(currentTenantId())}`);
@@ -129,8 +129,11 @@ async function act(action, version) {
     else if (action === 'activate')
       await call(`${base}/activate${tenant}`, {method: 'POST', body: '{}'});
     else if (action === 'canary') {
-      const percent = Number(prompt(
-        'Chạy thử canary cho bao nhiêu % tenant? (1-100, để trống = chỉ shop hiện tại)', '10'));
+      const answer = await promptDialog({title: 'Chạy thử cho một phần shop',
+        message: 'Áp dụng bản này cho bao nhiêu % số shop? (1–100, để trống = chỉ shop hiện tại)',
+        initial: '10', confirmLabel: 'Chạy thử'});
+      if (answer === null) { busy = false; render(); return; }
+      const percent = Number(answer);
       await call(`${base}/canary${tenant}`, {
         method: 'POST',
         body: JSON.stringify(Number.isFinite(percent) && percent > 0
@@ -160,13 +163,15 @@ async function proliferate() {
     const el = $('rdResult');
     if (el) el.innerHTML = `
       <p><strong>Kịch bản kiểm thử tự động:</strong> ${esc(result.executedOk)}/${esc(result.total)}
-      chạy được qua Runtime thật. ${esc(result.noteVi || '')}</p>
+      chạy được thật. ${esc(result.noteVi || '')}</p>
       <ul>${(result.scenarios || []).slice(0, 10).map(s =>
         `<li>${s.executed ? 'Đạt' : 'Lỗi'} — ${esc(s.name)}: ${esc(s.detail || '')}</li>`).join('')}</ul>`;
   } catch (e) {
     toast(errorText(e));
   } finally {
     busy = false;
+    $('ruleDepthBody')?.querySelectorAll('button[disabled]')
+      .forEach(b => { b.disabled = false; });
   }
 }
 
@@ -178,14 +183,16 @@ async function authzCheck() {
       {method: 'POST', body: '{}'});
     const el = $('rdResult');
     if (el) el.innerHTML = `
-      <p><strong>Đối chiếu AuthZ:</strong> ${esc(result.mismatches)} quyền lệch giữa
-      cổng phiên đăng nhập và rule AuthZ (${esc(result.mode)}).</p>
+      <p><strong>Đối chiếu phân quyền:</strong> ${esc(result.mismatches)} quyền lệch giữa
+      phiên đăng nhập và quy tắc phân quyền.</p>
       <ul>${(result.permissions || []).map(p =>
         `<li>${esc(p.labelVi)} (${esc(p.permission)}): phiên=${p.sessionAllowed ? 'cho phép' : 'chặn'},
-         AuthZ=${p.authzAllowed ? 'cho phép' : 'chặn'}${p.match ? '' : ' — LỆCH'}</li>`).join('')}</ul>`;
+         quy tắc=${p.authzAllowed ? 'cho phép' : 'chặn'}${p.match ? '' : ' — LỆCH'}</li>`).join('')}</ul>`;
   } catch (e) {
     toast(errorText(e));
   } finally {
     busy = false;
+    $('ruleDepthBody')?.querySelectorAll('button[disabled]')
+      .forEach(b => { b.disabled = false; });
   }
 }

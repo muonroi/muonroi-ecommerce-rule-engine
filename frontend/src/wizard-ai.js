@@ -82,7 +82,7 @@ export async function finishWizard() {
       manual: {type:'trigger', label:'Bắt đầu', config:{triggerKind:'manual'}},
       webhook: {type:'webhook-trigger', label:'Nhận dữ liệu từ hệ thống khác', config:{secret:''}},
       schedule: {type:'schedule-trigger', label:'Chạy theo lịch',
-        config:{scheduleKind:'daily', time:'09:00', everyMinutes:30, weekday:1, cron:'0 9 * * *', timezone:'Asia/Bangkok'}},
+        config:{scheduleKind:'daily', time:'09:00', everyMinutes:30, weekday:1, cron:'0 9 * * *', timezone:'Asia/Ho_Chi_Minh'}},
       crud: {type:'trigger', label:'Khi tạo Sản phẩm',
         config:{triggerKind:'crud', entity:'products', operation:'Create', timing:'Before'}}
     }[w.trigger];
@@ -118,7 +118,7 @@ export async function openAiModal() {
       ? '<p class="muted">AI đã bật trong app. Mô tả xong bấm “AI dựng workflow”.</p>'
       : `<div class="issue warning" style="background:#fff3cd;border-radius:10px;padding:11px">
           <strong>Chưa bật AI trong app.</strong> Admin thêm biến <b>AI_API_KEY</b> vào
-          Render → Environment (tuỳ chọn <b>AI_BASE_URL</b>, <b>AI_MODEL</b>) rồi tải lại trang.
+          biến môi trường của máy chủ (tuỳ chọn <b>AI_BASE_URL</b>, <b>AI_MODEL</b>) rồi tải lại trang.
           Trong lúc chờ, bạn vẫn có thể nhờ agent bên ngoài ở mục “Nhờ agent bên ngoài” bên dưới, hoặc tự kéo thả.</div>`;
     $('aiBuildBtn').disabled = !status.configured;
   } catch { $('aiStatus').innerHTML = ''; }
@@ -138,10 +138,10 @@ Việc cần làm:
     <p>Agent bên ngoài (Muse, ChatGPT, trợ lý nội bộ…) có thể dựng workflow giúp bạn qua
       <b>Agent API</b> — bạn không cần biết cú pháp kỹ thuật nào.</p>
     <ol style="line-height:1.65">
-      <li>Admin đặt biến <b>AgentApiKey</b> (một chuỗi bí mật tự chọn) trong Render → Environment.</li>
+      <li>Quản trị đặt biến <b>AgentApiKey</b> (một chuỗi bí mật tự chọn) trong biến môi trường của máy chủ.</li>
       <li>Bạn sao chép đoạn hướng dẫn dưới đây, dán vào agent của bạn kèm khoá và mô tả việc muốn làm.</li>
       <li>Agent tạo <b>bản nháp</b>; bạn mở lên kiểm tra rồi bấm Xuất bản. Workflow do agent tạo
-        có nhãn <span class="agent-badge">${icon('bot', 13)} Agent tạo</span> trong “My Workflows”.</li>
+        có nhãn <span class="agent-badge">${icon('bot', 13)} Agent tạo</span> trong “Quy trình của tôi”.</li>
     </ol>
     <p class="muted">Địa chỉ Agent API: <code>${esc(base)}/api/agent/manifest</code></p>
     <code class="agent-prompt" id="agentPrompt">${esc(prompt)}</code>

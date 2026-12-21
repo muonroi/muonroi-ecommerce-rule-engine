@@ -46,20 +46,21 @@ public sealed class StudioController(
         new { key = "campaign", title = "Chạy campaign",
               description = "Ví dụ: tặng coupon VIP15 cho khách VIP.",
               graph = StudioDefaults.CampaignTemplate() },
-        new { key = "automation", title = "Automation: webhook → HTTP → thông báo",
-              description = "Ví dụ: hệ thống khác gửi đơn tới webhook, đơn lớn thì gọi API và thông báo.",
+        new { key = "automation", title = "Automation: webhook → kiểm tra → thông báo đội vận hành",
+              description = "Ví dụ: hệ thống khác gửi đơn tới webhook; đơn từ 500.000đ trở lên thì " +
+                            "gửi email thông báo cho đội vận hành (địa chỉ mẫu, đổi thành email thật của shop).",
               graph = StudioDefaults.AutomationTemplate() },
         new { key = "schedule", title = "Automation theo lịch",
               description = "Ví dụ: mỗi ngày 9 giờ sáng tự nhắc việc (giờ Việt Nam).",
               graph = StudioDefaults.ScheduleTemplate() },
         new { key = "advanced", title = "Luồng nâng cao: lặp + gộp nhánh + quy trình con",
-              description = "Ví dụ: lặp qua từng món hàng (dữ liệu mẫu items=[100,200,300], total=600), " +
+              description = "Ví dụ: lặp qua từng món hàng (dữ liệu mẫu items=[100000,200000,300000]đ, total=600000đ), " +
                             "hai nhánh kiểm tra gộp lại, rồi gọi quy trình con tính phí đóng gói.",
               graph = StudioDefaults.AdvancedFlowTemplate() },
         new { key = "rule-depth", title = "Chống lạm dụng coupon (CEP) + cộng dồn khuyến mãi",
               description = "Ví dụ: khách thử coupon ≥5 lần/10 phút thì chặn (CEP); " +
                             "khuyến mãi cộng dồn theo bảng CollectSum; kiểm tra bằng JavaScript sandbox; " +
-                            "dựng thông báo bằng Liquid. Dữ liệu mẫu: customerId, tier=vip, subtotal=600, couponCount=2.",
+                            "dựng thông báo bằng Liquid. Dữ liệu mẫu: customerId, tier=vip, subtotal=600000 (đ), couponCount=2.",
               graph = StudioDefaults.RuleDepthTemplate() },
         new { key = "blank", title = "Trang trắng",
               description = "Bắt đầu từ đầu, tự kéo thả các bước.",
@@ -298,6 +299,8 @@ public sealed class StudioController(
         input.TenantId = scope.TenantId!;
         var errors = ValidateGenericGraph(input.Graph);
         if (errors.Count > 0) return BadRequest(new { errors });
+        // QuotaGate covers isNewName + quota check + save atomically.
+        using IDisposable quotaLock = await QuotaGate.AcquireAsync(ct);
         // New workflow name = new quota slot; saving a new version is free.
         bool isNewName = !await db.Workflows.AnyAsync(
             w => w.TenantId == input.TenantId && w.Name == input.Name, ct);
@@ -382,6 +385,7 @@ public sealed class StudioController(
         if (source is null) return NotFound(new { error = "Không tìm thấy quy trình." });
         IActionResult? rowError = await tenantScope.CheckRowAsync(db, HttpContext, source.TenantId, ct);
         if (rowError is not null) return rowError;
+        using IDisposable quotaLock = await QuotaGate.AcquireAsync(ct);
         BillingService.QuotaCheck quota = await billing.CheckAsync(source.TenantId, "workflow", ct);
         if (!quota.Allowed)
             return StatusCode(StatusCodes.Status403Forbidden, new { error = quota.ErrorVi });

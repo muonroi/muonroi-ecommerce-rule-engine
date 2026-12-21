@@ -45,7 +45,7 @@ public sealed class AgentController(
             return StatusCode(StatusCodes.Status503ServiceUnavailable, new
             {
                 error = "Agent API chưa được bật. Admin cần đặt biến môi trường AgentApiKey " +
-                        "(Render → Environment) rồi agent gửi header X-Api-Key khớp với khoá đó."
+                        "trên máy chủ, rồi agent gửi header X-Api-Key khớp với khoá đó."
             });
         string provided = Request.Headers["X-Api-Key"].ToString();
         bool match = provided.Length == expected.Length &&

@@ -258,7 +258,7 @@ public sealed class AiBuilderController(AiWorkflowBuilder builder) : ControllerB
         envVars = new[] { "AI_API_KEY", "AI_BASE_URL", "AI_MODEL" },
         note = builder.IsConfigured
             ? "AI đã bật: mô tả bằng lời, AI dựng bản nháp để bạn duyệt."
-            : "Chưa bật AI trong app. Admin thêm AI_API_KEY vào Render → Environment " +
+            : "Chưa bật AI trong app. Admin đặt biến môi trường AI_API_KEY trên máy chủ " +
               "(tuỳ chọn AI_BASE_URL, AI_MODEL), hoặc nhờ agent bên ngoài qua Agent API."
     });
 
@@ -299,31 +299,70 @@ public sealed class AiBuilderController(AiWorkflowBuilder builder) : ControllerB
 }
 
 /// <summary>
-/// In-Studio log viewer over the masked ring buffer. Protected by the same
-/// optional ApiKey middleware as admin endpoints (open only when no ApiKey
-/// is configured, e.g. local dev — set ApiKey on Render for the public demo).
+/// In-Studio log viewer over the masked ring buffer. Login is ALWAYS
+/// required (401 anonymous, even when no ApiKey is configured): a tenant
+/// session only sees entries tagged with its own tenant, the host admin
+/// (or a valid ApiKey) sees everything including untagged system entries.
 /// </summary>
 [ApiController]
 [Route("api/studio/logs")]
-public sealed class LogsController(MuonroiRuleEngine.Api.Logging.LogRingBuffer buffer) : ControllerBase
+public sealed class LogsController(
+    MuonroiRuleEngine.Api.Logging.LogRingBuffer buffer,
+    AppDbContext db, UserAuthService auth, IConfiguration configuration)
+    : ControllerBase
 {
     [HttpGet]
-    public IActionResult Get(
+    public async Task<IActionResult> Get(
         [FromQuery] string? level = null, [FromQuery] string? q = null,
-        [FromQuery] int take = 100)
+        [FromQuery] int take = 100, CancellationToken ct = default)
     {
-        var entries = buffer.Query(level, q, take);
+        string? apiKey = configuration["ApiKey"];
+        bool apiKeyOk = !string.IsNullOrWhiteSpace(apiKey) &&
+            string.Equals(Request.Headers["X-Api-Key"], apiKey,
+                StringComparison.Ordinal);
+        string? tenantId = null;
+        bool allTenants = apiKeyOk;
+        if (!apiKeyOk)
+        {
+            UserAuthService.FreshSession fresh =
+                await auth.ResolveFreshAsync(db, HttpContext, ct);
+            if (!fresh.Ok)
+                return StatusCode(fresh.Status, new
+                {
+                    error = fresh.Status == StatusCodes.Status401Unauthorized
+                        ? "Bạn cần đăng nhập để xem nhật ký hệ thống. " +
+                          "Hãy đăng nhập ở Muonroi Studio — có sẵn tài khoản demo để thử ngay."
+                        : fresh.Error
+                });
+            UserAuthService.SessionUser user = fresh.User!;
+            if (!user.Has(Permissions.SettingsManage))
+                return StatusCode(StatusCodes.Status403Forbidden, new
+                {
+                    error = $"Tài khoản của bạn chưa có quyền {Permissions.SettingsManage}. " +
+                            "Hãy nhờ quản trị shop (Admin) thực hiện hoặc cấp quyền."
+                });
+            allTenants = user.IsHostAdmin;
+            tenantId = user.TenantId;
+        }
+        var entries = buffer.Query(level, q, take, tenantId, allTenants);
         return Ok(new
         {
             count = entries.Count,
-            note = "Nhật ký trong bộ nhớ (500 dòng gần nhất, đã che khoá bí mật). " +
-                   "Máy chủ ngủ/khởi động lại sẽ xoá — log ECS đầy đủ nằm ở Render Logs.",
+            tenantId = allTenants ? null : tenantId,
+            scope = allTenants ? "all-tenants" : "own-tenant",
+            note = "Nhật ký trong bộ nhớ (500 dòng gần nhất, đã che khoá bí mật), " +
+                   (allTenants
+                       ? "hiển thị mọi shop (quản trị hệ thống). "
+                       : "chỉ hiển thị nhật ký của shop bạn. ") +
+                   "Khởi động lại máy chủ sẽ xoá bộ nhớ đệm này — nhật ký đầy đủ " +
+                   "nằm ở log ECS trên máy chủ.",
             entries = entries.Select(e => new
             {
                 timeUtc = e.TimeUtc,
                 level = e.Level,
                 category = e.Category,
                 message = e.Message,
+                tenantId = e.TenantId,
                 properties = e.Properties
             })
         });

@@ -157,7 +157,7 @@ public sealed class StudioIntegrationTests(ApiFactory factory) : IClassFixture<A
         Assert.Equal(HttpStatusCode.OK, res.StatusCode);
         JsonElement body = await res.Content.ReadFromJsonAsync<JsonElement>();
         Assert.Equal(2, body.GetProperty("matchedCount").GetInt32()); // 2 seeded VIP customers
-        Assert.Equal(60m, body.GetProperty("estimatedCost").GetDecimal()); // 2 * 200 * 15%
+        Assert.Equal(150000m, body.GetProperty("estimatedCost").GetDecimal()); // 2 * 500.000đ * 15% (VND basket)
         Assert.Equal("VIP15", body.GetProperty("couponCodePreview").GetString());
     }
 
