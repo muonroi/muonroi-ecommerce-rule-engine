@@ -1,0 +1,161 @@
+/* Muonroi Studio — Templates, save/publish, My Workflows.
+   Split from the former wwwroot/studio.js; user-facing strings stay Vietnamese. */
+import { S } from './state.js';
+import { client, handleApiKeyError } from './api.js';
+import { fitToView, refreshWorkflow } from './canvas.js';
+import { icon } from './icons.js';
+import { switchTab } from './main.js';
+import { loadRuns } from './runs-logs.js';
+import { factsFromRows, renderSimPanel } from './simulation.js';
+import { $, esc, toast } from './util.js';
+
+/* ───────────────────────── Templates / save / load ───────────────────────── */
+export async function loadTemplate(key, name) {
+  const tpl = S.templates[key];
+  if (!tpl) return;
+  S.graph = JSON.parse(JSON.stringify(tpl.graph));
+  S.templateType = key;
+  S.selectedNodeId = null; S.selectedEdgeIdx = -1; S.simResult = null;
+  S.genericResult = null; S.campaignResult = null; S.undoStack = [];
+  $('wfName').value = name || tpl.title;
+  S.currentDescription = '';
+  S.lastSavedWorkflow = null;
+  $('publishInfo').hidden = true;
+  $('aiBanner').hidden = true;
+  renderSimPanel();
+  refreshWorkflow();
+  fitToView();
+}
+export async function loadSavedWorkflows() {
+  try {
+    const list = await client().workflows.list();
+    $('wfSaved').innerHTML = '<option value="">— chọn để mở —</option>' +
+      list.map(w => `<option value="${w.id}">${esc(w.name)} · v${w.version} · ${w.status === 'published' ? 'đã xuất bản' : 'nháp'}</option>`).join('');
+  } catch { /* optional */ }
+}
+export async function saveWorkflow(status) {
+  try {
+    const saved = await client().workflows.save({
+      tenantId:'default', name: $('wfName').value.trim() || 'Quy trình của tôi',
+      description: S.currentDescription || null, status, graph: S.graph});
+    S.lastSavedWorkflow = saved;
+    toast(status === 'published'
+      ? `Đã xuất bản “${saved.name}” (phiên bản ${saved.version}). Quy tắc bắt đầu áp dụng thật.`
+      : `Đã lưu nháp “${saved.name}” (phiên bản ${saved.version}).`);
+    $('aiBanner').hidden = true;
+    renderPublishInfo(saved, status);
+    loadSavedWorkflows();
+    loadMyWorkflows();
+  } catch (e) { handleApiKeyError(e, 'Không lưu được'); }
+}
+export function renderPublishInfo(saved, status) {
+  const box = $('publishInfo');
+  const parts = [];
+  if (saved.webhookPath) {
+    const url = location.origin + saved.webhookPath;
+    parts.push(status === 'published'
+      ? `<strong>${icon('link', 15)} Địa chỉ webhook của bạn</strong> — đưa cho hệ thống khác để họ gửi dữ liệu vào:
+         <code id="webhookUrl">${esc(url)}</code>
+         <button class="btn secondary small" id="copyWebhook">${icon('copy', 14)} Sao chép địa chỉ</button>
+         <button class="btn secondary small" id="testWebhook">${icon('send', 14)} Gửi thử dữ liệu mẫu</button>
+         <span class="muted">Gửi thử sẽ chạy workflow thật với dữ liệu mẫu ở cột phải và ghi vào Run history.</span>`
+      : `<strong>${icon('link', 15)} Webhook</strong> sẽ hoạt động tại <code>${esc(url)}</code> sau khi bạn bấm <b>Xuất bản</b>.`);
+  }
+  if (saved.nextRunAtUtc)
+    parts.push(`<strong>${icon('clock', 15)} Lịch đã kích hoạt.</strong> Lần chạy tới:
+      <b>${esc(new Date(saved.nextRunAtUtc).toLocaleString('vi-VN'))}</b> (giờ máy của bạn).
+      Lưu ý bản demo miễn phí chỉ chạy khi máy chủ đang thức.`);
+  if (!parts.length) { box.hidden = true; box.innerHTML = ''; return; }
+  box.innerHTML = parts.join('<hr style="border:0;border-top:1px solid #cfe3d4;margin:10px 0"/>');
+  box.hidden = false;
+  $('copyWebhook')?.addEventListener('click', async () => {
+    try { await navigator.clipboard.writeText(location.origin + saved.webhookPath); toast('Đã sao chép địa chỉ webhook.'); }
+    catch { toast('Không sao chép tự động được — hãy bôi đen địa chỉ và copy tay.'); }
+  });
+  $('testWebhook')?.addEventListener('click', async () => {
+    const secret = S.graph.nodes.find(n => n.type === 'webhook-trigger')?.config?.secret;
+    try {
+      const res = await fetch(saved.webhookPath, {method:'POST',
+        headers: {'Content-Type':'application/json', ...(secret ? {'X-Webhook-Secret': secret} : {})},
+        body: JSON.stringify(factsFromRows())});
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || ('Lỗi ' + res.status));
+      toast(`Webhook đã chạy: ${data.status === 'success' ? 'thành công' : data.status}. Xem từng bước ở Run history.`);
+      switchTab('runs');
+      loadRuns(data.runId);
+    } catch (e) { toast('Gửi thử không được: ' + e.message); }
+  });
+}
+
+/* ───────────────────────── My Workflows ───────────────────────── */
+export const TRIGGER_LABELS = {webhook:'Webhook', schedule:'Theo lịch', crud:'Dữ liệu thay đổi',
+  manual:'Chạy tay', pricing:'Tính giá', campaign:'Campaign'};
+export async function loadMyWorkflows() {
+  try {
+    const list = await client().workflows.list();
+    $('myWorkflows').innerHTML = list.length
+      ? `<table><tr><th>Tên</th><th>Bắt đầu bằng</th><th>Trạng thái</th><th>Phiên bản</th><th>Cập nhật</th><th></th></tr>
+        ${list.map(w => `<tr>
+          <td><strong>${esc(w.name)}</strong>
+            ${w.createdBy === 'agent' ? `<span class="agent-badge" title="Do agent ${esc(w.agentName || '')} tạo — bạn duyệt rồi xuất bản">${icon('bot', 13)} Agent tạo</span>` : ''}
+            ${w.description ? `<br/><span class="muted">${esc(w.description)}</span>` : ''}</td>
+          <td>${esc(TRIGGER_LABELS[w.triggerType] || w.triggerType || '—')}
+            ${w.nextRunAtUtc ? `<br/><span class="muted">chạy tới ${esc(new Date(w.nextRunAtUtc).toLocaleString('vi-VN'))}</span>` : ''}</td>
+          <td>${w.status === 'published' ? '<span class="run-badge ok">Đã xuất bản</span>' : '<span class="run-badge skipped">Nháp</span>'}</td>
+          <td>v${w.version}</td>
+          <td>${esc(new Date(w.updatedAt || w.createdAt).toLocaleString('vi-VN'))}</td>
+          <td style="white-space:nowrap">
+            <button class="btn secondary small" data-wf-open="${w.id}">Mở</button>
+            <button class="btn secondary small" data-wf-dup="${w.id}">Nhân bản</button>
+            <button class="btn secondary small" data-wf-rename="${w.id}" data-wf-name="${esc(w.name)}">Đổi tên</button>
+            <button class="btn secondary small" data-wf-del="${w.id}" data-wf-name="${esc(w.name)}">Xoá</button>
+          </td></tr>`).join('')}</table>`
+      : '<p class="muted">Chưa có workflow nào. Bấm “＋ Tạo workflow mới” để dựng cái đầu tiên.</p>';
+    $('myWorkflows').querySelectorAll('[data-wf-open]').forEach(b =>
+      b.addEventListener('click', () => openSavedWorkflow(Number(b.dataset.wfOpen))));
+    $('myWorkflows').querySelectorAll('[data-wf-dup]').forEach(b =>
+      b.addEventListener('click', async () => {
+        try {
+          const copy = await client().workflows.duplicate(b.dataset.wfDup);
+          toast(`Đã nhân bản thành “${copy.name}” (bản nháp).`);
+          loadMyWorkflows(); loadSavedWorkflows();
+        } catch (e) { toast('Không nhân bản được: ' + e.message); }
+      }));
+    $('myWorkflows').querySelectorAll('[data-wf-rename]').forEach(b =>
+      b.addEventListener('click', async () => {
+        const name = prompt('Tên mới cho workflow:', b.dataset.wfName);
+        if (!name || name.trim() === b.dataset.wfName) return;
+        try {
+          await client().workflows.rename(b.dataset.wfRename, name.trim());
+          toast('Đã đổi tên workflow.');
+          loadMyWorkflows(); loadSavedWorkflows();
+        } catch (e) { toast('Không đổi tên được: ' + e.message); }
+      }));
+    $('myWorkflows').querySelectorAll('[data-wf-del]').forEach(b =>
+      b.addEventListener('click', async () => {
+        if (!confirm(`Xoá workflow “${b.dataset.wfName}” và mọi phiên bản của nó? Run history vẫn được giữ.`)) return;
+        try {
+          await client().workflows.delete(b.dataset.wfDel);
+          toast('Đã xoá workflow.');
+          loadMyWorkflows(); loadSavedWorkflows();
+        } catch (e) { toast('Không xoá được: ' + e.message); }
+      }));
+  } catch (e) { $('myWorkflows').textContent = e.message; }
+}
+export async function openSavedWorkflow(id) {
+  const saved = await client().workflows.get(id);
+  S.graph = saved.graph;
+  S.templateType = S.graph.metadata?.templateType || 'blank';
+  S.currentDescription = saved.description || '';
+  S.lastSavedWorkflow = saved;
+  S.selectedNodeId = null; S.selectedEdgeIdx = -1;
+  S.simResult = null; S.genericResult = null; S.campaignResult = null; S.undoStack = [];
+  $('wfName').value = saved.name;
+  $('aiBanner').hidden = true;
+  renderSimPanel();
+  refreshWorkflow();
+  renderPublishInfo(saved, saved.status);
+  switchTab('workflow');
+  fitToView();
+  toast(`Đã mở “${saved.name}” phiên bản ${saved.version} (${saved.status === 'published' ? 'đã xuất bản' : 'nháp'}).`);
+}

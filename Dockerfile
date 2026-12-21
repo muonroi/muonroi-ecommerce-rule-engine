@@ -1,12 +1,23 @@
+# ── Frontend: build Studio (ES modules + @muonroi/ui-engine-* SDK vendor
+#    files) into a wwwroot folder. No bundler; see frontend/scripts/build.mjs.
+#    Requires @muonroi/ui-engine-contract/-client ^0.2.0 on npm.
+FROM node:22-alpine AS frontend
+WORKDIR /frontend
+COPY frontend/package.json ./
+RUN npm install --no-audit --no-fund
+COPY frontend/ ./
+RUN node scripts/build.mjs --out /wwwroot
+
 # Build needs .NET 9 SDK: Muonroi.RuleEngine.SourceGenerators 3.0.0 targets Roslyn 4.13,
 # which the .NET 8 SDK compiler (4.11) silently skips. App itself targets net8.0.
 FROM mcr.microsoft.com/dotnet/sdk:9.0 AS build
 WORKDIR /src
 COPY global.json ./
-COPY src/MuonroiRuleEngine.Api/MuonroiRuleEngine.Api.csproj src/MuonroiRuleEngine.Api/
-RUN dotnet restore src/MuonroiRuleEngine.Api/MuonroiRuleEngine.Api.csproj
-COPY src/ src/
-RUN dotnet publish src/MuonroiRuleEngine.Api/MuonroiRuleEngine.Api.csproj -c Release -o /app --no-restore
+COPY backend/src/MuonroiRuleEngine.Api/MuonroiRuleEngine.Api.csproj backend/src/MuonroiRuleEngine.Api/
+RUN dotnet restore backend/src/MuonroiRuleEngine.Api/MuonroiRuleEngine.Api.csproj
+COPY backend/src/ backend/src/
+COPY --from=frontend /wwwroot backend/src/MuonroiRuleEngine.Api/wwwroot
+RUN dotnet publish backend/src/MuonroiRuleEngine.Api/MuonroiRuleEngine.Api.csproj -c Release -o /app --no-restore
 
 FROM mcr.microsoft.com/dotnet/aspnet:8.0 AS runtime
 WORKDIR /app

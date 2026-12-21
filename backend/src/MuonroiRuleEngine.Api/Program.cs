@@ -1,0 +1,258 @@
+using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.HttpOverrides;
+using Microsoft.EntityFrameworkCore;
+using Muonroi.Governance.License;
+using Muonroi.Pdf.Extensions;
+using Muonroi.RuleEngine.DecisionTable.Web;
+using Muonroi.RuleEngine.Runtime.Web;
+using Muonroi.Core.Abstractions.Context;
+using Muonroi.Logging;
+using Muonroi.Logging.Abstractions;
+using Muonroi.Logging.Ecs;
+using Muonroi.Logging.Masking;
+using MuonroiRuleEngine.Api.License;
+using MuonroiRuleEngine.Api.Logging;
+using Muonroi.RuleEngine.Core;
+using Muonroi.RuleEngine.DecisionTable;
+using MuonroiRuleEngine.Api.Data;
+using MuonroiRuleEngine.Api.Domain;
+using MuonroiRuleEngine.Api.Pdf;
+using MuonroiRuleEngine.Api.Rules;
+using MuonroiRuleEngine.Api.Services;
+
+WebApplicationBuilder builder = WebApplication.CreateBuilder(args);
+
+// Behind Render/Fly proxy TLS terminates at the edge; honour X-Forwarded-*
+// so Request.Scheme/Host (webhook + studio URLs) are https in production.
+builder.Services.Configure<ForwardedHeadersOptions>(options =>
+{
+    options.ForwardedHeaders = ForwardedHeaders.XForwardedFor |
+        ForwardedHeaders.XForwardedProto | ForwardedHeaders.XForwardedHost;
+    options.KnownNetworks.Clear();
+    options.KnownProxies.Clear();
+});
+
+// Muonroi structured logging (IMLog<T>): async queue + masking + ECS JSON
+// console lines for Render/host logs. Default providers cleared so output is
+// one structured stream, not duplicated plain-text lines. Level via standard
+// Logging:LogLevel config / env (Logging__LogLevel__Default=Debug).
+builder.Logging.ClearProviders();
+builder.Logging.AddMuonroiLogging(
+    builder.Configuration.GetValue("Logging:UseAsyncQueue", true));
+builder.Logging.AddMuonroiEcsConsole(o =>
+{
+    o.ServiceName = "muonroi-rule-engine";
+    o.ServiceEnvironment = builder.Environment.EnvironmentName;
+});
+builder.Services.AddSingleton<ISystemExecutionContextAccessor, SystemExecutionContextAccessor>();
+// In-Studio log viewer ring buffer (last 500 entries, masked).
+var logRingBuffer = new LogRingBuffer(capacity: 500);
+builder.Services.AddSingleton(logRingBuffer);
+builder.Logging.Services.AddSingleton<ILoggerProvider>(sp =>
+    new RingBufferLogProvider(logRingBuffer, sp.GetRequiredService<MLogMasker>()));
+
+// Hosting platforms (Fly.io/Render/Railway/...) inject PORT. Bind 0.0.0.0:$PORT
+// unless ASPNETCORE_URLS is explicitly configured.
+string? port = Environment.GetEnvironmentVariable("PORT");
+if (!string.IsNullOrWhiteSpace(port) &&
+    string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("ASPNETCORE_URLS")))
+{
+    builder.WebHost.UseUrls($"http://0.0.0.0:{port}");
+}
+
+// License activation (Muonroi.Governance): material from env/secret files only,
+// verified with the real LicenseVerifier. No license => Free/OSS fallback.
+LicenseBootstrap.LicenseMaterial licenseMaterial = LicenseBootstrap.Materialize(builder);
+LicenseState preVerifiedLicense = LicenseBootstrap.PreVerify(builder);
+// Registering governance activates premium feature gates inside Muonroi
+// packages, so only enable it with a valid Licensed+ license. Otherwise the
+// app must keep running in Free/OSS mode exactly like phase 1.
+bool licenseActive = preVerifiedLicense.IsValid &&
+                     preVerifiedLicense.TrustedTier >= LicenseTier.Licensed;
+if (licenseActive)
+    LicenseBootstrap.AddLicenseServices(builder);
+else
+    builder.Services.AddSingleton(preVerifiedLicense);
+builder.Services.AddSingleton(licenseMaterial);
+// Licensed .Web surfaces register only with a valid Licensed+ tier AND explicit opt-in.
+bool licensedWebEnabled =
+    string.Equals(Environment.GetEnvironmentVariable("MUONROI_ENABLE_LICENSED_WEB"), "true",
+        StringComparison.OrdinalIgnoreCase)
+    && licenseActive;
+if (licensedWebEnabled)
+{
+    builder.Services.AddDecisionTableWeb();
+    builder.Services.AddRuleEngineRuntimeWeb(builder.Configuration);
+}
+// ApiKey scheme protects [Authorize] licensed controllers (401 when no ApiKey set).
+builder.Services.AddAuthentication(ApiKeyAuthenticationHandler.SchemeName)
+    .AddScheme<AuthenticationSchemeOptions, ApiKeyAuthenticationHandler>(
+        ApiKeyAuthenticationHandler.SchemeName, _ => { });
+builder.Services.AddAuthorization();
+
+builder.Services.AddControllers();
+builder.Services.AddCors(options => options.AddDefaultPolicy(policy =>
+    policy.AllowAnyOrigin().AllowAnyHeader().AllowAnyMethod()));
+builder.Services.AddEndpointsApiExplorer();
+builder.Services.AddSwaggerGen(options =>
+{
+    options.SwaggerDoc("v1", new() { Title = "Muonroi E-commerce Pricing Rule Engine", Version = "v1" });
+});
+
+// Persistence: EF Core + SQLite (zero-setup). Swap provider/connection string for Postgres in prod.
+string connectionString = builder.Configuration.GetConnectionString("AppDb")
+    ?? "Data Source=muonroi-rule-engine.db";
+// SQLite by default (demo/ephemeral disk). Set ConnectionStrings__AppDb to a Postgres
+// connection string ("Host=...;Database=...;Username=...;Password=...") to switch provider.
+builder.Services.AddDbContext<AppDbContext>(o =>
+{
+    if (connectionString.Contains("Host=", StringComparison.OrdinalIgnoreCase))
+        o.UseNpgsql(connectionString);
+    else
+        o.UseSqlite(connectionString);
+});
+
+// Muonroi Rule Engine: orchestrator + compiled rules + source-generated rules + audit hook,
+// discovered by assembly scan (Scrutor). Rules are scoped => ctor injection works.
+builder.Services.AddRuleEngine<OrderContext>();
+builder.Services.AddRulesFromAssemblies(typeof(Program).Assembly);
+// (Adapters are picked up by the assembly scan above.)
+// Source-generated rule classes carry a broken Dependencies metadata (IMLog) that makes
+// RuleOrchestrator throw; replace them with adapters delegating to the generated logic.
+foreach (Type generated in new[] { typeof(LOYALTY_DISCOUNTRule), typeof(SEASONAL_DISCOUNTRule), typeof(FIRST_ORDER_DISCOUNTRule) })
+{
+    foreach (ServiceDescriptor d in builder.Services
+        .Where(d => d.ServiceType == typeof(Muonroi.RuleEngine.Abstractions.IRule<OrderContext>)
+                    && d.ImplementationType == generated).ToList())
+        builder.Services.Remove(d);
+}
+builder.Services.AddScoped<TraceCollector>();
+
+// Muonroi Decision Table: FEEL executor + validator + detectors.
+// No Postgres/SqlServer connection string => in-memory store registration;
+// this app persists tables itself in SQLite and feeds the executor (see PLAN.md).
+builder.Services.AddDecisionTableEngine();
+
+// Muonroi PDF engine: HTML -> PDF pipeline, governance policy from PdfConfigs section.
+builder.Services.AddPdf(builder.Configuration);
+
+builder.Services.AddScoped<PricingService>();
+builder.Services.AddScoped<PdfDocumentService>();
+builder.Services.AddScoped<WorkflowSimulationService>();
+builder.Services.AddScoped<DynamicWorkflowEngine>();
+builder.Services.AddScoped<StudioPdfRenderer>();
+// Phase 3 automation: HTTP node (SSRF-guarded, redirects re-validated per hop),
+// per-step run history, and the schedule background ticker.
+builder.Services.AddHttpClient(HttpNodeExecutor.ClientName)
+    .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler
+    {
+        AllowAutoRedirect = false
+    });
+builder.Services.AddScoped<HttpNodeExecutor>();
+builder.Services.AddScoped<WorkflowRunService>();
+builder.Services.AddScoped<WorkflowSaveService>();
+builder.Services.AddHttpClient(AiWorkflowBuilder.ClientName);
+builder.Services.AddScoped<AiWorkflowBuilder>();
+// Phase 0/3 UI contract + activation: contract payload is cached per process
+// (stable ETag); activation signing key/ephemeral fallback lives in the service.
+builder.Services.AddSingleton<UiContractService>();
+builder.Services.AddSingleton<UiActivationTokenService>();
+builder.Services.AddHostedService<WorkflowSchedulerService>();
+
+WebApplication app = builder.Build();
+
+// Seed demo tenants/promotions/decision tables (idempotent).
+using (IServiceScope scope = app.Services.CreateScope())
+{
+    AppDbContext db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+    await SeedData.SeedAsync(db);
+    var startupLog = scope.ServiceProvider.GetRequiredService<IMLog<Program>>();
+    startupLog.Info(
+        "Muonroi Rule Engine started: version {Version}, environment {Environment}, " +
+        "license tier {LicenseTier} (valid {LicenseValid}), database {DatabaseProvider}",
+        typeof(Program).Assembly.GetName().Version?.ToString() ?? "dev",
+        app.Environment.EnvironmentName,
+        preVerifiedLicense.TrustedTier.ToString(), preVerifiedLicense.IsValid,
+        db.Database.ProviderName ?? "unknown");
+}
+
+app.UseForwardedHeaders();
+app.UseMiddleware<CorrelationMiddleware>();
+app.UseCors();
+app.UseSwagger();
+app.UseSwaggerUI();
+
+// Optional API-key protection for admin/mutating endpoints. Off by default for local
+// demo; set ApiKey (env: ApiKey=...) when hosting publicly. Pricing/PDF stay open
+// so the demo UI works; protect them too if you expose real data.
+string? apiKey = builder.Configuration["ApiKey"];
+if (!string.IsNullOrWhiteSpace(apiKey))
+{
+    app.Use(async (context, next) =>
+    {
+        string path = context.Request.Path.Value ?? "";
+        bool isAdminMutation =
+            (context.Request.Path.StartsWithSegments("/api/rule-definitions") &&
+             context.Request.Method is "POST" or "DELETE") ||
+            (context.Request.Path.StartsWithSegments("/api/decision-tables") &&
+             context.Request.Method is "PUT") ||
+            // Studio saves / campaign run / dynamic CRUD mutations (not simulate/preview)
+            (path.Equals("/api/studio/workflows", StringComparison.OrdinalIgnoreCase) &&
+             context.Request.Method is "POST") ||
+            (path.Equals("/api/studio/pdf-templates", StringComparison.OrdinalIgnoreCase) &&
+             context.Request.Method is "POST") ||
+            (path.Equals("/api/studio/campaigns/run", StringComparison.OrdinalIgnoreCase) &&
+             context.Request.Method is "POST") ||
+            // Phase 3: manual real run + workflow duplicate/rename/delete.
+            // (Webhook POST /api/hooks/* stays open by design: token + optional secret.
+            //  Agent API /api/agent/* has its own AgentApiKey auth, never open.)
+            (path.Equals("/api/studio/runs/manual", StringComparison.OrdinalIgnoreCase) &&
+             context.Request.Method is "POST") ||
+            (path.Equals("/api/studio/ai/build-workflow", StringComparison.OrdinalIgnoreCase) &&
+             context.Request.Method is "POST") ||
+            (path.Equals("/api/studio/logs", StringComparison.OrdinalIgnoreCase) &&
+             context.Request.Method is "GET") ||
+            (context.Request.Path.StartsWithSegments("/api/studio/workflows") &&
+             context.Request.Method is "DELETE" or "PUT") ||
+            (path.Contains("/duplicate", StringComparison.OrdinalIgnoreCase) &&
+             context.Request.Path.StartsWithSegments("/api/studio/workflows") &&
+             context.Request.Method is "POST") ||
+            (context.Request.Path.StartsWithSegments("/api/dynamic") &&
+             context.Request.Method is "POST" or "PUT" or "DELETE");
+        if (isAdminMutation &&
+            !string.Equals(context.Request.Headers["X-Api-Key"], apiKey, StringComparison.Ordinal))
+        {
+            context.Response.StatusCode = StatusCodes.Status401Unauthorized;
+            await context.Response.WriteAsJsonAsync(new { error = "Khoá ApiKey chưa đúng hoặc chưa được gửi (header X-Api-Key)." });
+            return;
+        }
+        await next();
+    });
+}
+
+app.UseAuthentication();
+app.UseAuthorization();
+app.UseDefaultFiles();
+app.UseStaticFiles();
+if (licensedWebEnabled)
+    app.MapRuleEngineRuntimeWeb(); // maps controllers + tracing + SignalR hub
+else
+    app.MapControllers();
+app.MapGet("/health", () => Results.Ok(new { status = "Healthy", service = "muonroi-rule-engine" }));
+app.MapGet("/api/info", () => Results.Ok(new
+{
+    service = "Muonroi E-commerce Pricing Rule Engine",
+    swagger = "/swagger",
+    health = "/health",
+    catalog = "/api/rules/catalog",
+    studio = "/studio.html",
+    agentManifest = "/api/agent/manifest",
+    licenseStatus = "/api/license/status",
+    uiContract = "/api/ui/contract",
+    uiActivationStatus = "/api/ui/activation-status"
+}));
+
+await app.RunAsync();
+
+/// <summary>Exposed for WebApplicationFactory integration tests.</summary>
+public partial class Program;

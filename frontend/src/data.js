@@ -1,0 +1,100 @@
+/* Muonroi Studio — Data tab: dynamic CRUD records + rule trace.
+   Split from the former wwwroot/studio.js; user-facing strings stay Vietnamese. */
+import { S } from './state.js';
+import { api } from './api.js';
+import { fieldHtml } from './config-forms.js';
+import { icon } from './icons.js';
+import { loadOutbox } from './runs-logs.js';
+import { $, esc, toast } from './util.js';
+
+/* ───────────────────────── Data tab ───────────────────────── */
+
+export async function loadSchemas() {
+  S.schemas = await api('/api/dynamic/schemas');
+  $('entityTabs').innerHTML = S.schemas.map(s =>
+    `<button class="btn ${s.entity === S.currentEntity ? 'primary' : 'secondary'}" data-entity="${s.entity}">${esc(s.label)}</button>`).join('');
+  $('entityTabs').querySelectorAll('[data-entity]').forEach(b =>
+    b.addEventListener('click', () => { S.currentEntity = b.dataset.entity; S.editingRecordId = null; loadSchemas(); loadData(); }));
+}
+export async function loadData() {
+  const schema = S.schemas.find(s => s.entity === S.currentEntity);
+  if (!schema) return;
+  const records = await api(`/api/dynamic/${S.currentEntity}?tenantId=default`);
+  $('dataTable').innerHTML = records.length ? `<table><tr>${schema.fields.map(f => `<th>${esc(f.label)}</th>`).join('')}<th></th></tr>
+    ${records.map(r => `<tr>${schema.fields.map(f => `<td>${esc(r.data[f.name] ?? '')}</td>`).join('')}
+      <td style="white-space:nowrap">
+        <button class="btn secondary small" data-edit-record="${r.id}">Sửa</button>
+        <button class="btn secondary small" data-del-record="${r.id}">Xoá</button></td></tr>`).join('')}</table>`
+    : '<p class="muted">Chưa có dữ liệu. Hãy thêm bản ghi đầu tiên bằng form bên cạnh.</p>';
+  $('dataTable').querySelectorAll('[data-edit-record]').forEach(b =>
+    b.addEventListener('click', () => {
+      const rec = records.find(r => r.id === Number(b.dataset.editRecord));
+      S.editingRecordId = rec.id;
+      $('dataFormTitle').textContent = 'Sửa bản ghi #' + rec.id;
+      renderDataForm(rec.data);
+    }));
+  $('dataTable').querySelectorAll('[data-del-record]').forEach(b =>
+    b.addEventListener('click', async () => {
+      if (!confirm('Xoá bản ghi này? Quy tắc đã xuất bản (nếu có) sẽ chạy trước khi xoá.')) return;
+      try {
+        const result = await api(`/api/dynamic/${S.currentEntity}/${b.dataset.delRecord}?tenantId=default`, {method:'DELETE'});
+        showDataTrace(result, 'Đã xoá bản ghi.');
+        loadData();
+      } catch (e) { showDataError(e); }
+    }));
+  renderDataForm({});
+}
+export function renderDataForm(data) {
+  const schema = S.schemas.find(s => s.entity === S.currentEntity);
+  $('dataForm').innerHTML = schema.fields.map(f => fieldHtml(f.label,
+    f.type === 'select'
+      ? `<select data-field="${f.name}">${(f.options || []).map(o =>
+          `<option ${String(data[f.name] ?? '') === o ? 'selected' : ''}>${esc(o)}</option>`).join('')}</select>`
+      : f.type === 'bool'
+        ? `<select data-field="${f.name}"><option value="true" ${data[f.name] ? 'selected' : ''}>Bật</option>
+           <option value="false" ${!data[f.name] ? 'selected' : ''}>Tắt</option></select>`
+        : `<input data-field="${f.name}" type="${f.type === 'number' ? 'number' : 'text'}"
+             step="0.01" value="${esc(data[f.name] ?? '')}"/>`
+  )).join('');
+}
+export function readDataForm() {
+  const schema = S.schemas.find(s => s.entity === S.currentEntity);
+  const data = {};
+  $('dataForm').querySelectorAll('[data-field]').forEach(el => {
+    const field = schema.fields.find(f => f.name === el.dataset.field);
+    data[el.dataset.field] = field?.type === 'number' ? Number(el.value)
+      : field?.type === 'bool' ? el.value === 'true' : el.value;
+  });
+  return data;
+}
+export function showDataTrace(result, headline) {
+  $('dataTrace').innerHTML = `<div class="issue" style="background:#e9f7ee;border-radius:10px;padding:11px;margin-top:12px">
+      ${icon('checkCircle', 15)} <strong>${esc(headline)}</strong></div>
+    ${(result.trace || []).length
+      ? `<h3>Quy tắc đã chạy</h3><ul class="trace">${result.trace.map(t =>
+          `<li class="${t.isSuccess ? 'ok' : 'bad'}"><strong>${esc(t.label)}:</strong> ${esc(t.effectText)}</li>`).join('')}</ul>`
+      : '<p class="muted">Chưa có quy tắc đã xuất bản nào cho thao tác này.</p>'}`;
+}
+export function showDataError(e) {
+  const trace = e.data?.trace || [];
+  $('dataTrace').innerHTML = `<div class="issue error" style="background:#fde8e8;border-radius:10px;padding:11px;margin-top:12px">
+      ${icon('ban', 15)} <strong>Bị chặn bởi quy tắc${e.data?.workflow ? ' “' + esc(e.data.workflow) + '”' : ''}:</strong> ${esc(e.message)}</div>
+    ${trace.length ? `<ul class="trace">${trace.map(t =>
+      `<li class="${t.isSuccess ? 'ok' : 'bad'}"><strong>${esc(t.label)}:</strong> ${esc(t.effectText)}</li>`).join('')}</ul>` : ''}`;
+  toast('Bị chặn: ' + e.message);
+}
+export async function saveDataRecord() {
+  const data = readDataForm();
+  try {
+    const result = S.editingRecordId
+      ? await api(`/api/dynamic/${S.currentEntity}/${S.editingRecordId}?tenantId=default`,
+          {method:'PUT', body: JSON.stringify(data)})
+      : await api(`/api/dynamic/${S.currentEntity}?tenantId=default`,
+          {method:'POST', body: JSON.stringify(data)});
+    showDataTrace(result, S.editingRecordId ? 'Đã cập nhật bản ghi.' : 'Đã tạo bản ghi mới.');
+    toast('Đã lưu dữ liệu.');
+    S.editingRecordId = null;
+    $('dataFormTitle').textContent = 'Thêm mới';
+    loadData(); loadOutbox();
+  } catch (e) { showDataError(e); }
+}

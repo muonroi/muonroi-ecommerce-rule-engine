@@ -1,0 +1,110 @@
+/* Muonroi Studio — API access via @muonroi/ui-engine-client + ApiKey field.
+   Backend calls go through the typed client SDK (contract, license,
+   activation, workflows, runs, logs, PDF templates); api() below is the
+   generic escape hatch for endpoints the SDK does not model yet (dynamic
+   CRUD, campaigns, pricing simulation, AI builder). User-facing strings
+   stay Vietnamese. */
+import { createMuonroiClient } from '@muonroi/ui-engine-client';
+import { $, toast } from './util.js';
+
+/** Fresh client per call so an ApiKey typed into the field applies at once. */
+export function client() {
+  return createMuonroiClient({
+    baseUrl: location.origin,
+    apiKey: $('apiKey')?.value.trim() || undefined,
+    locale: 'vi'
+  });
+}
+
+/**
+ * Generic request helper kept for un-modelled endpoints. Same contract as
+ * the old hand-rolled fetch wrapper: resolves with the parsed JSON body,
+ * throws an Error carrying .status and .data (the parsed error body).
+ * The SDK error exposes the body as .body; mirror it onto .data so the
+ * existing validation/trace rendering keeps working unchanged.
+ */
+export async function api(path, options = {}) {
+  try {
+    return await client().request({
+      method: options.method || 'GET',
+      path,
+      body: options.body ? JSON.parse(options.body) : undefined
+    });
+  } catch (e) {
+    if (e && e.data === undefined) e.data = e.body ?? null;
+    throw e;
+  }
+}
+
+/** Headers for the blob downloads that still use fetch directly
+ *  (they need response headers such as X-Pdf-Page-Count). */
+export function apiHeaders() {
+  const key = $('apiKey')?.value.trim();
+  return key ? {'Content-Type': 'application/json', 'X-Api-Key': key} : {'Content-Type': 'application/json'};
+}
+
+// ApiKey field: applies immediately, kept only for this browser session.
+export function initApiKeyField() {
+  const input = document.getElementById('apiKey');
+  if (!input) return;
+  const status = document.getElementById('apiKeyStatus');
+  const saved = sessionStorage.getItem('muonroi-api-key');
+  if (saved) { input.value = saved; if (status) status.textContent = 'Đã áp dụng khoá cho phiên này.'; }
+  input.addEventListener('input', () => {
+    const v = input.value.trim();
+    if (v) sessionStorage.setItem('muonroi-api-key', v); else sessionStorage.removeItem('muonroi-api-key');
+    if (status) status.textContent = v ? 'Đã áp dụng khoá cho phiên này — không cần lưu.' : '';
+  });
+  // Proactive check: /api/studio/logs is ApiKey-protected when the server
+  // has ApiKey configured, so it doubles as a lightweight key probe.
+  input.addEventListener('blur', async () => {
+    const v = input.value.trim();
+    if (!v || !status) return;
+    status.textContent = 'Đang kiểm tra khoá…';
+    try {
+      await createMuonroiClient({baseUrl: location.origin, apiKey: v, locale: 'vi'}).logs({take: 1});
+      status.textContent = 'Khoá hợp lệ (hoặc máy chủ chưa bật bảo vệ ApiKey).';
+    } catch (e) {
+      status.textContent = e?.status
+        ? 'Khoá chưa đúng: dán giá trị ApiKey trong Render → Environment (không phải AgentApiKey).'
+        : 'Chưa kiểm tra được khoá (mạng/máy chủ). Khoá vẫn áp dụng cho phiên này.';
+    }
+  });
+}
+
+// 401 guidance: open + highlight the ApiKey field instead of a bare English error.
+export function handleApiKeyError(e, action) {
+  if (e?.status !== 401) { toast(action + ': ' + e.message); return; }
+  toast(action + ': khoá ApiKey chưa đúng. Mở mục “Nâng cao: khoá API” ở cột trái, ' +
+    'dán giá trị ApiKey trong Render → Environment (không phải AgentApiKey), rồi thử lại.', 8000);
+  const details = $('apiKeyDetails'), input = $('apiKey'), status = $('apiKeyStatus');
+  if (details) { details.open = true; details.classList.add('api-key-highlight');
+    setTimeout(() => details.classList.remove('api-key-highlight'), 4000);
+    details.scrollIntoView({behavior: 'smooth', block: 'center'}); }
+  if (status) status.textContent = 'Khoá chưa đúng: dán giá trị ApiKey trong Render → Environment (không phải AgentApiKey).';
+  input?.focus(); input?.select();
+}
+
+/* Activation (Phase 3): badge from the SDK activation status; the
+   short-lived token is fetched once via the SDK (which caches it until
+   shortly before expiry) and kept in memory only (never localStorage) as
+   window.__muonroiActivation for future licensed UI components. The raw
+   backend payload is stored so the shape matches the pre-SDK code. */
+export async function loadUiActivation() {
+  const badge = $('licenseBadge');
+  try {
+    const sdk = client();
+    const [status, license] = await Promise.all([
+      sdk.activationStatus(),
+      sdk.licenseStatus().catch(() => null)
+    ]);
+    if (license) window.__muonroiLicense = license;
+    badge.textContent = status.scope === 'ui-components'
+      ? `License: ${status.tier} · UI components mở`
+      : 'License: Free (OSS)';
+    badge.title = status.scope === 'ui-components'
+      ? 'License hợp lệ — component UI thương mại được mở bằng token kích hoạt ngắn hạn'
+      : 'Chưa có license thương mại — Studio chạy bản OSS đầy đủ';
+    window.__muonroiActivation = (await sdk.activationToken()).raw;
+  } catch { badge.textContent = 'License: Free (OSS)'; }
+}

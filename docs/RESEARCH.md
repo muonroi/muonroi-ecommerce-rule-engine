@@ -1,275 +1,353 @@
-# Nghiên cứu Muonroi Building Block — Rule Engine & PDF Engine
+# Research: Muonroi Building Block — Rule Engine & PDF Engine
 
-> Phạm vi: clone `muonroi/muonroi-building-block` tại commit `3a620cd`, đối chiếu code thật
-> (không chỉ README) + package NuGet `3.0.0` đã publish. Mọi nhận định dưới đây đều có
-> bằng chứng từ code/sample hoặc từ quá trình build/chạy thử của project này.
+> Scope: cloned `muonroi/muonroi-building-block` at commit `3a620cd`, checked
+> against the real code (not just the README) + the published NuGet `3.0.0`
+> packages. Every claim below is backed by code/samples or by this project's
+> own build/run experience.
 
-## 1. Bức tranh tổng thể
+## 1. The big picture
 
-Muonroi là hệ sinh thái .NET "open-core": lõi OSS (Apache 2.0) gồm rule engine, decision
-table, governance, tenancy, observability, PDF engine… và các package thương mại
-(`IsCommercialPackage=true`, cần license activation proof) nằm trên lõi OSS.
-Xem `OSS-BOUNDARY.md` và `COMMERCIAL-EDITIONS.md` trong repo gốc.
+Muonroi is an "open-core" .NET ecosystem: an OSS core (Apache 2.0) with the
+rule engine, decision tables, governance, tenancy, observability, PDF
+engine… and commercial packages (`IsCommercialPackage=true`, requiring a
+license activation proof) on top of the OSS core. See `OSS-BOUNDARY.md` and
+`COMMERCIAL-EDITIONS.md` in the upstream repo.
 
-**Cảnh báo quan trọng nhất: README lệch code (README drift).** Nhiều tên API trong README
-không tồn tại trong code, ví dụ:
+**The most important warning: README drift.** Many API names in the README do
+not exist in the code, e.g.:
 
-| README nói | Code thật |
+| README says | Real code |
 |---|---|
 | `AddDecisionTableExecution()`, `AddFullFeelEvaluator()`, `AddInMemoryDecisionTableStore()` | `AddDecisionTableEngine(options?)` |
-| `AddDecisionTableWebEndpoints()` / `MapDecisionTableEndpoints()` | `AddDecisionTableWeb(...)` + `app.MapControllers()` (thương mại) |
+| `AddDecisionTableWebEndpoints()` / `MapDecisionTableEndpoints()` | `AddDecisionTableWeb(...)` + `app.MapControllers()` (commercial) |
 | `AddRuleEngineRuntime(o => o.UsePostgresRuleSetStore(...))` | `AddRuleEngineStore(configuration)` (file-backed) |
-| `AddRuleEngineRuntimeWeb()` / hub `/hubs/rule-set-change` | `AddRuleEngineRuntimeWeb(configuration)` / hub `/hubs/ruleset-changes` (thương mại) |
-| Hit policy: Unique/Any/First/All/Collect/RuleOrder | Enum thật: `First, Unique, Collect, Priority, OutputOrder, CollectSum/Min/Max/Count` — và executor chỉ implement 4/9 |
+| `AddRuleEngineRuntimeWeb()` / hub `/hubs/rule-set-change` | `AddRuleEngineRuntimeWeb(configuration)` / hub `/hubs/ruleset-changes` (commercial) |
+| Hit policies: Unique/Any/First/All/Collect/RuleOrder | Real enum: `First, Unique, Collect, Priority, OutputOrder, CollectSum/Min/Max/Count` — and the executor implements only 4/9 |
 
-Kết luận thực dụng: **luôn đọc code/sample, đừng tin README** khi tích hợp.
+Practical conclusion: **always read code/samples, never trust the README**
+when integrating.
 
-## 2. Feature map theo package
+## 2. Feature map by package
 
 ### 2.1 Muonroi.RuleEngine.Abstractions (OSS)
-- `IRule<TContext>`: `Code`, `Order` (priority), `DependsOn` (mã rule chạy trước),
-  `HookPoint`, `Type`, `EvaluateAsync(ctx, FactBag, ct) -> RuleResult`, `ExecuteAsync`.
-- `FactBag`: kho fact dùng chung giữa các rule (`Set/Get<T>/TryGet/AsReadOnly`, indexer).
-  `Get<T>` trả `default` khi thiếu/sai kiểu — tiện nhưng dễ nuốt lỗi typo tên fact.
+- `IRule<TContext>`: `Code`, `Order` (priority), `DependsOn` (rule codes that
+  run first), `HookPoint`, `Type`, `EvaluateAsync(ctx, FactBag, ct) ->
+  RuleResult`, `ExecuteAsync`.
+- `FactBag`: shared fact store between rules (`Set/Get<T>/TryGet/AsReadOnly`,
+  indexer). `Get<T>` returns `default` when missing/wrong type — convenient
+  but easily swallows fact-name typos.
 - `RuleResult.Passed()/Success()/Failure(params string[])`.
-- `ExecutionMode`: `AllOrNothing` (dừng ở lỗi đầu), `BestEffort` (chạy hết, gom lỗi),
-  `CompensateOnFailure` (rollback rule `ICompensatableRule` theo thứ tự ngược).
-- `OrchestratorResult`: `IsSuccess, Facts, RuleResults (theo Code), Errors, CompensationErrors`.
-- `IHookHandler<TContext>` (BeforeRule/AfterRule/Error), `IRuleEventListener<TContext>`
-  (matched/fired + fact changes), `[RuleGroup]`, `[TenantRuleGroup]`, `[MExtractAsRule]`.
+- `ExecutionMode`: `AllOrNothing` (stop at first error), `BestEffort` (run
+  everything, collect errors), `CompensateOnFailure` (roll back
+  `ICompensatableRule` in reverse order).
+- `OrchestratorResult`: `IsSuccess, Facts, RuleResults (by Code), Errors,
+  CompensationErrors`.
+- `IHookHandler<TContext>` (BeforeRule/AfterRule/Error),
+  `IRuleEventListener<TContext>` (matched/fired + fact changes),
+  `[RuleGroup]`, `[TenantRuleGroup]`, `[MExtractAsRule]`.
 
-### 2.2 Muonroi.RuleEngine.Core (OSS) — trái tim
-- `RuleOrchestrator<TContext>`: topo-sort theo `DependsOn` + `Order`, phát hiện cycle,
-  hook, tracing (Activity/telemetry), quota theo tenant (nếu đăng ký), license guard
-  (no-op nếu không đăng ký governance).
-- `ExecuteAsync` **ném exception khi rule fail**; `ExecuteWithResultAsync(ctx, mode, ...)`
-  trả kết quả có cấu trúc — dùng cái này cho API cần trace/reason.
-- DI: `AddRuleEngine<TContext>()` (alias của `AddMRuleEngine<TContext>`),
-  `AddRulesFromAssemblies(...)` quét assembly bằng Scrutor, đăng ký scoped
-  `IRule<>`/`IHookHandler<>` + keyed orchestrator theo `RuleGroup`.
-  Rule có constructor injection bình thường.
-- Có `MRuleEngineBuilder`, workflow runner/router, `AuditTrailHook`, `RuleAuditLogger`.
+### 2.2 Muonroi.RuleEngine.Core (OSS) — the heart
+- `RuleOrchestrator<TContext>`: topo-sort by `DependsOn` + `Order`, cycle
+  detection, hooks, tracing (Activity/telemetry), per-tenant quota (if
+  registered), license guard (no-op if governance is not registered).
+- `ExecuteAsync` **throws when a rule fails**;
+  `ExecuteWithResultAsync(ctx, mode, ...)` returns a structured result — use
+  this for APIs that need trace/reasons.
+- DI: `AddRuleEngine<TContext>()` (alias of `AddMRuleEngine<TContext>`),
+  `AddRulesFromAssemblies(...)` scans assemblies with Scrutor, registering
+  scoped `IRule<>`/`IHookHandler<>` plus a keyed orchestrator per
+  `RuleGroup`. Rules get normal constructor injection.
+- Also `MRuleEngineBuilder`, workflow runner/router, `AuditTrailHook`,
+  `RuleAuditLogger`.
 
-### 2.3 Muonroi.RuleEngine.SourceGenerators (OSS) — mạnh nhưng có bug
-- `[MExtractAsRule("CODE", Order=, DependsOn=[...])]` trên method thường →
-  generator sinh class `CODERule : IRule<TContext>`, kết quả trả về nằm ở
-  `FactBag["CODE:result"]`; `AddGeneratedRules()` cũng được sinh ra.
-- **Bug đã kiểm chứng (3.0.0):** class generated khai báo
-  `Dependencies => [typeof(IMLog<CODERule>)]` (dependency constructor của chính nó),
-  trong khi `RuleOrchestrator.Order()` coi `Dependencies` là dependency *rule theo Type*
-  → ném `RuleDependency: IMLog`. Nghĩa là rule generated **không chạy được với
-  orchestrator** nếu đăng ký nguyên trạng. Project này bọc bằng adapter
-  (`GeneratedRuleAdapter`) delegating vào logic generated, sửa metadata.
-- **Yêu cầu SDK:** analyzer build với Roslyn 4.13; SDK .NET 8 (compiler 4.11) bỏ qua
-  generator một cách lặng lẽ (chỉ warning CS9057) → rule biến mất, orchestrator fail
-  vì thiếu dependency. Cần **.NET 9 SDK trở lên** để build (app vẫn target net8.0).
-  Project pin bằng `global.json` + Docker build image `sdk:9.0`.
-- Analyzer đi kèm (CodeStandards `MBB*`, rule-gen `MRG005`) khá ồn: `MRG005` báo
-  DependsOn không tìm thấy vì generator chỉ nhìn thấy rule extracted, không thấy
-  rule viết tay. Project suppress có chọn lọc và ghi rõ lý do trong csproj.
+### 2.3 Muonroi.RuleEngine.SourceGenerators (OSS) — powerful but buggy
+- `[MExtractAsRule("CODE", Order=, DependsOn=[...])]` on a plain method →
+  the generator emits `CODERule : IRule<TContext>`, the return value lands in
+  `FactBag["CODE:result"]`; `AddGeneratedRules()` is also generated.
+- **Verified bug (3.0.0):** the generated class declares
+  `Dependencies => [typeof(IMLog<CODERule>)]` (its own constructor
+  dependency), while `RuleOrchestrator.Order()` treats `Dependencies` as
+  *rule dependencies by Type* → throws `RuleDependency: IMLog`. So generated
+  rules **cannot run under the orchestrator** as registered. This project
+  wraps them in an adapter (`GeneratedRuleAdapter`) delegating to the
+  generated logic with fixed metadata.
+- **SDK requirement:** the analyzer is built against Roslyn 4.13; the .NET 8
+  SDK (compiler 4.11) silently skips the generator (only warning CS9057) →
+  rules vanish and the orchestrator fails on missing dependencies. Building
+  needs the **.NET 9 SDK or newer** (the app still targets net8.0). The
+  project pins this with `global.json` + the Docker `sdk:9.0` build image.
+- The bundled analyzers (CodeStandards `MBB*`, rule-gen `MRG005`) are noisy:
+  `MRG005` reports DependsOn targets not found because the generator only
+  sees extracted rules, not hand-written ones. The project suppresses
+  selectively and documents why in the csproj.
 
 ### 2.4 Muonroi.RuleEngine.DecisionTable (OSS) — DMN/FEEL
-- Model `DecisionTable` (Id, Name, HitPolicy, Input/OutputColumns, Rows, Version, TenantId),
-  cell là biểu thức FEEL dạng string (`>= 1000`, `"vip"`, `-` wildcard).
-- `IDecisionTableExecutor.ExecuteAsync(table, inputs) -> {Matched, Outputs, MatchedRowIds, EvaluationTime}`.
-- DI thật: `AddDecisionTableEngine(options?)` đăng ký executor, `FullFeelCellEvaluator`
-  (FEEL đầy đủ, fallback simplified), validator, overlap/gap/redundancy detector,
-  differ, converter JSON/XML/Excel, DMN 1.3 import/export (static `DmnImporter/DmnExporter`),
-  `DecisionTableToRuleConverter` (bảng → `IRule<TContext>`).
-- Store: không cấu hình DB → `InMemoryDecisionTableStore` (có versioning + audit);
-  có Postgres/SqlServer connection string → EF store nội bộ. **Không có đường SQLite**
-  (DbContext internal) → app tự persist JSON bảng vào SQLite và đưa executor chạy,
-  hoặc tự implement `IDecisionTableStore` (interface public, đầy đủ).
-- Bẫy: cell khớp **theo vị trí index**, `ColumnId` bị bỏ qua — thứ tự cell phải khớp
-  thứ tự cột; input lookup theo `column.Name` bằng comparer của dictionary truyền vào
-  (nên dùng `OrdinalIgnoreCase`); `Unique` ném exception khi >1 row khớp;
-  5/9 hit policy (OutputOrder/CollectSum/Min/Max/Count) chưa implement, lặng lẽ lấy row đầu.
+- Model `DecisionTable` (Id, Name, HitPolicy, Input/OutputColumns, Rows,
+  Version, TenantId); cells are FEEL expression strings (`>= 1000`, `"vip"`,
+  `-` wildcard).
+- `IDecisionTableExecutor.ExecuteAsync(table, inputs) -> {Matched, Outputs,
+  MatchedRowIds, EvaluationTime}`.
+- Real DI: `AddDecisionTableEngine(options?)` registers the executor,
+  `FullFeelCellEvaluator` (full FEEL, simplified fallback), the validator,
+  overlap/gap/redundancy detectors, the differ, JSON/XML/Excel converters,
+  DMN 1.3 import/export (static `DmnImporter/DmnExporter`), and
+  `DecisionTableToRuleConverter` (table → `IRule<TContext>`).
+- Store: no DB configured → `InMemoryDecisionTableStore` (versioning +
+  audit); Postgres/SqlServer connection string → the internal EF store.
+  **There is no SQLite path** (internal DbContext) → the app persists table
+  JSON into SQLite itself and feeds the executor, or implements
+  `IDecisionTableStore` itself (public, complete interface).
+- Traps: cells match **by position index**, `ColumnId` is ignored — cell
+  order must match column order; input lookup is by `column.Name` using the
+  passed dictionary's comparer (use `OrdinalIgnoreCase`); `Unique` throws
+  when >1 row matches; 5/9 hit policies (OutputOrder/CollectSum/Min/Max/
+  Count) are unimplemented and silently take the first row.
 
 ### 2.5 Muonroi.Rules / FEEL — deprecated
-- Package `Muonroi.Rules` đã deprecated, type gắn `[Obsolete]`; FEEL evaluator thật nằm
-  trong `Muonroi.RuleEngine.DecisionTable.Feel` (`FeelEvaluator.Evaluate/EvaluateValue` static).
-  Sample `Quickstart.DecisionTable` vẫn gọi `AddFeelWeb()` của package cũ — đừng bắt chước.
+- The `Muonroi.Rules` package is deprecated with `[Obsolete]` types; the real
+  FEEL evaluator lives in `Muonroi.RuleEngine.DecisionTable.Feel` (static
+  `FeelEvaluator.Evaluate/EvaluateValue`). The `Quickstart.DecisionTable`
+  sample still calls the old package's `AddFeelWeb()` — do not copy it.
 
 ### 2.6 Muonroi.RuleEngine.Runtime (OSS) — dynamic rules
-- `AddRuleEngineStore(configuration)`: ruleset JSON **file-backed** (zero DB),
-  version `v{n}.json` + `active.txt` theo tenant/workflow, cache bộ nhớ,
-  hot-reload trong process (save/activate → invalidate cache → lần chạy sau dùng bản mới).
-- `RulesEngineService`: `SaveRuleSetAsync/SetActiveVersionAsync/ValidateRuleSetAsync/
-  ExecuteWithResultAsync<TContext>(workflow, ctx)/DryRunAsync`.
-  Định dạng ruleset: Microsoft RulesEngine `Workflow[]`, code-workflow, hoặc flow-graph JSON.
-- Adapter biến FEEL/decision-table/JS(Jint)/Liquid/connector/sub-flow thành `IRule<TContext>`.
-- Bẫy: workflow không tồn tại → trả success rỗng lặng lẽ; tắt runtime cache đăng ký
-  factory trả `null!`; mọi method qua license guard (no-op nếu không đăng ký governance).
-- Bản Postgres nằm ở `Muonroi.RuleEngine.EntityFrameworkCore`
-  (`AddMRuleEngineWithPostgres`, approval workflow, canary rollout, RLS theo tenant) —
-  Postgres-only + premium feature check, không có SQLite.
+- `AddRuleEngineStore(configuration)`: **file-backed** JSON rulesets (zero
+  DB), `v{n}.json` versions + `active.txt` per tenant/workflow, in-memory
+  cache, in-process hot-reload (save/activate → invalidate cache → the next
+  run uses the new version).
+- `RulesEngineService`: `SaveRuleSetAsync/SetActiveVersionAsync/
+  ValidateRuleSetAsync/ExecuteWithResultAsync<TContext>(workflow, ctx)/
+  DryRunAsync`. Ruleset formats: Microsoft RulesEngine `Workflow[]`,
+  code-workflow, or flow-graph JSON.
+- Adapters turn FEEL/decision-table/JS(Jint)/Liquid/connector/sub-flow into
+  `IRule<TContext>`.
+- Traps: a nonexistent workflow returns empty success silently; disabling the
+  runtime cache registers a factory returning `null!`; every method passes
+  the license guard (no-op if governance is not registered).
+- The Postgres variant lives in `Muonroi.RuleEngine.EntityFrameworkCore`
+  (`AddMRuleEngineWithPostgres`, approval workflow, canary rollout,
+  per-tenant RLS) — Postgres-only + premium feature check, no SQLite.
 
-### 2.7 Các package .Web — thương mại
-- `Muonroi.RuleEngine.DecisionTable.Web` và `Muonroi.RuleEngine.Runtime.Web`:
-  `IsCommercialPackage=true`, gọi `RequireMinimumTierFromProof(LicenseTier.Licensed, ...)`
-  → **ném exception khi start nếu không có license proof**. Có sẵn controller CRUD/execute/
-  versions/audit, Razor editor, SignalR hub hot-reload cross-node.
-  Phase 1 không phụ thuộc; tự viết controller mỏng trên service OSS.
+### 2.7 The .Web packages — commercial
+- `Muonroi.RuleEngine.DecisionTable.Web` and
+  `Muonroi.RuleEngine.Runtime.Web`: `IsCommercialPackage=true`, calling
+  `RequireMinimumTierFromProof(LicenseTier.Licensed, ...)` → **throw at
+  startup without a license proof**. They ship CRUD/execute/versions/audit
+  controllers, a Razor editor, and a SignalR cross-node hot-reload hub.
+  Phase 1 did not depend on them (thin own controllers over the OSS
+  services); they are now integrated conditionally behind
+  `MUONROI_ENABLE_LICENSED_WEB=true` + a valid license + ApiKey.
 
 ### 2.8 Muonroi.AspNetCore.RuleEngine, CEP, NRules, Proliferation, Caching.Redis
-- `AspNetCore.RuleEngine`: controller/extension/telemetry tích hợp ASP.NET Core cho engine.
-- `RuleEngine.CEP`: complex event processing (window, pattern) — cần hạ tầng event stream;
-  phase 1 mô phỏng tín hiệu velocity trong rule thường, CEP để phase 2/3.
-- `RuleEngine.NRules`: adapter NRules (forward-chaining) cho bài toán suy luận nhiều vòng.
-- `RuleEngine.Proliferation` (+Persistence): sinh/mở rộng rule bằng "brain"/scenario —
-  hướng nâng cao, cần đánh giá riêng về độ chín và chi phí vận hành.
-- `Caching.Redis/RuleEngine`: notifier thay đổi ruleset qua Redis cho hot-reload cross-node
-  (phải tự wiring, không tự chọn). Single-node không cần.
-- Tenancy/Governance/Observability: tenant context, quota, license guard, OpenTelemetry —
-  chạm vào engine qua `TenantId` trong context, quota tracker, tracer. Đăng ký governance
-  sẽ kích hoạt license guard trên các đường premium — cân nhắc kỹ trước khi bật.
+- `AspNetCore.RuleEngine`: ASP.NET Core controller/extension/telemetry
+  integration for the engine.
+- `RuleEngine.CEP`: complex event processing (windows, patterns) — needs an
+  event-stream infrastructure; phase 1 simulated velocity signals in a plain
+  rule, CEP is for phase 2/3.
+- `RuleEngine.NRules`: NRules adapter (forward-chaining) for multi-round
+  inference problems.
+- `RuleEngine.Proliferation` (+Persistence): generates/expands rules via a
+  "brain"/scenarios — an advanced direction needing its own maturity and
+  operating-cost evaluation.
+- `Caching.Redis/RuleEngine`: ruleset-change notifier over Redis for
+  cross-node hot-reload (must be wired manually, never auto-selected).
+  Single-node does not need it.
+- Tenancy/Governance/Observability: tenant context, quota, license guard,
+  OpenTelemetry — touching the engine via `TenantId` in the context, the
+  quota tracker, the tracer. Registering governance activates the license
+  guard on premium paths — think carefully before enabling.
 
 ### 2.9 Muonroi.RuleEngine.Testing (OSS)
-- `MRuleTestBuilder<TContext>` (ForRule/ForOrchestrator), `MRuleOrchestratorSpy`,
-  `MFactBagAssertions` (`facts.MShould().Contain(key, value)`).
-- Giới hạn: builder yêu cầu `TContext : class, new()` — context dùng `required`
-  members như của project này không dùng được trực tiếp; phase 1 dùng
-  `MFactBagAssertions` + integration test qua `WebApplicationFactory`.
+- `MRuleTestBuilder<TContext>` (ForRule/ForOrchestrator),
+  `MRuleOrchestratorSpy`, `MFactBagAssertions`
+  (`facts.MShould().Contain(key, value)`).
+- Limit: the builder requires `TContext : class, new()` — a context with
+  `required` members like this project's cannot be used directly; phase 1
+  used `MFactBagAssertions` + integration tests via `WebApplicationFactory`.
 
 ## 3. PDF Engine
 
-### 3.1 Package
-- `Muonroi.Pdf` (engine), `Muonroi.Pdf.Abstractions` (API/options), `Muonroi.Pdf.Governance`
-  (policy), `Muonroi.Pdf.DesignSystem.Default` (template hệ thống — **không thấy trên NuGet**
-  tại thời điểm kiểm tra), `Muonroi.Pdf.SourceGenerators` (`[PdfTemplate]` typed renderer),
-  `Muonroi.Templating.Scriban` (template Scriban + FactBag), `Muonroi.Pdf.Enterprise`
-  (thương mại — không phụ thuộc ở phase 1).
+### 3.1 Packages
+- `Muonroi.Pdf` (engine), `Muonroi.Pdf.Abstractions` (API/options),
+  `Muonroi.Pdf.Governance` (policy), `Muonroi.Pdf.DesignSystem.Default`
+  (system templates — **not on NuGet** when checked),
+  `Muonroi.Pdf.SourceGenerators` (`[PdfTemplate]` typed renderer),
+  `Muonroi.Templating.Scriban` (Scriban templates + FactBag),
+  `Muonroi.Pdf.Enterprise` (commercial — not depended on in phase 1).
 
-### 3.2 API thật (từ sample `Muonroi.Pdf.Samples`)
+### 3.2 Real API (from the `Muonroi.Pdf.Samples` sample)
 ```csharp
 builder.Services.AddPdf(builder.Configuration);          // Muonroi.Pdf.Extensions
 IMPdfService pdf;                                        // Muonroi.Pdf.Abstractions
 PdfRenderResult r = await pdf.RenderAsync(html, stream, new PdfRenderOptions {
     PageSize = PdfPageSize.A4, Margins = PdfMargins.Uniform(15),
-    Header = new PdfHeaderFooter(CenterHtml: "...", RightHtml: "Trang counter(page)/counter(pages)"),
+    Header = new PdfHeaderFooter(CenterHtml: "...", RightHtml: "Page counter(page)/counter(pages)"),
     Footer = new PdfHeaderFooter(CenterHtml: "..."),
     TemplateId = "invoice"
 });
 // r.PageCount, r.ByteCount, ...
 ```
-- Pure-managed HTML→PDF: không browser, không native binary; font Liberation đóng gói sẵn.
-- Policy governance fail-loud: CSS ngoài subset hỗ trợ (vd `position:fixed`,
-  `display:flex` khi chưa bật) → `PdfPolicyException` với danh sách vi phạm.
-- `PdfConfigs:Policy:AllowModernLayout=true` bật Flexbox thật (Grid vẫn bị chặn ở
-  policy legacy theo comment trong code, dù sample có scenario grid).
-- **Bẫy content-root:** config đọc từ `appsettings.json` theo content root; chạy DLL
-  từ thư mục khác sẽ mất config → flex bị chặn. Chạy bằng `dotnet run --project ...`
-  hoặc set env `PdfConfigs__Policy__AllowModernLayout=true`.
-- Template hoá đơn/báo giá/báo cáo trong project này viết tay theo subset được hỗ trợ
-  (table, float, flex header, header/footer + page counter), escape toàn bộ dữ liệu
-  người dùng, branding theo tenant (tên shop + màu). Lý do không dùng
-  DesignSystem.Default: package không có trên NuGet; khi publish sẽ đánh giá lại.
+- Pure-managed HTML→PDF: no browser, no native binary; Liberation fonts are
+  bundled.
+- Governance policy fails loud: CSS outside the supported subset (e.g.
+  `position:fixed`, `display:flex` before enabling) → `PdfPolicyException`
+  with the violation list.
+- `PdfConfigs:Policy:AllowModernLayout=true` enables real Flexbox (Grid is
+  still blocked by the legacy policy per code comments, even though a sample
+  has a grid scenario).
+- **Content-root trap:** config is read from `appsettings.json` relative to
+  the content root; running the DLL from another directory loses the config
+  → flex gets blocked. Run via `dotnet run --project ...` or set env
+  `PdfConfigs__Policy__AllowModernLayout=true`.
+- This project's invoice/quotation/report templates are hand-written against
+  the supported subset (tables, float, flex headers, header/footer + page
+  counter), escape all user data, and brand per tenant (shop name + color).
+  Why not DesignSystem.Default: the package is not on NuGet; re-evaluate
+  when it publishes.
 
-## 4. Sample đáng học / đáng tránh
-- Học: `Quickstart.RuleEngine` (wiring tối thiểu), `RuleSourceGen` (ý tưởng source-gen,
-  nhưng runtime vướng bug ở mục 2.3), `Muonroi.Pdf.Samples` (8 scenario PDF chạy được),
-  `LoanApproval`/`FraudDetection` (domain rule), `MultiTenantSaaS` (tenancy).
-- Tránh bắt chước nguyên trạng: `Quickstart.DecisionTable` (Postgres + package Web
-  thương mại + `AddFeelWeb()` deprecated), các sample stub đăng ký rỗng.
+## 4. Samples worth learning from / avoiding
+- Learn: `Quickstart.RuleEngine` (minimal wiring), `RuleSourceGen` (the
+  source-gen idea, though runtime hits the bug in 2.3), `Muonroi.Pdf.Samples`
+  (8 working PDF scenarios), `LoanApproval`/`FraudDetection` (domain rules),
+  `MultiTenantSaaS` (tenancy).
+- Avoid copying verbatim: `Quickstart.DecisionTable` (Postgres + commercial
+  Web package + deprecated `AddFeelWeb()`), stub samples registering nothing.
 
-## 5. Phiên bản & tương thích đã kiểm chứng
-- NuGet: `Muonroi.RuleEngine.Core/Abstractions/DecisionTable/Testing/SourceGenerators`,
-  `Muonroi.Pdf`, `Muonroi.Pdf.Governance`, `Muonroi.RuleEngine.Runtime` đều có bản `3.0.0`
-  thẳng hàng. Project dùng PackageReference 3.0.0 (độc lập, không cần clone).
-- Transitive kéo EF Core Sqlite `>= 8.0.24` → project phải pin EF Core 8.0.24
-  (pin thấp hơn gây NU1605 downgrade error).
-- Build SDK: .NET 9.0.321 (bắt buộc vì source generator), target `net8.0`,
-  runtime ASP.NET Core 8.0.34.
+## 5. Verified versions & compatibility
+- NuGet: `Muonroi.RuleEngine.Core/Abstractions/DecisionTable/Testing/
+  SourceGenerators`, `Muonroi.Pdf`, `Muonroi.Pdf.Governance`,
+  `Muonroi.RuleEngine.Runtime` all have aligned `3.0.0` releases. The project
+  uses PackageReference 3.0.0 (standalone, no clone needed).
+- Transitives pull EF Core Sqlite `>= 8.0.24` → the project must pin EF Core
+  8.0.24 (pinning lower causes an NU1605 downgrade error).
+- Build SDK: .NET 9.0.321 (required by the source generator), target
+  `net8.0`, runtime ASP.NET Core 8.0.34.
 
-## 6. Bổ sung từ nghiên cứu sâu (đối chiếu code từng package)
+## 6. Deep-research additions (per-package code checks)
 
-### Licensing — điểm cần quyết định trước khi lên production
-- "OSS" không đồng nghĩa "không gate": một số package Apache vẫn gọi
-  `EnsureFeatureOrThrow(FreeTierFeatures.Premium.*)` (rule-engine, multi-tenant,
-  distributed-cache, audit-trail…) và ném lỗi nếu không có `LicenseState`.
-  `COMMERCIAL-EDITIONS.md` xếp `rule-engine` vào tier trả phí.
-- Project này **không đăng ký governance/license guard** nên các đường nullable-guard
-  (orchestrator, Runtime service) chạy như OSS thuần cho demo/học tập.
-  Trước khi dùng thương mại cần xác nhận điều khoản với Muonroi — đây là câu hỏi
-  pháp lý/licensing, không phải kỹ thuật. Không tự chế `LicenseState` giả cho production.
-- `OSS-BOUNDARY.md` chưa liệt kê hết package (AspNetCore.RuleEngine,
-  RuleEngine.EntityFrameworkCore, Runtime, Proliferation…) — mặc định Apache theo
-  build props nhưng nên xác nhận lại trước khi phụ thuộc dài hạn.
+### Licensing — decide before production
+- "OSS" does not mean "ungated": some Apache packages call
+  `EnsureFeatureOrThrow(FreeTierFeatures.Premium.*)` (rule-engine,
+  multi-tenant, distributed-cache, audit-trail…) and throw without a
+  `LicenseState`. `COMMERCIAL-EDITIONS.md` puts `rule-engine` in a paid tier.
+- This project registers governance/the license guard **only with a valid
+  license**, so the nullable-guard paths (orchestrator, Runtime service) run
+  as pure OSS for demo/learning by default. Confirm the terms with Muonroi
+  before commercial use — that is a legal/licensing question, not a
+  technical one. Never forge a `LicenseState` for production.
+- `OSS-BOUNDARY.md` does not list every package (AspNetCore.RuleEngine,
+  RuleEngine.EntityFrameworkCore, Runtime, Proliferation…) — Apache by
+  default per build props, but confirm before depending long-term.
 
-### Core — bẫy bổ sung
-- `IMRuleOrchestrator<T>` là contract "chết": Core không implement, DI không đăng ký.
-  Inject concrete `RuleOrchestrator<T>` như sample.
-- Router Hybrid là tung đồng xu A/B ngẫu nhiên, Shadow trả FactBag rỗng — đừng dùng
-  cho pricing thật nếu chưa đọc kỹ. Workflow runner đi đường `ExecuteAsync` ném exception.
-- Hook/listener exception bị nuốt (chỉ log); BeforeRule nhận dummy Passed result.
-- `[RuleGroup]` keyed orchestrator nhiều khả năng không cô lập rule như quảng cáo
-  (keyed orchestrator vẫn inject `IEnumerable<IRule<T>>` unkeyed) — project này dùng
-  tenant settings trong context thay vì tenant rule group.
-- Authoring manifest (`IRuleAuthoringManifestProvider`, `[MRuleCatalogEntry]`,
-  fact schema) là cầu nối cho UI rule-builder — dùng ở phase UI nâng cao.
+### Core — additional traps
+- `IMRuleOrchestrator<T>` is a "dead" contract: Core does not implement it
+  and DI does not register it. Inject the concrete `RuleOrchestrator<T>` like
+  the samples.
+- The Hybrid router is a random A/B coin flip and Shadow returns an empty
+  FactBag — do not use them for real pricing without reading carefully. The
+  workflow runner goes through the throwing `ExecuteAsync` path.
+- Hook/listener exceptions are swallowed (only logged); BeforeRule receives a
+  dummy Passed result.
+- The `[RuleGroup]` keyed orchestrator probably does not isolate rules as
+  advertised (the keyed orchestrator still injects unkeyed
+  `IEnumerable<IRule<T>>`) — this project uses tenant settings in the context
+  instead of tenant rule groups.
+- The authoring manifest (`IRuleAuthoringManifestProvider`,
+  `[MRuleCatalogEntry]`, fact schema) is the bridge to a rule-builder UI —
+  used in the advanced UI phase.
 
-### Package phụ trợ — kết luận include/defer/exclude
-| Package | Kết luận | Lý do ngắn |
+### Supporting packages — include/defer/exclude conclusions
+| Package | Conclusion | Short reason |
 |---|---|---|
-| AspNetCore.RuleEngine | Defer | Auto-CRUD + UI ordering in-memory, không phải evaluate API |
-| RuleEngine.EntityFrameworkCore | Phase 2 (Postgres) | Control-plane persistence/approval/canary/RLS; Postgres-only + license gate; không có execution-history entity |
-| RuleEngine.CEP | Phase 2 | Window in-memory sạch, không gate, nhưng single-node, không tự trigger rule |
-| RuleEngine.NRules | **Exclude** | Vendor đóng băng `[FROZEN]`, DI `[Obsolete]` |
-| Proliferation (+Persistence) | Phase 2/3 | AI sinh scenario test cho rule (Ollama/OpenAI/Claude), 308 test; cần LLM infra + xác nhận license |
-| Caching.Redis (RuleEngine) | Defer | Thương mại + gate distributed-cache; single-node dùng in-memory notifier |
-| Observability | Defer | OSS nhưng gate audit-trail khi start; phase 1 dùng trace hook + log thường, phase 2 wire OpenTelemetry thủ công với source/meter `Muonroi.RuleEngine` |
+| AspNetCore.RuleEngine | Defer | Auto-CRUD + in-memory UI ordering, not an evaluate API |
+| RuleEngine.EntityFrameworkCore | Phase 2 (Postgres) | Control-plane persistence/approval/canary/RLS; Postgres-only + license gate; no execution-history entity |
+| RuleEngine.CEP | Phase 2 | Clean in-memory windows, no gate, but single-node and does not trigger rules by itself |
+| RuleEngine.NRules | **Exclude** | Vendor-frozen `[FROZEN]`, DI `[Obsolete]` |
+| Proliferation (+Persistence) | Phase 2/3 | AI-generated rule test scenarios (Ollama/OpenAI/Claude), 308 tests; needs LLM infra + license confirmation |
+| Caching.Redis (RuleEngine) | Defer | Commercial + distributed-cache gate; single-node uses the in-memory notifier |
+| Observability | Defer | OSS but gates audit-trail at startup; phase 1 used the trace hook + plain logs, phase 2 wires OpenTelemetry manually with the `Muonroi.RuleEngine` source/meter |
 
-### PDF — đính chính quan trọng
-- Chỉ có một DI entry point `AddPdf(IConfiguration)`; không có `AddMPdfService`/
-  `AddPdfGovernance`/`AddPdfDesignSystem` như README. DesignSystem/Governance không có DI extension.
-- Override per-call trong `PdfRenderOptions` (`Policy`, `FontResolver`,
+### PDF — important corrections
+- There is exactly one DI entry point, `AddPdf(IConfiguration)`; no
+  `AddMPdfService`/`AddPdfGovernance`/`AddPdfDesignSystem` as the README
+  claims. DesignSystem/Governance have no DI extensions.
+- Per-call overrides in `PdfRenderOptions` (`Policy`, `FontResolver`,
   `ResourceResolver`, `UserStyleSheet`, `DefaultEncoding`, `CorrelationId`)
-  **bị implementation bỏ qua lặng lẽ** — muốn đổi policy phải pre-register
-  `IPdfCssPolicy` trước `AddPdf` (TryAdd contract).
-- `PdfRenderResult.TemplateHash` luôn rỗng; `RenderMultiPageAsync` bỏ qua header/footer.
-- `Muonroi.Pdf.DesignSystem.Default` và `Muonroi.Pdf.SourceGenerators` có
-  `IsPackable=false` trong repo (không publish từ trạng thái này; kiểm tra NuGet
-  cũng không thấy DesignSystem) — muốn dùng phải ProjectReference. Template
-  invoice/receipt/report hydrate bằng replace `{{Token}}` thủ công + tự build
-  HTML dòng hàng; **đừng hydrate bằng Scriban** (key bị lowercase → render rỗng).
-- `[PdfTemplate]` source generator: token `{{Property}}` phẳng, không escape HTML,
-  thiếu file template → HTML rỗng lặng lẽ; sample đi kèm render literal `{Model.Id}`.
-  Phase 1 không dùng; template viết tay + escape rõ ràng an toàn hơn.
-- Scriban (`AddScribanTemplating`): biến phải viết lowercase, không auto-escape,
-  parse lại mỗi lần gọi. Là đường phase 2 cho shop tự sửa mẫu hoá đơn.
-- Giới hạn hiệu dụng: HTML tối đa 2 MiB theo policy (dù config cho 8 MiB),
-  ảnh chỉ `data:` URI PNG/JPEG, không fetch network/file, font Liberation đóng gói
-  (có test dấu tiếng Việt trong repo), không có khổ giấy tuỳ biến/thermal.
+  are **silently ignored by the implementation** — to change policy,
+  pre-register `IPdfCssPolicy` before `AddPdf` (TryAdd contract).
+- `PdfRenderResult.TemplateHash` is always empty; `RenderMultiPageAsync`
+  ignores header/footer.
+- `Muonroi.Pdf.DesignSystem.Default` and `Muonroi.Pdf.SourceGenerators` have
+  `IsPackable=false` in the repo (not published from that state; NuGet checks
+  also found no DesignSystem) — using them means ProjectReference. The
+  invoice/receipt/report templates hydrate via manual `{{Token}}` replacement
+  + hand-built line-item HTML; **do not hydrate with Scriban** (keys get
+  lowercased → empty renders).
+- The `[PdfTemplate]` source generator: flat `{{Property}}` tokens, no HTML
+  escaping, a missing template file → silently empty HTML; its own sample
+  renders a literal `{Model.Id}`. Not used in phase 1; hand-written templates
+  with explicit escaping are safer.
+- Scriban (`AddScribanTemplating`): variables must be lowercase, no
+  auto-escape, re-parsed on every call. It is the phase-2 path for shops
+  editing their own invoice templates.
+- Effective limits: HTML max 2 MiB by policy (even though config allows
+  8 MiB), images only as `data:` URI PNG/JPEG, no network/file fetching,
+  bundled Liberation fonts (the repo has Vietnamese diacritic tests), no
+  custom/thermal paper sizes.
 
-## 7. Muonroi UI Engine (muonroi/muonroi-ui-engine) — nghiên cứu 2026-12-21
+## 7. Muonroi UI Engine (muonroi/muonroi-ui-engine) — researched 2026-12-21
 
-Registry kiểm chứng: npm có `@muonroi/ui-engine-core@0.1.22`,
-`-react@0.1.25`, `-angular@0.1.22`, `-primeng@0.1.22`,
-`-rule-components@0.1.29` (thương mại, ~15.2 MB unpacked, kéo Monaco/CodeMirror/
-xyflow/React/SignalR); NuGet `Muonroi.Ui.Engine.Mvc` chỉ có `0.1.0`.
-Source public (0.1.22) chậm hơn npm ở react/rule-components — không audit hết
-được bản sẽ ship.
+Verified registry state at research time: npm had
+`@muonroi/ui-engine-core@0.1.22`, `-react@0.1.25`, `-angular@0.1.22`,
+`-primeng@0.1.22`, `-rule-components@0.1.29` (commercial, ~15.2 MB unpacked,
+pulling Monaco/CodeMirror/xyflow/React/SignalR); NuGet
+`Muonroi.Ui.Engine.Mvc` only had `0.1.0`. Public source (0.1.22) lagged npm
+for react/rule-components — the shipped build could not be fully audited.
 
-Bản chất OSS core: **manifest contract + headless runtime**, không phải thư viện
-component: schema `mui.engine.v1|v2` (screens/slots/componentType/actions/
-dataSources/ruleBindings/componentRegistry/authProfile), render *plan* chứ không
-render DOM, không custom element/form/table/CSS. React adapter chỉ bọc các
-element thương mại (`MuDecisionTableReact`, `MuRuleFlowDesignerReact`…) + nav
-model; không có OSS React renderer. Angular adapter còn hard-depend package
-thương mại. MVC bridge rất mỏng: không DI/route/sample, POCO manifest v1 +
-tag helper, target net9.0 — tự viết ~100 dòng còn ít rủi ro hơn.
+The OSS core's nature: a **manifest contract + headless runtime**, not a
+component library: schema `mui.engine.v1|v2` (screens/slots/componentType/
+actions/dataSources/ruleBindings/componentRegistry/authProfile), rendering a
+*plan* rather than DOM, no custom elements/forms/tables/CSS. The React
+adapter only wraps the commercial elements (`MuDecisionTableReact`,
+`MuRuleFlowDesignerReact`…) + a nav model; there is no OSS React renderer.
+The Angular adapter hard-depends on commercial packages. The MVC bridge is
+very thin: no DI/routes/sample, v1 manifest POCOs + a tag helper, targeting
+net9.0 — writing ~100 lines yourself is lower-risk.
 
-Toàn bộ widget thật (23 Lit element: decision-table, flow designer, trace
-viewer, result panel, FEEL playground, CEP…) nằm ở
-`@muonroi/ui-engine-rule-components` thương mại, gate bằng activationProof
-(feature key như `rule-components.decision-table`); không có license thì render
-màn hình "License required". Không phụ thuộc/fake activation trong project này.
+All real widgets (23 Lit elements: decision-table, flow designer, trace
+viewer, result panel, FEEL playground, CEP…) live in the commercial
+`@muonroi/ui-engine-rule-components`, gated by an activationProof (feature
+keys like `rule-components.decision-table`); without a license they render a
+"License required" screen. This project never depends on or fakes activation.
 
-**Quyết định phase 1**: UI manifest-driven tự viết (wwwroot, không Node runtime,
-nhẹ cho Render Free) + adapter layer, đồng thời server phát đúng contract OSS:
-`GET /api/v1/auth/ui-engine/current` (manifest v2), `/contract-info`,
-`/ui-engine/catalog/{rules,bindings,graph}`. Component thương mại khai báo trong
-`componentRegistry` với `requiredTier: "Licensed"` và customElementTag tương ứng
-(`mu-decision-table`, `mu-rule-trace-viewer`…) để khi có license chỉ cần
-lazy-load bundle qua `bundleUrl` + thay widget registration, không sửa layout.
-Graph JSON (nodes/edges/metadata) và `apiBaseUrl` đã tương thích hướng flow designer.
+**Phase-1 decision**: a hand-written manifest-driven UI (wwwroot, no Node
+runtime, light for Render Free) + adapter layer, while the server emits the
+real OSS contract: `GET /api/v1/auth/ui-engine/current` (manifest v2),
+`/contract-info`, `/ui-engine/catalog/{rules,bindings,graph}`. Commercial
+components are declared in `componentRegistry` with
+`requiredTier: "Licensed"` and their customElementTags (`mu-decision-table`,
+`mu-rule-trace-viewer`…) so that with a license only a lazy bundle load via
+`bundleUrl` + widget-registration swap is needed, no layout changes. The
+graph JSON (nodes/edges/metadata) and `apiBaseUrl` already align with the
+flow designer.
+
+### Update (UI-engine upgrade, 2026-12-21)
+
+Following `docs/UI-ENGINE-UPGRADE-PLAN.md`, the repo now has a clean
+backend/frontend split and Studio consumes the new framework-agnostic SDK
+packages `@muonroi/ui-engine-contract` (`loadContract`: ETag-cached,
+schema-validated `GET /api/ui/contract`) and `@muonroi/ui-engine-client`
+(`createMuonroiClient`: contract, license/activation, workflows, runs, logs,
+PDF templates, simulate/run-manual) at `^0.2.0`, built into `wwwroot/vendor`
+with an importmap — still no bundler, no CDN, no Node at runtime. The
+backend mints the short-lived frontend activation JWT itself
+(`POST /api/ui/activation-token`), which is what the commercial
+rule-components need.
+
+One integration finding worth recording: the contract package's
+`UiContract` schema requires `factRules`/`validationRules` as `string[]`
+and `loadContract` validates the payload, while the backend originally
+emitted structured `{code, severity, message:{vi,en}}` objects — so the
+validated load would have thrown and Studio would have silently fallen back
+to its built-in node definitions. The backend now emits the `string[]` form
+plus the structured versions as `factRuleDetails`/`validationRuleDetails`
+extras, and the contract test asserts both shapes.

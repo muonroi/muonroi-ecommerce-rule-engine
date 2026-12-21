@@ -1,0 +1,261 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1"/>
+<title>Muonroi Pricing Rule Engine</title>
+<style>
+  :root { --brand:#0c6b6b; --bg:#f6f8f8; --card:#fff; --text:#1d2a2a; --muted:#5b6b6b; }
+  * { box-sizing:border-box; }
+  body { margin:0; font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; background:var(--bg); color:var(--text); }
+  header { background:var(--brand); color:#fff; padding:18px 24px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; }
+  header h1 { margin:0; font-size:20px; }
+  header a { color:#fff; margin-left:16px; }
+  main { max-width:1180px; margin:20px auto; padding:0 16px; display:grid; grid-template-columns:420px 1fr; gap:16px; }
+  @media (max-width:900px){ main{grid-template-columns:1fr;} }
+  .card { background:var(--card); border-radius:12px; padding:18px; box-shadow:0 1px 4px rgba(0,0,0,.08); }
+  h2 { margin:0 0 12px; font-size:16px; }
+  label { display:block; font-size:13px; color:var(--muted); margin:10px 0 4px; }
+  input, select, textarea { width:100%; padding:9px; border:1px solid #ccd6d6; border-radius:8px; font:inherit; }
+  textarea { min-height:120px; font-family:ui-monospace,monospace; font-size:12px; }
+  .row { display:grid; grid-template-columns:1fr 1fr; gap:10px; }
+  button { background:var(--brand); color:#fff; border:0; border-radius:8px; padding:11px 16px; cursor:pointer; font:inherit; }
+  button.secondary { background:#e4eeee; color:var(--text); }
+  button:disabled { opacity:.55; cursor:wait; }
+  .actions { display:flex; gap:8px; flex-wrap:wrap; margin-top:14px; }
+  .decision { font-size:26px; font-weight:800; text-transform:uppercase; }
+  .approve{color:#137333}.review{color:#b06000}.reject{color:#b3261e}
+  table { width:100%; border-collapse:collapse; font-size:13px; }
+  th,td { border-bottom:1px solid #e3eaea; padding:7px 6px; text-align:left; vertical-align:top; }
+  .num{text-align:right} .muted{color:var(--muted)} .pass{color:#137333}.fail{color:#b3261e}
+  pre { background:#0f2222; color:#d7f0f0; padding:12px; border-radius:8px; overflow:auto; font-size:12px; max-height:320px; }
+  .scenario { margin:0 6px 8px 0; }
+  .entry-cards { max-width:1180px; margin:18px auto 0; padding:0 16px; display:grid; grid-template-columns:repeat(4,1fr); gap:14px; }
+  @media (max-width:900px){ .entry-cards{grid-template-columns:1fr 1fr;} }
+  @media (max-width:560px){ .entry-cards{grid-template-columns:1fr;} }
+  .entry-card { display:block; background:#fff; border:2px solid #d7e2e2; border-radius:16px; padding:18px;
+    text-decoration:none; color:var(--text); min-height:132px; }
+  .entry-card:hover { border-color:var(--brand); box-shadow:0 4px 16px rgba(12,107,107,.16); }
+  .entry-card .icon { color:var(--brand); display:block; }
+  .icon { vertical-align:-3px; }
+  .entry-card strong { display:block; font-size:17px; color:#084f4f; margin:6px 0; }
+  .entry-card span { color:var(--muted); line-height:1.45; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Muonroi E-commerce Pricing Rule Engine</h1>
+  <nav><a href="/studio.html"><strong><span data-icon="workflow" data-icon-size="15"></span> Studio kéo thả</strong></a><a href="/swagger">Swagger / OpenAPI</a><a href="/health">Health</a><a href="/api/rules/catalog">Rule catalog</a></nav>
+</header>
+<section class="entry-cards" aria-label="Bắt đầu nhanh với Studio">
+  <a class="entry-card" href="/studio.html"><span class="icon"><span data-icon="puzzle" data-icon-size="28"></span></span>
+    <strong>Tạo quy tắc cho dữ liệu</strong>
+    <span>Ví dụ: chặn sản phẩm giá âm bằng kéo thả, không cần lập trình.</span></a>
+  <a class="entry-card" href="/studio.html"><span class="icon"><span data-icon="gift" data-icon-size="28"></span></span>
+    <strong>Chạy campaign</strong>
+    <span>Ví dụ: tặng coupon cho khách VIP, xem chi phí ước tính trước.</span></a>
+  <a class="entry-card" href="/studio.html"><span class="icon"><span data-icon="receipt" data-icon-size="28"></span></span>
+    <strong>Thiết kế PDF</strong>
+    <span>Kéo thả hoá đơn theo vùng, chèn tên khách/tổng tiền, xem trước ngay.</span></a>
+  <a class="entry-card" href="#playground"><span class="icon"><span data-icon="tag" data-icon-size="28"></span></span>
+    <strong>Tính giá đơn hàng</strong>
+    <span>Thử ngay bên dưới: khách VIP + coupon, xem trace từng rule.</span></a>
+</section>
+<main id="playground">
+  <section class="card">
+    <h2>Đơn hàng / Pricing request</h2>
+    <div>
+      <button class="secondary scenario" data-scenario="vip">VIP + coupon</button>
+      <button class="secondary scenario" data-scenario="stock">Hết hàng</button>
+      <button class="secondary scenario" data-scenario="risk">Coupon abuse</button>
+      <button class="secondary scenario" data-scenario="fashion">Fashion shop</button>
+    </div>
+    <div class="row">
+      <div><label>Shop (tenant)</label>
+        <select id="tenantId"><option value="default">default — Muonroi Store</option>
+        <option value="fashion-shop">fashion-shop — Fashion Shop</option></select></div>
+      <div><label>Hạng khách</label>
+        <select id="tier"><option>standard</option><option>silver</option><option>gold</option><option>vip</option></select></div>
+    </div>
+    <div class="row">
+      <div><label>Tên khách</label><input id="customerName" value="An Nguyen"/></div>
+      <div><label>Mã khách</label><input id="customerId" value="c1"/></div>
+    </div>
+    <div class="row">
+      <div><label>Sản phẩm</label><input id="itemName" value="Laptop"/></div>
+      <div><label>SKU</label><input id="sku" value="SKU1"/></div>
+    </div>
+    <div class="row">
+      <div><label>Đơn giá (USD)</label><input id="unitPrice" type="number" step="0.01" value="600"/></div>
+      <div><label>Số lượng / Tồn kho</label>
+        <div class="row"><input id="quantity" type="number" value="1"/><input id="stock" type="number" value="5"/></div></div>
+    </div>
+    <div class="row">
+      <div><label>Danh mục</label><input id="category" value="electronics"/></div>
+      <div><label>Coupon</label><input id="couponCode" value="WELCOME10"/></div>
+    </div>
+    <div class="row">
+      <div><label>Khu vực</label>
+        <select id="region"><option>VN-HCM</option><option>VN-HN</option><option>VN-OTHER</option><option>INTL</option></select></div>
+      <div><label>Quốc gia</label>
+        <select id="country"><option>VN</option><option>US</option><option>DE</option></select></div>
+    </div>
+    <div class="row">
+      <div><label>Năm thân thiết</label><input id="loyaltyYears" type="number" value="6"/></div>
+      <div><label>Đơn/giờ · Thanh toán fail · Coupon/24h</label>
+        <div class="row" style="grid-template-columns:1fr 1fr 1fr">
+          <input id="ordersLastHour" type="number" value="0"/>
+          <input id="failedPayments24h" type="number" value="0"/>
+          <input id="couponUses24h" type="number" value="0"/></div></div>
+    </div>
+    <label><input type="checkbox" id="isFirstOrder" style="width:auto"/> Đơn đầu tiên
+      &nbsp; <input type="checkbox" id="isCampaignPeriod" style="width:auto"/> Đang campaign</label>
+    <div class="actions">
+      <button id="evaluate">Đánh giá giá / Evaluate</button>
+      <button class="secondary" id="pdfInvoice">Hoá đơn PDF</button>
+      <button class="secondary" id="pdfQuotation">Báo giá PDF</button>
+      <button class="secondary" id="pdfReport">Báo cáo quyết định PDF</button>
+    </div>
+    <p class="muted" id="status"></p>
+  </section>
+
+  <section>
+    <div class="card">
+      <h2>Kết quả quyết định</h2>
+      <div id="result"><p class="muted">Chọn kịch bản demo rồi bấm “Đánh giá giá”.</p></div>
+    </div>
+    <div class="card" style="margin-top:16px">
+      <h2>Decision tables</h2>
+      <div id="tables"><p class="muted">Đang tải…</p></div>
+    </div>
+    <div class="card" style="margin-top:16px">
+      <h2>Lịch sử chạy (execution history)</h2>
+      <div id="history"><p class="muted">Đang tải…</p></div>
+      <button class="secondary" id="refreshHistory" style="margin-top:8px">Tải lại</button>
+    </div>
+    <div class="card" style="margin-top:16px">
+      <h2>Rule catalog</h2>
+      <div id="catalog"><p class="muted">Đang tải…</p></div>
+    </div>
+  </section>
+</main>
+<script type="module" src="/icons.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const money = (v,c) => Number(v).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2}) + ' ' + c;
+
+const scenarios = {
+  vip:     {tenantId:'default',tier:'vip',customerName:'An Nguyen',customerId:'c1',itemName:'Laptop',sku:'SKU1',unitPrice:600,quantity:1,stock:5,category:'electronics',couponCode:'WELCOME10',region:'VN-HCM',country:'VN',loyaltyYears:6,ordersLastHour:0,failedPayments24h:0,couponUses24h:0,isFirstOrder:false,isCampaignPeriod:false},
+  stock:   {tenantId:'default',tier:'standard',customerName:'Binh Tran',customerId:'c2',itemName:'Phone',sku:'SKU9',unitPrice:300,quantity:2,stock:1,category:'electronics',couponCode:'',region:'VN-HN',country:'VN',loyaltyYears:0,ordersLastHour:0,failedPayments24h:0,couponUses24h:0,isFirstOrder:false,isCampaignPeriod:false},
+  risk:    {tenantId:'default',tier:'standard',customerName:'Risky Buyer',customerId:'c3',itemName:'Watch',sku:'SKU2',unitPrice:800,quantity:1,stock:3,category:'fashion',couponCode:'SALE20',region:'INTL',country:'US',loyaltyYears:0,ordersLastHour:12,failedPayments24h:4,couponUses24h:9,isFirstOrder:false,isCampaignPeriod:false},
+  fashion: {tenantId:'fashion-shop',tier:'gold',customerName:'Chi Le',customerId:'c4',itemName:'Summer Dress',sku:'DRS1',unitPrice:180,quantity:2,stock:10,category:'fashion',couponCode:'FASHION15',region:'VN-HCM',country:'VN',loyaltyYears:3,ordersLastHour:0,failedPayments24h:0,couponUses24h:0,isFirstOrder:true,isCampaignPeriod:true}
+};
+document.querySelectorAll('[data-scenario]').forEach(b => b.onclick = () => {
+  const s = scenarios[b.dataset.scenario];
+  for (const [k,v] of Object.entries(s)) { const el = $(k); if (!el) continue;
+    if (el.type === 'checkbox') el.checked = !!v; else el.value = v; }
+});
+
+function payload() {
+  return {
+    tenantId: $('tenantId').value,
+    customer: { id:$('customerId').value, name:$('customerName').value, tier:$('tier').value,
+      loyaltyYears:+$('loyaltyYears').value, isFirstOrder:$('isFirstOrder').checked,
+      ordersLastHour:+$('ordersLastHour').value, failedPayments24h:+$('failedPayments24h').value,
+      couponUses24h:+$('couponUses24h').value },
+    items: [{ sku:$('sku').value, name:$('itemName').value, category:$('category').value,
+      unitPrice:+$('unitPrice').value, quantity:+$('quantity').value, stock:+$('stock').value }],
+    couponCode: $('couponCode').value || null,
+    region: $('region').value, country: $('country').value,
+    isCampaignPeriod: $('isCampaignPeriod').checked, paymentMethod: 'card'
+  };
+}
+
+async function evaluate() {
+  $('status').textContent = 'Đang chạy rule engine…';
+  const res = await fetch('/api/orders/evaluate', {method:'POST',
+    headers:{'Content-Type':'application/json'}, body:JSON.stringify(payload())});
+  const d = await res.json();
+  if (!res.ok) { $('result').innerHTML = '<pre>'+esc(JSON.stringify(d,null,2))+'</pre>'; $('status').textContent=''; return; }
+  const rows = [
+    ['Tạm tính', money(d.subtotal,d.currency)],
+    ['Giảm giá ('+(d.totalDiscountRate*100).toFixed(0)+'%)', '-'+money(d.discountAmount,d.currency)],
+    ['Coupon', '-'+money(d.couponDiscountAmount,d.currency)],
+    ['Vận chuyển', money(d.shippingFee,d.currency)],
+    ['Thuế ('+(d.taxRate*100).toFixed(0)+'%)', money(d.taxAmount,d.currency)],
+    ['<b>Tổng cộng</b>', '<b>'+money(d.grandTotal,d.currency)+'</b>']
+  ].map(r=>`<tr><td>${r[0]}</td><td class="num">${r[1]}</td></tr>`).join('');
+  const trace = d.trace.map(t=>`<tr><td>${esc(t.ruleCode)}</td><td>${t.order}</td>
+    <td class="${t.isSuccess?'pass':'fail'}">${t.isSuccess?'PASS':'FAIL'}</td>
+    <td class="num">${t.durationMs.toFixed(2)} ms</td><td>${esc((t.errors||[]).join('; '))}</td></tr>`).join('');
+  $('result').innerHTML = `
+    <div class="decision ${esc(d.decision)}">${esc(d.decision)}</div>
+    <p class="muted">Execution ${esc(d.executionId)} · ${d.durationMs} ms · risk score ${d.riskScore}</p>
+    <table>${rows}</table>
+    <h3>Lý do</h3><ul>${(d.reasons||[]).map(r=>`<li>${esc(r)}</li>`).join('') || '<li>—</li>'}</ul>
+    <h3>Rule trace</h3>
+    <table><tr><th>Rule</th><th>Order</th><th>Kết quả</th><th class="num">Thời gian</th><th>Lỗi</th></tr>${trace}</table>
+    <h3>Facts</h3><pre>${esc(JSON.stringify(d.facts,null,2))}</pre>`;
+  $('status').textContent = '';
+  loadHistory();
+}
+$('evaluate').onclick = () => evaluate().catch(e => $('status').textContent = e.message);
+
+async function downloadPdf(path, name) {
+  $('status').textContent = 'Đang tạo PDF…';
+  const res = await fetch(path, {method:'POST', headers:{'Content-Type':'application/json'},
+    body:JSON.stringify(payload())});
+  if (!res.ok) { $('status').textContent = 'Lỗi PDF: ' + res.status; return; }
+  const blob = await res.blob();
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob); a.download = name; a.click();
+  URL.revokeObjectURL(a.href);
+  $('status').textContent = 'Đã tải ' + name + ' (' + (res.headers.get('X-Pdf-Page-Count')||'?') + ' trang)';
+}
+$('pdfInvoice').onclick = () => downloadPdf('/api/pdf/invoice','invoice.pdf');
+$('pdfQuotation').onclick = () => downloadPdf('/api/pdf/quotation','quotation.pdf');
+$('pdfReport').onclick = () => downloadPdf('/api/pdf/decision-report','decision-report.pdf');
+
+// Manifest-driven UI adapter layer: screens/widgets are declared here so the same
+// manifest can later be rendered by @muonroi/ui-engine-core / MVC bridge (see PLAN.md).
+const uiManifest = { screens: [
+  { id:'playground', title:'Pricing playground' },
+  { id:'decision-tables', title:'Decision tables', api:'/api/decision-tables' },
+  { id:'history', title:'Execution history', api:'/api/executions' },
+  { id:'catalog', title:'Rule catalog', api:'/api/rules/catalog' }
+]};
+
+fetch('/api/decision-tables').then(r=>r.json()).then(tables => {
+  $('tables').innerHTML = tables.map(t => `
+    <details style="margin-bottom:10px"><summary><b>${esc(t.tableId)}</b>
+      <span class="muted">${esc(t.name)} · v${t.version} · ${esc(t.table.hitPolicy)}</span></summary>
+      <table><tr><th>Row</th>${(t.table.inputColumns||[]).map(c=>`<th>${esc(c.name)}</th>`).join('')}
+      ${(t.table.outputColumns||[]).map(c=>`<th>→ ${esc(c.name)}</th>`).join('')}</tr>
+      ${(t.table.rows||[]).map(row=>`<tr><td>${esc(row.id)}</td>
+        ${(row.inputCells||[]).map(c=>`<td>${esc(c.expression)}</td>`).join('')}
+        ${(row.outputCells||[]).map(c=>`<td>${esc(c.expression)}</td>`).join('')}</tr>`).join('')}
+      </table></details>`).join('');
+}).catch(e => $('tables').textContent = e.message);
+
+function loadHistory() {
+  fetch('/api/executions?pageSize=10').then(r=>r.json()).then(d => {
+    $('history').innerHTML = d.items.length
+      ? '<table><tr><th>Thời gian</th><th>Loại</th><th>Shop</th><th>Khách</th><th>Quyết định</th><th class="num">Tổng</th></tr>' +
+        d.items.map(e=>`<tr><td>${esc(new Date(e.createdAt).toLocaleString())}</td><td>${esc(e.kind)}</td>
+          <td>${esc(e.tenantId)}</td><td>${esc(e.customerId)}</td>
+          <td class="${esc(e.decision)}"><b>${esc(e.decision)}</b></td>
+          <td class="num">${Number(e.grandTotal).toFixed(2)}</td></tr>`).join('') + '</table>'
+      : '<p class="muted">Chưa có lần chạy nào.</p>';
+  }).catch(e => $('history').textContent = e.message);
+}
+$('refreshHistory').onclick = loadHistory;
+loadHistory();
+
+fetch('/api/rules/catalog').then(r=>r.json()).then(rules => {
+  $('catalog').innerHTML = '<table><tr><th>Rule</th><th>Order</th><th>DependsOn</th></tr>' +
+    rules.map(r=>`<tr><td><b>${esc(r.code)}</b></td><td>${r.order}</td><td>${esc((r.dependsOn||[]).join(', '))}</td></tr>`).join('') + '</table>';
+}).catch(e => $('catalog').textContent = e.message);
+</script>
+</body>
+</html>

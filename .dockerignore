@@ -1,0 +1,6 @@
+.git
+**/bin
+**/obj
+frontend/node_modules
+backend/src/MuonroiRuleEngine.Api/wwwroot
+samples-output

@@ -1,0 +1,18 @@
+{
+  "name": "muonroi-studio-frontend",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Muonroi Studio frontend (vanilla ES modules, no bundler, no CDN). Built into the backend wwwroot.",
+  "type": "module",
+  "engines": {
+    "node": ">=18"
+  },
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "check": "node scripts/check.mjs"
+  },
+  "dependencies": {
+    "@muonroi/ui-engine-client": "^0.2.0",
+    "@muonroi/ui-engine-contract": "^0.2.0"
+  }
+}

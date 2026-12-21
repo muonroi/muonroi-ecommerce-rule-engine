@@ -13,3 +13,7 @@ activation_proof.json
 activation_jwt.txt
 licenses/
 *.pem
+
+# Frontend: dependencies + generated wwwroot (built by frontend/scripts/build.mjs)
+node_modules/
+backend/src/MuonroiRuleEngine.Api/wwwroot/

@@ -1,10 +1,12 @@
-# Render Blueprint — demo miễn phí (free web service, Docker).
-# Repo: muonroi/muonroi-ecommerce-rule-engine — Render tự deploy khi push lên main
-# sau khi bạn connect repo trong Render Dashboard (New > Blueprint).
-# Giới hạn free (kiểm tra 2026-12-21): 512 MB RAM, 0.1 CPU, spin down sau
-# 15 phút không có traffic, wake ~1 phút, filesystem ephemeral (không persistent
-# disk), 750 instance-hours/tháng. SQLite ở /tmp sẽ reset khi spin down/redeploy;
-# app tự seed lại dữ liệu demo khi khởi động.
+# Render Blueprint - free demo (free web service, Docker).
+# Repo: muonroi/muonroi-ecommerce-rule-engine - Render auto-deploys on push
+# to main after you connect the repo in the Render Dashboard (New > Blueprint).
+# Free-tier limits (checked 2026-12-21): 512 MB RAM, 0.1 CPU, spins down after
+# 15 minutes without traffic, ~1 minute wake-up, ephemeral filesystem (no
+# persistent disk), 750 instance-hours/month. SQLite in /tmp resets on spin
+# down/redeploy; the app reseeds demo data on startup.
+# NOTE: the Docker build installs @muonroi/ui-engine-contract/-client ^0.2.0
+# from npm for the frontend stage, so deploys need those packages published.
 services:
   - type: web
     name: muonroi-ecommerce-rule-engine
@@ -23,8 +25,8 @@ services:
       - key: Logging__LogLevel__Default
         value: "Warning"
       - key: ApiKey
-        generateValue: true   # khóa endpoint admin; xem giá trị trong Render Dashboard
-      # Nâng cấp DB bền: bỏ comment và đặt Postgres connection string
-      # (Render Postgres free hết hạn sau 30 ngày; Neon/Supabase free là lựa chọn khác).
+        generateValue: true   # locks admin endpoints; see the value in the Render Dashboard
+      # Durable DB upgrade: uncomment and set a Postgres connection string
+      # (Render Postgres free expires after 30 days; Neon/Supabase free are alternatives).
       # - key: ConnectionStrings__AppDb
       #   value: "Host=...;Database=...;Username=...;Password=...;SSL Mode=Require"

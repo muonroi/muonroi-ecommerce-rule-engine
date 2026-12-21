@@ -1,4 +1,4 @@
-# Fly.io — đổi "app" thành tên app của bạn, rồi: fly launch --no-deploy && fly deploy
+# Fly.io - change "app" to your app name, then: fly launch --no-deploy && fly deploy
 app = "muonroi-rule-engine"
 primary_region = "sin"
 
@@ -25,7 +25,7 @@ primary_region = "sin"
     path = "/health"
     timeout = "5s"
 
-# SQLite cần volume để dữ liệu không mất khi restart/redeploy:
+# SQLite needs a volume so data survives restart/redeploy:
 #   fly volumes create rule_engine_data --size 1
 [[mounts]]
   source = "rule_engine_data"

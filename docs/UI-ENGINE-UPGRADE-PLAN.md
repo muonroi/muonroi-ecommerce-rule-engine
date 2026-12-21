@@ -1,111 +1,235 @@
-# Plan nâng cấp muonroi-ui-engine để adapt tốt với BE (muonroi-building-block)
+# Plan: upgrading muonroi-ui-engine to adapt well to the BE (muonroi-building-block)
 
-Ngày lập: 2026-12-21. Bối cảnh: demo Studio (repo muonroi-ecommerce-rule-engine) phải tự chế
-canvas/palette/form/lịch sử/log bằng vanilla JS vì ui-engine OSS chưa cung cấp widget dùng được,
-contract BE↔FE chưa dùng chung, activation FE tách rời license BE. Plan này rút kinh nghiệm trực
-tiếp từ demo đó. Ước lượng effort tính theo dev-tuần cho 1 dev FE + hỗ trợ BE bán thời gian.
+Written 2026-12-21. Context: the Studio demo (muonroi-ecommerce-rule-engine
+repo) had to hand-build its canvas/palette/forms/history/logs in vanilla JS
+because the OSS ui-engine provided no usable widgets, the BE↔FE contract was
+not shared, and FE activation was disconnected from the BE license. This plan
+draws directly on that demo's experience. Effort estimates are dev-weeks for
+1 FE dev + part-time BE support.
 
-## Hiện trạng (đã kiểm chứng trên repo)
+## Current state (verified on the repos)
 
-- OSS: `@muonroi/ui-engine-core` (manifest/headless runtime, ~1.250 dòng TS: contracts, catalog,
-  runtime, validation, http, license), `-react`, `-angular`, `-primeng`, `Muonroi.Ui.Engine.Mvc`.
-- Thương mại: `-rule-components` (rule-flow, decision-table, feel, trace-viewer, cep, nrules,
-  rule-test), `-rule-components-primeng`, `-signalr`, `-sync`.
-- Services trong rule-components gọi fetch tay tới endpoint mặc định cứng
-  (`/api/v1/feel/evaluate`...), chưa có typed client dùng chung.
-- MVC bridge mỏng, chưa có `AddMuonroiUiEngine()` một dòng (manifest/catalog/activation/SignalR).
-- FE activation cần JWT riêng; BE đã verify license nhưng không cấp token cho FE.
-- Node catalog/config/validation định nghĩa riêng ở BE, FE và agent manifest → nguy cơ lệch.
+- OSS: `@muonroi/ui-engine-core` (manifest/headless runtime, ~1,250 lines of
+  TS: contracts, catalog, runtime, validation, http, license), `-react`,
+  `-angular`, `-primeng`, `Muonroi.Ui.Engine.Mvc`.
+- Commercial: `-rule-components` (rule-flow, decision-table, feel,
+  trace-viewer, cep, nrules, rule-test), `-rule-components-primeng`,
+  `-signalr`, `-sync`.
+- Services inside rule-components hand-fetch hard-coded default endpoints
+  (`/api/v1/feel/evaluate`...); there is no shared typed client.
+- The MVC bridge is thin; no one-line `AddMuonroiUiEngine()`
+  (manifest/catalog/activation/SignalR) yet.
+- FE activation needs its own JWT; the BE has verified the license but does
+  not issue a token for the FE.
+- Node catalog/config/validation are defined separately in BE, FE and the
+  agent manifest → drift risk.
 
-## Nguyên tắc
+## Principles
 
-1. Một nguồn sự thật: contract schema sinh từ BE, FE + agent cùng đọc.
-2. OSS đủ dùng để lan rộng; thương mại bán nâng cao (realtime cộng tác, AI, governance sâu),
-   không bán thứ cơ bản khiến OSS vô dụng.
-3. Mọi phase có demo kiểm chứng trên app thật (ecommerce-rule-engine) trước khi coi là xong.
-4. Không phá vỡ API hiện có: thêm mới, deprecate dần, semver rõ ràng.
+0. **Framework-agnostic core:** ui-engine is a pure TypeScript core that
+   adapts best to the BE and that any UI can use regardless of framework.
+   Contract + client + state/logic have **zero framework dependencies** (no
+   React/Angular/Vue), run in vanilla browsers + Node, ship ESM + CJS +
+   types, and are tree-shakeable (`sideEffects: false`). The
+   react/angular/primeng packages are only thin adapters wrapping the core.
+   Phase 2 components follow **headless core logic + optional Web
+   Components** so any framework can embed them, instead of writing each
+   framework separately.
+   **Decision 2026-12-21: develop a single TS core only; adapters are
+   maintenance-only.** Package status: core/contract/client = active;
+   react/angular = thin maintenance-only adapters; primeng +
+   rule-components-primeng = maintenance / deprecation candidates;
+   signalr/sync = logic folded into the core client; Mvc = BE host, tidied
+   in Phase 4. No new features go into adapters during build rounds.
+   (PrimeNG packages were subsequently deleted outright, no deprecation
+   period.)
+1. One source of truth: the contract schema is generated from the BE; FE +
+   agent read the same thing.
+2. OSS good enough to spread; commercial sells the advanced parts (realtime
+   collaboration, AI, deep governance), not basics that make OSS useless.
+3. Every phase has a verifiable demo on the real app
+   (ecommerce-rule-engine) before it counts as done.
+4. No breaking existing APIs: add new, deprecate gradually, clear semver.
 
 ---
 
-## Phase 0 — Contract dùng chung (nền móng) · ~2 tuần
+## Phase 0 — Shared contract (foundation) · ~2 weeks
 
-Mục tiêu: BE khai báo node một lần, FE/agent tự hiểu.
+Goal: the BE declares a node once; FE/agent understand it automatically.
 
-- Định nghĩa `Muonroi.Ui.Contract` (JSON Schema + TS types + C# models):
-  node type (ports vào/ra, branch kinds Đúng/Sai), config field (type, required, default,
-  options, validation, i18n label/description), fact naming, graph schema, error codes.
-- BE: `GET /api/ui/contract` sinh từ NodeCatalog hiện có; version hoá (`contractVersion`),
-  ETag/cache; test snapshot chống lệch.
-- FE core: `loadContract(url)` → palette/form/validation sinh tự động; xoá NODE_DEFS viết tay.
-- Agent manifest dùng chung contract (thay phần nodes tự sinh riêng).
-- Acceptance: thêm 1 node type mới ở BE → Studio tự hiện palette + form đúng, không sửa FE;
-  contract test chạy trong CI cả hai repo.
+- Define `Muonroi.Ui.Contract` (JSON Schema + TS types + C# models): node
+  types (input/output ports, True/False branch kinds), config fields (type,
+  required, default, options, validation, i18n label/description), fact
+  naming, graph schema, error codes.
+- BE: `GET /api/ui/contract` generated from the existing NodeCatalog;
+  versioned (`contractVersion`), ETag/cache; snapshot tests against drift.
+- FE core: `loadContract(url)` → palette/forms/validation generated
+  automatically; delete hand-written NODE_DEFS.
+- Agent manifest shares the contract (replacing its separately generated
+  nodes section).
+- Acceptance: add a new node type in the BE → Studio shows the right palette
+  + form with no FE change; contract tests run in CI in both repos.
 
-## Phase 1 — Typed client SDK `@muonroi/ui-engine-client` · ~1,5 tuần
+Status (ecommerce-rule-engine demo, 2026-12-21):
 
-- Typed methods: workflows CRUD/version/publish, simulate/run, runs, logs, license status,
-  agent, pdf templates/preview, decision tables, feel evaluate/autocomplete.
-- Auth tập trung: ApiKey/AgentApiKey/activation token, tự gắn header, phân biệt rõ 3 loại khoá
-  trong API + thông điệp lỗi tiếng Việt/Anh theo locale; 401 → lỗi có mã + hướng dẫn xử lý.
-- Resilience: retry khi instance ngủ (502/503 lúc wake), timeout, correlation id tự sinh/gửi,
-  huỷ request (AbortSignal) cho preview/search.
-- Sinh types từ OpenAPI của BE (build-time) để không lệch; publish npm kèm ví dụ 10 dòng.
-- Acceptance: demo Studio thay toàn bộ fetch tay bằng SDK; lỗi khoá hiển thị đúng hướng dẫn.
+- [x] BE: `GET /api/ui/contract` generated from NodeCatalog (26 nodes,
+  True/False ports, vi/en config metadata, graph JSON Schema, fact/validation
+  rules, error codes), `contractVersion: "1.0"`, ETag/304 + 60s cache;
+  contract tests in the demo repo. `factRules`/`validationRules` are
+  `string[]` per the contract package schema (structured versions ride along
+  as `factRuleDetails`/`validationRuleDetails`).
+- [x] Agent manifest shares NodeCatalog + `contractVersion`/`contractUrl`
+  (keeping the old `nodes` shape for compatibility).
+- [x] Studio reads the contract through `@muonroi/ui-engine-contract`
+  `loadContract` (ETag-cached, schema-validated): palette
+  label/group/description, config metadata (annotating forms + generating
+  controls for BE-only fields/nodes), contract defaults; on fetch failure it
+  falls back to the built-in definitions.
+- [x] FE core: official `loadContract(url)` shipped in the new
+  `@muonroi/ui-engine-contract` package (framework-agnostic, ESM+CJS).
+- [ ] Delete hand-written NODE_DEFS in the React/Angular builds;
+  two-repo contract tests in CI. (Studio keeps built-in NODE_DEFS as the
+  offline fallback + icon/flag source; the contract overrides labels,
+  groups, descriptions and config metadata.)
 
-## Phase 2 — Component OSS cơ bản · ~3–4 tuần
+## Phase 1 — Typed client SDK `@muonroi/ui-engine-client` · ~1.5 weeks
 
-Chuyển phần "đủ dùng" từ rule-components xuống OSS (hoặc viết mới gọn hơn):
+- Typed methods: workflow CRUD/version/publish, simulate/run, runs, logs,
+  license status, agent, PDF templates/preview, decision tables, FEEL
+  evaluate/autocomplete.
+- Centralized auth: ApiKey/AgentApiKey/activation token, headers attached
+  automatically, the 3 key types clearly distinguished in the API + error
+  messages in Vietnamese/English per locale; 401 → coded error + fix
+  guidance.
+- Resilience: retry while the instance wakes (502/503), timeouts,
+  auto-generated/sent correlation ids, request cancellation (AbortSignal)
+  for preview/search.
+- Generate types from the BE OpenAPI (build-time) to avoid drift; publish to
+  npm with a 10-line example.
+- Acceptance: the demo Studio replaces all hand-fetching with the SDK; key
+  errors show the right guidance.
 
-- `WorkflowCanvas`: kéo thả node, cổng vào/ra, nhánh Đúng/Sai, pan/zoom/fit, undo, minimap,
-  chọn nhiều, auto-layout cơ bản; hiệu năng: transform + rAF, chỉ vẽ lại edge liên quan.
-- `NodePalette` (nhóm + tìm kiếm, sinh từ contract), `PropertiesPanel` (form sinh từ schema,
-  chip chèn dữ liệu `{{fact}}`), `SentenceSummary` (mô tả workflow bằng câu).
-- `RunHistoryPanel` (timeline từng bước), `TraceViewer` cơ bản, `DecisionTableEditor` cơ bản,
-  `LogViewer` (lọc mức/tìm kiếm).
-- Design token + theme (sáng/tối), icon SVG thống nhất, i18n vi/en, accessibility cơ bản
-  (keyboard, aria, focus), responsive.
-- React trước; Angular/PrimeNG dùng chung core logic (headless) + lớp vỏ mỏng.
-- Thương mại giữ: cộng tác realtime nhiều người, AI builder nâng cao, CEP/NRules designer sâu,
-  governance/approval, analytics.
-- Acceptance: dựng lại Studio demo chỉ bằng component OSS + SDK, xoá được phần lớn JS tự chế;
-  test component (Vitest) + visual regression cho canvas.
+Status (ecommerce-rule-engine demo, 2026-12-21):
 
-## Phase 3 — Activation liền mạch BE → FE · ~1 tuần
+- [x] BE: shared error codes in the contract (`missing-api-key`,
+  `missing-agent-api-key`, `validation-failed`, `not-found`) with vi/en
+  message + guidance so the SDK/FE shows the right fix per locale.
+- [x] SDK `@muonroi/ui-engine-client` built (typed methods, centralized auth,
+  wake-retry, correlation ids, timeout/abort) alongside
+  `@muonroi/ui-engine-contract`; both versioned for the `^0.2.0` publish via
+  GitHub Actions. **npm publish still pending** — the demo's Docker build
+  installs `^0.2.0` from npm, so deploys need the publish to land first
+  (local development uses the documented `file:` override in
+  `frontend/README.md`).
+- [x] Demo Studio consumes the SDK: contract via `loadContract`;
+  license/activation, workflow list/save/get/duplicate/rename/delete, runs,
+  logs, PDF template list/save, generic simulate and run-manual via
+  `createMuonroiClient`; remaining un-modelled endpoints (dynamic CRUD,
+  campaigns, pricing simulate, AI builder) go through the SDK's generic
+  `request()` escape hatch. Blob downloads that need response headers
+  (PDF preview page count) still use fetch directly.
+- [ ] Generate SDK types from BE OpenAPI at build time; FEEL
+  evaluate/autocomplete endpoint on the BE (the SDK method exists; some
+  backends do not expose it yet).
 
-- BE: `POST /api/ui/activation-token` — khi license BE hợp lệ, cấp JWT ngắn hạn (15–60 phút,
-  scope theo tier/feature, tenant) cho FE; refresh tự động trong client SDK.
-- FE: rule-components nhận token từ SDK, không bắt user dán JWT; hết hạn tự xin lại;
-  license hết hạn → hạ cấp tính năng mềm (read-only) kèm thông báo rõ.
-- Bảo mật: token ký bằng khoá riêng của app (không dùng license key), thu hồi theo tenant,
-  audit cấp token qua IMLog.
-- Acceptance: BE có license Enterprise → mở Studio là component thương mại tự mở, 0 thao tác dán khoá.
+## Phase 2 — Basic OSS components · ~3–4 weeks
 
-## Phase 4 — Host integration một dòng + Realtime · ~2 tuần
+Move the "good enough" parts from rule-components down to OSS (or rewrite
+them leaner):
 
-- BE NuGet `Muonroi.Ui.Engine.AspNetCore` (net8+net9): `AddMuonroiUiEngine()` +
-  `MapMuonroiUiEngine()` phục vụ contract, catalog, activation token, SignalR hub
-  (run step streaming, log tail, presence), static assets tuỳ chọn.
-- FE `@muonroi/ui-engine-signalr` bản OSS cơ bản: subscribe run/log; bản thương mại:
-  cộng tác sửa đồng thời (OT/CRDT nhẹ), comment, approval realtime.
-- Acceptance: app BE mới gắn Studio trong <30 dòng code; chạy workflow thấy từng bước sáng realtime.
+- `WorkflowCanvas`: drag-and-drop nodes, input/output ports, True/False
+  branches, pan/zoom/fit, undo, minimap, multi-select, basic auto-layout;
+  performance: transform + rAF, redraw only related edges.
+- `NodePalette` (groups + search, generated from the contract),
+  `PropertiesPanel` (schema-generated form, `{{fact}}` insert chips),
+  `SentenceSummary` (workflow described as a sentence).
+- `RunHistoryPanel` (per-step timeline), basic `TraceViewer`, basic
+  `DecisionTableEditor`, `LogViewer` (level filter/search).
+- Design tokens + theme (light/dark), unified SVG icons, vi/en i18n, basic
+  accessibility (keyboard, aria, focus), responsive.
+- Headless core logic + optional Web Components so any framework can embed
+  them; React/Angular adapters stay thin and maintenance-only.
+- Commercial keeps: multi-user realtime collaboration, advanced AI builder,
+  deep CEP/NRules designers, governance/approval, analytics.
+- Acceptance: rebuild the demo Studio using only OSS components + SDK,
+  deleting most hand-written JS; component tests (Vitest) + visual regression
+  for the canvas.
 
-## Phase 5 — Hệ sinh thái & chất lượng · liên tục
+Interim step done (2026-12-21): the demo repo split cleanly into `backend/`
++ `frontend/`; the former 2,441-line `wwwroot/studio.js` god file is now
+ES modules under `frontend/src/` (each < 1,000 lines, enforced by
+`npm run check`), built into the backend `wwwroot` with the SDK packages in
+`wwwroot/vendor` behind an importmap. This is the structure Phase 2
+components will slot into.
 
-- Template gallery (workflow mẫu cài 1 bấm), connector catalog (Slack/Gmail/Sheets...) khai báo
-  bằng contract để FE tự sinh form.
-- Docs site: quickstart 5 phút (BE + FE), cookbook, migration guide; ví dụ React/Angular/vanilla.
-- CI: contract test hai chiều, bundle-size budget, a11y check, e2e Playwright trên demo app.
-- Versioning: contractVersion độc lập với package version; changelog + chính sách deprecate.
+## Phase 3 — Seamless BE → FE activation · ~1 week
 
-## Rủi ro & lưu ý
+- BE: `POST /api/ui/activation-token` — with a valid BE license, issue a
+  short-lived JWT (15–60 minutes, scope by tier/feature, tenant) for the FE;
+  automatic refresh in the client SDK.
+- FE: rule-components take the token from the SDK, never asking the user to
+  paste a JWT; on expiry they re-request automatically; an expired license →
+  soft feature downgrade (read-only) with a clear notice.
+- Security: tokens signed with the app's own key (not the license key),
+  per-tenant revocation, token-issuance audit via IMLog.
+- Acceptance: BE has an Enterprise license → opening Studio unlocks the
+  commercial components with zero key-pasting.
 
-- Ranh giới OSS/thương mại: chuyển component xuống OSS cần quyết định kinh doanh; giữ lại
-  đủ giá trị thương mại (realtime cộng tác, AI, governance) để không tự phá doanh thu license.
-- Bundle size rule-components hiện lớn (~15 MB bản đóng gói): tách lazy-load theo component.
-- Contract phải ổn định sớm; thay đổi phá vỡ sau Phase 2 sẽ đắt — đầu tư review schema ở Phase 0.
-- SignalR trên hosting free/1 instance ổn; scale-out cần backplane (Redis) — ghi rõ trong docs.
+Status (ecommerce-rule-engine demo, 2026-12-21):
 
-## Thứ tự ưu tiên nếu nguồn lực hạn chế
+- [x] BE: `POST /api/ui/activation-token` issues a 30-minute HS256 JWT
+  (scope `ui-components` with a valid license above Free; Free/invalid soft-
+  downgrades to scope `ui-oss` + `limited: true`),
+  `GET /api/ui/activation-status`; dedicated signing key via env
+  `UiActivation__SigningKey` (per-process fallback key + Warning if missing),
+  issuance audited via IMLog.
+- [x] Studio: license badge from activation-status + license status via the
+  SDK, token requested once through the SDK (cached until shortly before
+  expiry) and kept in memory (`window.__muonroiActivation`) for future
+  components.
+- [ ] rule-components taking the token from the SDK + auto-refresh on expiry;
+  per-tenant revocation; putting the token endpoint behind user
+  authentication once real auth exists.
 
-Phase 0 → 1 → 3 (giá trị adapt BE cao nhất, effort thấp) → 2 (giá trị lan rộng) → 4 → 5.
-Sau Phase 0+1+3, demo hiện tại đã bỏ được phần lớn code keo; sau Phase 2 mới thay được canvas tự chế.
+## Phase 4 — One-line host integration + Realtime · ~2 weeks
+
+- BE NuGet `Muonroi.Ui.Engine.AspNetCore` (net8+net9):
+  `AddMuonroiUiEngine()` + `MapMuonroiUiEngine()` serving contract, catalog,
+  activation token, SignalR hub (run-step streaming, log tail, presence),
+  optional static assets.
+- FE basic OSS `@muonroi/ui-engine-signalr`: subscribe to runs/logs;
+  commercial: simultaneous collaborative editing (light OT/CRDT), comments,
+  realtime approval.
+- Acceptance: a new BE app attaches Studio in <30 lines of code; running a
+  workflow lights up each step in realtime.
+
+## Phase 5 — Ecosystem & quality · ongoing
+
+- Template gallery (one-click installable sample workflows), connector
+  catalog (Slack/Gmail/Sheets...) declared via the contract so the FE
+  generates forms automatically.
+- Docs site: 5-minute quickstart (BE + FE), cookbook, migration guide;
+  React/Angular/vanilla examples.
+- CI: two-way contract tests, bundle-size budget, a11y checks, Playwright
+  e2e on the demo app.
+- Versioning: `contractVersion` independent of package versions; changelog +
+  deprecation policy.
+
+## Risks & notes
+
+- OSS/commercial boundary: moving components down to OSS is a business
+  decision; keep enough commercial value (realtime collaboration, AI,
+  governance) to not cannibalize license revenue.
+- The rule-components bundle is large today (~15 MB packaged): split into
+  per-component lazy loads.
+- The contract must stabilize early; breaking changes after Phase 2 get
+  expensive — invest in schema review during Phase 0.
+- SignalR is fine on free hosting/1 instance; scale-out needs a backplane
+  (Redis) — say so clearly in the docs.
+
+## Priority order if resources are limited
+
+Phase 0 → 1 → 3 (highest BE-adaptation value, low effort) → 2 (spread
+value) → 4 → 5. After Phases 0+1+3 the current demo drops most glue code —
+done as of 2026-12-21, pending the npm publish of the contract/client
+packages; after Phase 2 the hand-built canvas itself can be replaced.

@@ -1,0 +1,311 @@
+/* Muonroi Studio — Try-it panels: pricing, generic, automation, campaign.
+   Split from the former wwwroot/studio.js; user-facing strings stay Vietnamese. */
+import { S } from './state.js';
+import { api, apiHeaders, client } from './api.js';
+import { renderCanvas, renderWizard } from './canvas.js';
+import { entityFields, fieldHtml, selectInput } from './config-forms.js';
+import { icon } from './icons.js';
+import { switchTab } from './main.js';
+import { cart, validateClient } from './palette-config.js';
+import { loadOutbox, loadRuns } from './runs-logs.js';
+import { $, debounce, esc, money, toast } from './util.js';
+
+/* ───────────────────────── Simulation panels ───────────────────────── */
+export function cartPayload() {
+  return {
+    tenantId: cart.tenantId,
+    customer: {id:'studio-customer', name: cart.customerName, tier: cart.tier,
+      loyaltyYears: Number(cart.loyaltyYears), isFirstOrder:false,
+      ordersLastHour:0, failedPayments24h:0, couponUses24h:0},
+    items: [{sku:'SKU1', name:'Sản phẩm mẫu', category:'electronics',
+      unitPrice:Number(cart.unitPrice), quantity:Number(cart.quantity), stock:Number(cart.stock)}],
+    couponCode: cart.coupon || null, region: cart.region, country:'VN',
+    isCampaignPeriod:false, paymentMethod:'card'
+  };
+}
+
+export function renderSimPanel() {
+  if (S.templateType === 'pricing') renderPricingSim();
+  else if (S.templateType === 'campaign') renderCampaignSim();
+  else renderGenericSim();
+}
+
+export function renderPricingSim() {
+  $('simTitle').textContent = 'Giỏ hàng mẫu & kết quả';
+  const r = S.simResult?.result, b = S.simResult?.baseline;
+  $('simBody').innerHTML = `
+    <div class="toolbar-group">
+      <button class="chip" data-cart-preset="vip">VIP + coupon</button>
+      <button class="chip" data-cart-preset="standard">Khách thường</button>
+      <button class="chip" data-cart-preset="stock">Hết hàng</button>
+    </div>
+    ${fieldHtml('Shop', selectInput('__tenant', cart.tenantId, [['default','Muonroi Store'],['fashion-shop','Fashion Shop']]))}
+    ${fieldHtml('Hạng khách', selectInput('__tier', cart.tier, [['standard','Standard'],['silver','Silver'],['gold','Gold'],['vip','VIP']]))}
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
+      <div>${fieldHtml('Đơn giá', `<input data-cart="unitPrice" type="number" value="${cart.unitPrice}"/>`)}</div>
+      <div>${fieldHtml('Số lượng', `<input data-cart="quantity" type="number" value="${cart.quantity}"/>`)}</div>
+      <div>${fieldHtml('Tồn kho', `<input data-cart="stock" type="number" value="${cart.stock}"/>`)}</div>
+      <div>${fieldHtml('Coupon', `<input data-cart="coupon" value="${esc(cart.coupon)}"/>`)}</div>
+    </div>
+    ${fieldHtml('Khu vực giao', selectInput('__region', cart.region,
+      [['VN-HCM','TP.HCM'],['VN-HN','Hà Nội'],['VN-OTHER','Tỉnh khác'],['INTL','Quốc tế']]))}
+    <div class="toolbar-group">
+      <button class="btn primary" id="simRun">${icon('play', 15)} Chạy thử</button>
+      <button class="btn secondary" id="simPdf">${icon('download', 15)} Tải PDF kết quả</button>
+    </div>
+    <div id="simResult">${r ? pricingResultHtml(r, b) : '<p class="muted">Đang tính…</p>'}</div>`;
+  $('simBody').querySelectorAll('[data-cart]').forEach(el =>
+    el.addEventListener('input', () => { cart[el.dataset.cart] = el.value; scheduleSimulate(); }));
+  $('simBody').querySelectorAll('select[data-config^="__"]').forEach(el =>
+    el.addEventListener('change', () => {
+      const key = {__tenant:'tenantId', __tier:'tier', __region:'region'}[el.dataset.config];
+      cart[key] = el.value; scheduleSimulate();
+    }));
+  $('simBody').querySelectorAll('[data-cart-preset]').forEach(btn =>
+    btn.addEventListener('click', () => {
+      if (btn.dataset.cartPreset === 'vip') Object.assign(cart, {tier:'vip', unitPrice:600, quantity:1, stock:5, coupon:'WELCOME10', loyaltyYears:6});
+      if (btn.dataset.cartPreset === 'standard') Object.assign(cart, {tier:'standard', unitPrice:120, quantity:1, stock:5, coupon:'', loyaltyYears:0});
+      if (btn.dataset.cartPreset === 'stock') Object.assign(cart, {tier:'standard', unitPrice:300, quantity:2, stock:1, coupon:''});
+      renderPricingSim(); scheduleSimulate();
+    }));
+  $('simRun').addEventListener('click', () => runPricingSim(true));
+  $('simPdf').addEventListener('click', downloadSimPdf);
+}
+
+export function pricingResultHtml(r, b) {
+  const decisionLabel = {approve:'Duyệt tự động', review:'Cần duyệt tay', reject:'Từ chối'}[r.decision] || r.decision;
+  const max = Math.max(r.subtotal, 1);
+  const bar = (label, value, cls) => `<div class="wf-row"><span>${label}</span>
+    <div class="wf-bar"><div class="wf-fill ${cls || ''}" style="width:${Math.min(100, Math.abs(value) / max * 100)}%"></div></div>
+    <span class="num">${money(value)}</span></div>`;
+  return `<div class="result-big decision-${esc(r.decision)}">${decisionLabel}</div>
+    <p>Tổng cộng <strong>${money(r.grandTotal)} ${esc(r.currency)}</strong>
+    ${b ? `· so với quy trình gốc <strong>${S.simResult.deltaVsBaseline <= 0 ? 'giảm' : 'tăng'} ${money(Math.abs(S.simResult.deltaVsBaseline))}</strong>` : ''}</p>
+    <div class="waterfall">
+      ${bar('Tạm tính', r.subtotal)}
+      ${bar('Giảm giá', -r.discountAmount, 'negative')}
+      ${bar('Coupon', -r.couponDiscountAmount, 'negative')}
+      ${bar('Vận chuyển', r.shippingFee)}
+      ${bar('Thuế', r.taxAmount)}
+      ${bar('Tổng cộng', r.grandTotal, 'total')}
+    </div>
+    <h3>Vì sao có giá này?</h3>
+    <ul>${(S.simResult.explanations || []).map(e => `<li>${esc(e)}</li>`).join('') || '<li>Không có ưu đãi nào được áp dụng.</li>'}</ul>`;
+}
+
+export async function runPricingSim(animate) {
+  if (validateClient().some(i => i.level === 'error')) return;
+  try {
+    S.simResult = await api('/api/studio/workflows/simulate', {
+      method:'POST', body: JSON.stringify({graph: S.graph, request: cartPayload()})});
+    renderCanvas(); renderWizard();
+    const el = $('simResult');
+    if (el) el.innerHTML = pricingResultHtml(S.simResult.result, S.simResult.baseline);
+    if (animate) await animateNodes(S.simResult.executionOrder);
+  } catch (e) {
+    if (e.data?.errors) {
+      $('wfValidation').innerHTML = e.data.errors.map(i =>
+        `<div class="issue error">${icon('ban', 15)} ${esc(i.message)}</div>`).join('');
+    } else toast('Không chạy thử được: ' + e.message);
+  }
+}
+
+export async function animateNodes(order) {
+  for (const id of order || []) {
+    document.querySelectorAll('.node.running').forEach(n => n.classList.remove('running'));
+    document.querySelector(`[data-node="${CSS.escape(id)}"]`)?.classList.add('running');
+    await new Promise(r => setTimeout(r, 420));
+  }
+  document.querySelectorAll('.node.running').forEach(n => n.classList.remove('running'));
+  toast('Chạy thử xong — xem giải thích ở cột kết quả.');
+}
+
+export async function downloadSimPdf() {
+  const type = S.simResult?.pdfDocumentType || 'invoice';
+  const path = {invoice:'/api/pdf/invoice', quotation:'/api/pdf/quotation',
+    'decision-report':'/api/pdf/decision-report'}[type] || '/api/pdf/invoice';
+  const res = await fetch(path, {method:'POST', headers: apiHeaders(), body: JSON.stringify(cartPayload())});
+  if (!res.ok) { toast('Không tạo được PDF.'); return; }
+  const blob = await res.blob();
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob); a.download = type + '.pdf'; a.click();
+  URL.revokeObjectURL(a.href);
+  toast('Đã tải PDF kết quả.');
+}
+
+export function triggerConfig() {
+  return S.graph.nodes.find(n => n.type === 'trigger')?.config || {};
+}
+export function factsFromRows() {
+  const record = {};
+  for (const row of S.sampleFacts) {
+    const key = row.key.trim();
+    if (!key) continue;
+    const raw = String(row.value ?? '').trim();
+    record[key] = raw !== '' && !Number.isNaN(Number(raw)) ? Number(raw)
+      : raw === 'true' ? true : raw === 'false' ? false : row.value;
+  }
+  return record;
+}
+export function factsFormHtml() {
+  return `<p class="muted">Dữ liệu mẫu để chạy thử — mỗi dòng một thông tin (tên + giá trị),
+    không cần viết JSON. Đây cũng là dữ liệu webhook/schedule sẽ nhận khi chạy thật.</p>
+    ${S.sampleFacts.map((row, i) => `<div class="fact-row">
+      <input data-fact-key="${i}" value="${esc(row.key)}" placeholder="Tên (vd total)" aria-label="Tên dữ liệu"/>
+      <input data-fact-value="${i}" value="${esc(row.value)}" placeholder="Giá trị (vd 250)" aria-label="Giá trị"/>
+      <button class="btn secondary small" data-fact-del="${i}" aria-label="Xoá dòng">${icon('x', 15)}</button>
+    </div>`).join('')}
+    <button class="btn secondary small" id="factAdd">＋ Thêm dòng dữ liệu</button>`;
+}
+export function wireFactsForm() {
+  $('simBody').querySelectorAll('[data-fact-key]').forEach(el =>
+    el.addEventListener('input', () => { S.sampleFacts[Number(el.dataset.factKey)].key = el.value; }));
+  $('simBody').querySelectorAll('[data-fact-value]').forEach(el =>
+    el.addEventListener('input', () => { S.sampleFacts[Number(el.dataset.factValue)].value = el.value; }));
+  $('simBody').querySelectorAll('[data-fact-del]').forEach(el =>
+    el.addEventListener('click', () => {
+      S.sampleFacts.splice(Number(el.dataset.factDel), 1);
+      renderSimPanel();
+    }));
+  $('factAdd')?.addEventListener('click', () => {
+    S.sampleFacts.push({key:'', value:''});
+    renderSimPanel();
+  });
+}
+export async function runManualReal() {
+  if (!confirm('Chạy thật ngay với dữ liệu mẫu? Các bước hành động (gọi API, tạo coupon, thông báo) sẽ thực thi thật và được ghi vào Run history.')) return;
+  try {
+    const result = await client().runManual({
+      tenantId:'default', name: $('wfName').value.trim() || 'Quy trình của tôi',
+      workflowId: S.lastSavedWorkflow?.id ?? null, graph: S.graph, record: factsFromRows()});
+    S.genericResult = {rejected: result.rejected, rejectMessage: result.rejectMessage,
+      record: result.record, trace: result.trace};
+    const el = $('genericResult');
+    if (el) el.innerHTML = genericResultHtml();
+    toast(result.status === 'success' ? 'Chạy thật xong. Xem chi tiết ở Run history.'
+      : result.status === 'partial' ? 'Chạy xong nhưng có bước lỗi — xem Run history.'
+      : 'Chạy thật bị lỗi/chặn — xem Run history để biết bước nào.');
+    await animateNodes((result.trace || []).filter(t => t.status !== 'skipped').map(t => t.nodeId));
+    switchTab('runs');
+    await loadRuns(result.runId);
+  } catch (e) { toast('Không chạy thật được: ' + e.message); }
+}
+export function renderGenericSim() {
+  if (S.templateType !== 'crud') return renderAutomationSim();
+  $('simTitle').textContent = 'Chạy thử quy tắc';
+  const t = triggerConfig();
+  const entity = t.entity || 'products';
+  const fields = entityFields(entity);
+  const sample = {products:{name:'Sản phẩm mẫu', sku:'SKU-MOI', price:-5, stock:3, category:'electronics'},
+    customers:{name:'Khách mẫu', email:'khach@example.com', tier:'vip', totalSpent:1000, lastOrderDays:5},
+    orders:{customerName:'Khách mẫu', total:500, quantity:1, status:'new'},
+    promotions:{code:'MOI10', discountPercent:10, active:true}}[entity] || {};
+  $('simBody').innerHTML = `
+    <p class="muted">Nhập dữ liệu mẫu rồi bấm chạy thử. Đây là chạy khô — chưa lưu gì cả.
+    Khi bạn <b>Xuất bản</b>, quy tắc sẽ áp dụng thật ở tab Dữ liệu của tôi.</p>
+    ${fields.map(f => fieldHtml(f.label,
+      f.type === 'select'
+        ? `<select data-sample="${f.name}">${(f.options || []).map(o =>
+            `<option ${String(sample[f.name]) === o ? 'selected' : ''}>${esc(o)}</option>`).join('')}</select>`
+        : f.type === 'bool'
+          ? `<select data-sample="${f.name}"><option value="true">Bật</option><option value="false">Tắt</option></select>`
+          : `<input data-sample="${f.name}" type="${f.type === 'number' ? 'number' : 'text'}" value="${esc(sample[f.name] ?? '')}"/>`
+    )).join('')}
+    <button class="btn primary" id="genericRun">${icon('play', 15)} Chạy thử quy tắc</button>
+    <div id="genericResult">${S.genericResult ? genericResultHtml() : ''}</div>`;
+  $('genericRun').addEventListener('click', async () => {
+    const record = {};
+    $('simBody').querySelectorAll('[data-sample]').forEach(el => {
+      record[el.dataset.sample] = el.type === 'number' ? Number(el.value)
+        : el.value === 'true' ? true : el.value === 'false' && el.tagName === 'SELECT' ? false : el.value;
+    });
+    try {
+      S.genericResult = await client().simulate(
+        {graph: S.graph, tenantId:'default', entity, operation: t.operation || 'Create', record});
+      $('genericResult').innerHTML = genericResultHtml();
+      await animateNodes(S.genericResult.trace.map(x => x.nodeId));
+    } catch (e) { toast('Không chạy thử được: ' + e.message); }
+  });
+}
+export function renderAutomationSim() {
+  $('simTitle').textContent = 'Chạy thử & chạy thật';
+  $('simBody').innerHTML = `
+    ${factsFormHtml()}
+    <div class="toolbar-group" style="margin-top:12px">
+      <button class="btn primary" id="genericRun">${icon('play', 15)} Chạy thử (khô)</button>
+      <button class="btn" id="manualRunBtn">${icon('send', 15)} Chạy thật ngay</button>
+    </div>
+    <p class="muted">Chạy thử không gọi API thật và không lưu gì. Chạy thật thực thi mọi bước
+      và ghi lại ở tab <b>Run history</b>.</p>
+    <div id="genericResult">${S.genericResult ? genericResultHtml() : ''}</div>`;
+  wireFactsForm();
+  $('genericRun').addEventListener('click', async () => {
+    try {
+      S.genericResult = await client().simulate(
+        {graph: S.graph, tenantId:'default', entity:'automation',
+          operation:'Simulate', record: factsFromRows()});
+      $('genericResult').innerHTML = genericResultHtml();
+      await animateNodes(S.genericResult.trace.filter(t => t.status !== 'skipped').map(t => t.nodeId));
+    } catch (e) { toast('Không chạy thử được: ' + e.message); }
+  });
+  $('manualRunBtn').addEventListener('click', runManualReal);
+}
+export function genericResultHtml() {
+  const r = S.genericResult;
+  return `${r.rejected
+      ? `<div class="issue error" style="background:#fde8e8;border-radius:10px;padding:11px">${icon('ban', 15)} <strong>Bị chặn:</strong> ${esc(r.rejectMessage)}</div>`
+      : `<div class="issue" style="background:#e9f7ee;border-radius:10px;padding:11px">${icon('checkCircle', 15)} <strong>Được lưu.</strong> Dữ liệu sau quy tắc: ${esc(JSON.stringify(r.record))}</div>`}
+    <ul class="trace">${r.trace.map(t =>
+      `<li class="${t.status === 'skipped' ? 'skipped' : t.status === 'error' || !t.isSuccess ? 'bad' : 'ok'}">
+        <strong>${icon(t.status === 'skipped' ? 'skip' : t.status === 'error' ? 'ban' : 'checkCircle', 15)} ${esc(t.label)}:</strong>
+        ${esc(t.effectText)}${t.durationMs ? ` <span class="muted">(${Math.round(t.durationMs)} ms)</span>` : ''}</li>`).join('')}</ul>`;
+}
+
+export function renderCampaignSim() {
+  $('simTitle').textContent = 'Campaign: chạy thử & chạy thật';
+  const r = S.campaignResult;
+  $('simBody').innerHTML = `
+    <p class="muted">Chạy thử sẽ đếm khách khớp nhóm, ước tính chi phí và xem trước coupon.
+    Chạy thật sẽ tạo coupon và ghi thông báo vào <b>Hộp thư đi</b> (demo không gửi email thật).</p>
+    <div class="toolbar-group">
+      <button class="btn primary" id="campaignSimBtn">${icon('play', 15)} Chạy thử campaign</button>
+      <button class="btn" id="campaignRunBtn">${icon('send', 15)} Chạy campaign</button>
+    </div>
+    <div id="campaignResult">${r ? campaignResultHtml() : '<p class="muted">Chưa chạy thử.</p>'}</div>`;
+  $('campaignSimBtn').addEventListener('click', async () => {
+    try {
+      S.campaignResult = await api('/api/studio/campaigns/simulate', {method:'POST',
+        body: JSON.stringify({graph: S.graph, tenantId:'default'})});
+      $('campaignResult').innerHTML = campaignResultHtml();
+      toast(`Có ${S.campaignResult.matchedCount} khách khớp nhóm.`);
+    } catch (e) { toast('Không chạy thử được: ' + e.message); }
+  });
+  $('campaignRunBtn').addEventListener('click', async () => {
+    if (!confirm('Chạy campaign thật? Coupon sẽ được tạo và thông báo ghi vào hộp thư đi (không gửi email thật).')) return;
+    try {
+      S.campaignResult = await api('/api/studio/campaigns/run', {method:'POST',
+        body: JSON.stringify({graph: S.graph, tenantId:'default'})});
+      $('campaignResult').innerHTML = campaignResultHtml();
+      toast(`Campaign xong: ${S.campaignResult.matchedCount} khách, coupon ${S.campaignResult.couponCode}. Xem ở Run history.`);
+      loadOutbox();
+      if (S.campaignResult.runId) { switchTab('runs'); loadRuns(S.campaignResult.runId); }
+    } catch (e) { toast('Không chạy được campaign: ' + e.message); }
+  });
+}
+export function campaignResultHtml() {
+  const r = S.campaignResult;
+  return `<div class="result-big">${r.matchedCount} khách khớp nhóm</div>
+    <p>Coupon <strong>${esc(r.couponCodePreview || r.couponCode)}</strong> giảm ${r.discountPercent}% ·
+    chi phí ước tính <strong>${money(r.estimatedCost)}</strong>
+    ${r.outboxCreated != null ? `· đã ghi ${r.outboxCreated} thông báo vào hộp thư đi` : ''}</p>
+    ${r.matched ? `<table><tr><th>Khách</th><th>Hạng</th><th class="num">Đã chi</th></tr>
+      ${r.matched.map(m => `<tr><td>${esc(m.name)}<br/><span class="muted">${esc(m.email)}</span></td>
+        <td>${esc(m.tier)}</td><td class="num">${money(m.totalSpent)}</td></tr>`).join('')}</table>` : ''}
+    <p class="muted">${esc(r.note || '')}</p>
+    ${r.trace ? `<ul class="trace">${r.trace.map(t =>
+      `<li class="${t.isSuccess ? 'ok' : 'bad'}"><strong>${esc(t.label)}:</strong> ${esc(t.effectText)}</li>`).join('')}</ul>` : ''}`;
+}
+
+export const scheduleSimulate = debounce(() => {
+  if (S.templateType === 'pricing') runPricingSim(false);
+}, 450);
