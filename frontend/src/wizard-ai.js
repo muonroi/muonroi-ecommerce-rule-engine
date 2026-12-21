@@ -2,8 +2,8 @@
    Split from the former wwwroot/studio.js; user-facing strings stay Vietnamese. */
 import { S } from './state.js';
 import { api } from './api.js';
-import { fitToView, refreshWorkflow } from './canvas.js';
-import { fieldHtml } from './config-forms.js';
+import { fitToView, refreshWorkflow } from './workflow-editor.js';
+import { fieldHtml } from './workflow-utils.js';
 import { icon } from './icons.js';
 import { switchTab } from './main.js';
 import { renderSimPanel } from './simulation.js';

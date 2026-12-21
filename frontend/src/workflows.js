@@ -2,7 +2,7 @@
    Split from the former wwwroot/studio.js; user-facing strings stay Vietnamese. */
 import { S } from './state.js';
 import { client, handleApiKeyError } from './api.js';
-import { fitToView, refreshWorkflow } from './canvas.js';
+import { fitToView, refreshWorkflow } from './workflow-editor.js';
 import { icon } from './icons.js';
 import { switchTab } from './main.js';
 import { loadRuns } from './runs-logs.js';

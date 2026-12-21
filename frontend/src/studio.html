@@ -4,7 +4,7 @@
 <meta charset="utf-8"/>
 <meta name="viewport" content="width=device-width, initial-scale=1"/>
 <title>Muonroi Studio — Quy trình &amp; PDF kéo thả</title>
-<link rel="stylesheet" href="/studio.css?v=9"/>
+<link rel="stylesheet" href="/studio.css?v=10"/>
 </head>
 <body>
 <mu-app-shell id="appShell" app-name="Muonroi Studio"
@@ -171,9 +171,7 @@
     <div class="studio-grid">
       <aside class="card palette-card">
         <h2>Các bước <span class="muted">(kéo hoặc bấm để thêm)</span></h2>
-        <input id="paletteSearch" type="search" placeholder="Tìm bước… (vd: webhook, gọi API, coupon)"
-          aria-label="Tìm bước" style="width:100%;margin-bottom:8px"/>
-        <div id="palette"></div>
+        <mu-node-palette id="wfPalette" lang="vi"></mu-node-palette>
         <details class="advanced">
           <summary>Nâng cao: xem/sửa JSON</summary>
           <textarea id="wfJson" rows="10" aria-label="JSON quy trình"></textarea>
@@ -188,24 +186,8 @@
       </aside>
 
       <section class="card canvas-card">
-        <div class="canvas-tools">
-          <button class="btn secondary small" id="zoomOut" aria-label="Thu nhỏ">−</button>
-          <span id="zoomLabel">100%</span>
-          <button class="btn secondary small" id="zoomIn" aria-label="Phóng to">+</button>
-          <button class="btn secondary small" id="zoomFit" title="Thu/phóng để thấy toàn bộ quy trình">Vừa khung</button>
-          <span class="muted">Kéo nền để di chuyển · kéo từ cổng tròn cạnh phải của một bước tới cổng cạnh trái của bước tiếp theo để nối (kéo ngược từ cổng trái cũng được; bước điều kiện có hai cổng Đúng/Sai) · Esc để huỷ</span>
-        </div>
         <div id="canvasWrap">
-          <div id="canvasEmpty" class="canvas-empty" hidden>
-            <div class="canvas-empty-arrow"><span data-icon="link" data-icon-size="30"></span></div>
-            <strong>Kéo bước đầu tiên từ danh sách bên trái vào đây</strong>
-            <span>hoặc bấm vào một bước để thêm. Bắt đầu bằng nhóm “Bắt đầu”:
-              webhook, theo lịch, dữ liệu thay đổi hoặc chạy tay.</span>
-          </div>
-          <div id="canvas">
-            <svg id="edges" width="2200" height="1100" aria-hidden="true"></svg>
-            <div id="nodes"></div>
-          </div>
+          <mu-workflow-canvas id="wfCanvas" lang="vi"></mu-workflow-canvas>
         </div>
         <div id="wizard" hidden></div>
       </section>
@@ -213,7 +195,8 @@
       <aside class="side-col">
         <section class="card" id="configCard">
           <h2 id="configTitle">Cấu hình bước</h2>
-          <div id="configBody"><p class="muted">Bấm vào một bước trên canvas để sửa tại đây.</p></div>
+          <mu-properties-panel id="wfPanel" lang="vi"></mu-properties-panel>
+          <div id="edgeConfig" hidden></div>
         </section>
         <section class="card" id="simCard">
           <h2 id="simTitle">Chạy thử &amp; kết quả</h2>

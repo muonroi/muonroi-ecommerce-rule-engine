@@ -2,11 +2,10 @@
    Split from the former wwwroot/studio.js; user-facing strings stay Vietnamese. */
 import { S } from './state.js';
 import { api, apiHeaders, client } from './api.js';
-import { renderCanvas, renderWizard } from './canvas.js';
-import { entityFields, fieldHtml, selectInput } from './config-forms.js';
+import { highlightNode, renderWizard, syncNodeStates } from './workflow-editor.js';
+import { cart, entityFields, fieldHtml, selectInput, validateClient } from './workflow-utils.js';
 import { icon } from './icons.js';
 import { switchTab } from './main.js';
-import { cart, validateClient } from './palette-config.js';
 import { loadOutbox, loadRuns } from './runs-logs.js';
 import { $, debounce, esc, money, toast } from './util.js';
 
@@ -98,7 +97,7 @@ export async function runPricingSim(animate) {
   try {
     S.simResult = await api('/api/studio/workflows/simulate', {
       method:'POST', body: JSON.stringify({graph: S.graph, request: cartPayload()})});
-    renderCanvas(); renderWizard();
+    syncNodeStates(); renderWizard();
     const el = $('simResult');
     if (el) el.innerHTML = pricingResultHtml(S.simResult.result, S.simResult.baseline);
     if (animate) await animateNodes(S.simResult.executionOrder);
@@ -112,11 +111,10 @@ export async function runPricingSim(animate) {
 
 export async function animateNodes(order) {
   for (const id of order || []) {
-    document.querySelectorAll('.node.running').forEach(n => n.classList.remove('running'));
-    document.querySelector(`[data-node="${CSS.escape(id)}"]`)?.classList.add('running');
+    highlightNode(id);
     await new Promise(r => setTimeout(r, 420));
   }
-  document.querySelectorAll('.node.running').forEach(n => n.classList.remove('running'));
+  highlightNode(null);
   toast('Chạy thử xong — xem giải thích ở cột kết quả.');
 }
 

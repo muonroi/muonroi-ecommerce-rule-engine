@@ -1,12 +1,15 @@
-/* Muonroi Studio — Node definitions, UI-contract merge, sentences, client validation.
-   Split from the former wwwroot/studio.js; user-facing strings stay Vietnamese. */
+/* Muonroi Studio — Workflow domain data + pure helpers (host side).
+   The canvas/palette/properties UI itself is the OSS Web Components
+   (@muonroi/ui-engine-components, wired in workflow-editor.js); this module
+   keeps what only the host knows: built-in node definitions (pricing/generic
+   palette flags, icons, friendly defaults), the merged UI contract handed to
+   the components, Vietnamese sentence summaries, client validation, and the
+   small form helpers other tabs (data/PDF/simulation/wizard) still use. */
 import { loadContract } from '@muonroi/ui-engine-contract';
 import { S } from './state.js';
-import { selectNode } from './canvas.js';
-import { icon } from './icons.js';
-import { $, esc, money } from './util.js';
+import { esc, money } from './util.js';
 
-/* ───────────────────────── Workflow state ───────────────────────── */
+/* ───────────────────────── Node definitions ───────────────────────── */
 export const NODE_DEFS = {
   trigger:      {icon:'play', label:'Bắt đầu / Kích hoạt', group:'Bắt đầu', desc:'Khi dữ liệu thay đổi hoặc chạy tay', generic:true},
   'webhook-trigger': {icon:'link', label:'Nhận webhook', group:'Bắt đầu', desc:'Hệ thống khác gửi dữ liệu tới địa chỉ riêng', generic:true},
@@ -39,57 +42,160 @@ export const LOCKED_TYPES = new Set(['cart','stock','generatedDiscount','final']
 export const OPERATORS = [['eq','bằng'],['ne','khác'],['gt','lớn hơn'],['gte','lớn hơn hoặc bằng'],
   ['lt','nhỏ hơn'],['lte','nhỏ hơn hoặc bằng'],['contains','chứa chữ'],['in','thuộc danh sách'],
   ['isEmpty','đang trống'],['notEmpty','không trống']];
-
-// Pending connection: {mode:'out'|'in', nodeId, kind} — 'out' = dragging/clicked
-// an output port looking for a target; 'in' = dragging/clicked an input port
-// looking for a predecessor. kind: 'dependsOn' | 'true' | 'false'.
-
 export const TRIGGER_TYPES = new Set(['trigger', 'webhook-trigger', 'schedule-trigger', 'cart']);
 export const BRANCH_TYPES = new Set(['condition', 'segment']);
 export const NO_OUTPUT_TYPES = new Set(['end', 'pdfOutput']);
 
-/* ── UI contract (Phase 0); activation lives in api.js ─────────────────────────
-   Contract-driven (GET /api/ui/contract, generated from BE NodeCatalog):
-   palette/wizard label, group and description; config field metadata
-   (label/description/options/required/example) used to annotate the
-   hand-written config form and to render any contract field the form does
-   not cover yet; config defaults for newly added nodes; ports metadata.
-   Still built-in: icons, generic/pricing palette flags, sentence text,
-   canvas port rendering, and the hand-tuned form labels/layout (contract
-   metadata annotates them, it does not replace the friendly wording).
-   A node type that only exists in the contract appears in both palettes
-   with a generic icon and a fully generated config form — adding a node
-   on the BE needs no FE change. Any fetch/parse failure silently keeps
-   the built-in NODE_DEFS above. */
-export async function loadUiContract() {
-  try {
-    // @muonroi/ui-engine-contract: ETag-cached fetch + schema validation.
-    const {contract} = await loadContract(location.origin + '/api/ui/contract');
-    for (const node of contract.nodes || []) {
-      const def = NODE_DEFS[node.type] ||=
-        {icon: 'file', label: node.type, group: 'Hành động', desc: '', generic: true, pricing: true};
-      if (node.label?.vi) def.label = node.label.vi;
-      if (node.group?.vi) def.group = node.group.vi;
-      if (node.description?.vi) def.desc = node.description.vi;
-      def.labelEn = node.label?.en;
-      def.ports = node.ports;
-      def.configMeta = Object.fromEntries((node.config || []).map(f => [f.key, f]));
-    }
-    window.__muonroiContractVersion = contract.contractVersion;
-  } catch { /* offline/old server: built-in NODE_DEFS remain authoritative */ }
+/* Built-in config-field metadata. Mirrors the BE NodeCatalog contract so the
+   components still render palette/ports/forms when /api/ui/contract cannot
+   be loaded, and supplies host-only fields the contract does not declare
+   (trigger.schedule). When the contract loads it wins field-by-field; these
+   only fill gaps. */
+const F = (key, label, type = 'string', def = '', options = [], required = false) =>
+  ({key, label:{vi:label}, type, default:def, options, required});
+export const CONFIG_FIELDS = {
+  trigger: [F('triggerKind','Khi nào chạy?','string','crud',['crud','manual','schedule','webhook'],true),
+    F('entity','Loại dữ liệu','string','products',['products','customers','orders','promotions']),
+    F('operation','Thao tác','string','Create',['Create','Update','Delete']),
+    F('timing','Thời điểm','string','Before',['Before','After']),
+    F('schedule','Lịch chạy (campaign)','string','Chạy thủ công')],
+  'webhook-trigger': [F('secret','Khoá bí mật (tuỳ chọn)')],
+  'schedule-trigger': [F('scheduleKind','Chạy khi nào?','string','daily',
+      ['everyMinutes','hourly','daily','weekly'],true),
+    F('everyMinutes','Mỗi bao nhiêu phút?','number',30), F('time','Lúc mấy giờ? (giờ Việt Nam)','string','09:00'),
+    F('weekday','Vào thứ mấy?','number',1), F('cron','Cron','string','0 9 * * *',[],true),
+    F('timezone','Múi giờ','string','Asia/Bangkok')],
+  condition: [F('field','Trường dữ liệu','string','tier',[],true),
+    F('operator','So sánh','string','eq',OPERATORS.map(o => o[0]),true), F('value','Giá trị','string','vip')],
+  segment: [F('field','Trường dữ liệu','string','tier',[],true),
+    F('operator','So sánh','string','eq',OPERATORS.map(o => o[0]),true), F('value','Giá trị','string','vip')],
+  validation: [F('field','Trường dữ liệu','string','price',[],true),
+    F('operator','So sánh','string','lte',OPERATORS.map(o => o[0]),true),
+    F('value','Giá trị','string','0'), F('message','Thông báo khi chặn','string','Giá phải lớn hơn 0.')],
+  setField: [F('field','Trường cần đặt','string','price',[],true),
+    F('formula','Công thức','string','price * 1.05',[],true)],
+  decisionTable: [F('tableId','Bảng quyết định','string','discount-pricing',
+    ['discount-pricing','shipping-pricing','tax-pricing'])],
+  discount: [F('percent','Giảm (%)','number',15), F('assumedBasket','Giỏ hàng giả định để ước tính','number',200)],
+  'http-request': [F('method','Cách gọi','string','GET',['GET','POST','PUT','DELETE'],true),
+    F('url','Địa chỉ API (URL)','string','https://example.com/',[],true),
+    F('headers','Header (mỗi dòng một cái)'), F('body','Nội dung gửi đi (JSON)'),
+    F('timeoutSeconds','Chờ tối đa (giây)','number',15), F('retry','Thử lại khi lỗi (lần)','number',1),
+    F('continueOnError','Tiếp tục chạy các bước sau nếu gọi API lỗi','boolean',true)],
+  approval: [F('message','Nội dung yêu cầu duyệt','string','Đơn cần duyệt')],
+  createCoupon: [F('code','Mã coupon','string','STUDIO10'), F('percent','Giảm (%)','number',10),
+    F('maxDiscount','Giảm tối đa','number',100)],
+  notification: [F('channel','Kênh','string','email',['email','sms','zalo']),
+    F('message','Nội dung','string','Xin chào {name}!')],
+  generatePdf: [F('documentType','Loại PDF','string','invoice',['invoice','quotation','decision-report'])],
+  pdfOutput: [F('documentType','Loại PDF','string','invoice',['invoice','quotation','decision-report'])],
+  tier: [F('tierOverride','Coi khách như hạng')],
+  coupon: [F('code','Mã coupon','string','WELCOME10')],
+  customDiscount: [F('mode','Kiểu giảm','string','percent',['percent','fixed']),
+    F('value','Mức giảm','number',10), F('minSubtotal','Đơn tối thiểu','number',0),
+    F('requiredTier','Chỉ hạng khách')],
+  shipping: [F('mode','Cách tính','string','threshold',['threshold','flat']),
+    F('freeShippingThreshold','Miễn phí khi đơn từ','number',300), F('flatFee','Phí cố định','number',0)],
+  tax: [F('taxRatePercent','Thuế suất % (để trống = theo quốc gia)','number',null)],
+  risk: [F('reviewThreshold','Ngưỡng điểm cần duyệt (để trống = của shop)','number',null)]
+};
+
+function portsFor(type) {
+  const inputs = TRIGGER_TYPES.has(type) ? [] : [{kind:'in', label:{vi:'Đầu vào', en:'Input'}}];
+  const outputs = NO_OUTPUT_TYPES.has(type) ? []
+    : BRANCH_TYPES.has(type)
+      ? [{kind:'true', label:{vi:'Đúng', en:'True'}}, {kind:'false', label:{vi:'Sai', en:'False'}}]
+      : [{kind:'dependsOn', label:{vi:'Tiếp theo', en:'Next'}}];
+  return {inputs, outputs};
+}
+function builtInDef(type) {
+  const def = NODE_DEFS[type];
+  return {type, icon:def.icon, label:{vi:def.label}, group:{vi:def.group},
+    description:{vi:def.desc}, ports:portsFor(type), config:CONFIG_FIELDS[type] || []};
 }
 
-export const NODE_W = 190; // must match .node width in studio.css (border-box)
+/* ── Merged contract handed to the Web Components ────────────────────────
+   BE contract (GET /api/ui/contract via @muonroi/ui-engine-contract) is the
+   source of truth for labels/groups/descriptions/ports/config; the host
+   overlays icons (the BE payload has none), host-only config fields, and
+   any built-in type the payload is missing, so palette/canvas/panel always
+   see all 26 types. A BE-only new type is registered in NODE_DEFS too, so
+   sentences/wizard/palette filtering pick it up with no FE release. */
+let contract = {contractVersion:'built-in', nodes:Object.keys(NODE_DEFS).map(builtInDef)};
+export function mergedContract() { return contract; }
+export function contractDef(type) { return contract.nodes.find(n => n.type === type); }
 
+export async function loadUiContract() {
+  try {
+    const {contract: be} = await loadContract(location.origin + '/api/ui/contract');
+    const nodes = (be.nodes || []).map(node => {
+      const local = NODE_DEFS[node.type] ||=
+        {icon:'file', label:node.label?.vi || node.type, group:node.group?.vi || 'Hành động',
+         desc:node.description?.vi || '', generic:true, pricing:true};
+      if (node.label?.vi) local.label = node.label.vi;
+      if (node.group?.vi) local.group = node.group.vi;
+      if (node.description?.vi) local.desc = node.description.vi;
+      const keys = new Set((node.config || []).map(f => f.key));
+      const extra = (CONFIG_FIELDS[node.type] || []).filter(f => !keys.has(f.key));
+      return {...node, icon:node.icon || local.icon, config:[...(node.config || []), ...extra]};
+    });
+    const seen = new Set(nodes.map(n => n.type));
+    for (const type of Object.keys(NODE_DEFS)) if (!seen.has(type)) nodes.push(builtInDef(type));
+    contract = {...be, nodes};
+    window.__muonroiContractVersion = be.contractVersion;
+  } catch { /* offline/old server: built-in contract above stays authoritative */ }
+  return contract;
+}
+
+/* Palette/wizard type filtering: pricing template shows pricing steps,
+   every other template shows generic steps (contract-only types: both). */
+export function visibleTypes() {
+  const pricing = S.templateType === 'pricing';
+  return Object.entries(NODE_DEFS)
+    .filter(([, d]) => pricing ? d.pricing : d.generic).map(([type]) => type);
+}
+
+/* ───────────────────────── Graph helpers ───────────────────────── */
 export const cart = {tenantId:'default', tier:'vip', unitPrice:600, quantity:1, stock:5,
   coupon:'WELCOME10', region:'VN-HCM', loyaltyYears:6, customerName:'An Nguyen'};
 
 export function snapshot() {
+  if (!S.graph) return;
   S.undoStack.push(JSON.stringify(S.graph));
   if (S.undoStack.length > 40) S.undoStack.shift();
 }
-export function nodeById(id) { return S.graph.nodes.find(n => n.id === id); }
+export function nodeById(id) { return S.graph?.nodes.find(n => n.id === id); }
 export function uid(prefix) { return prefix + '-' + Math.random().toString(36).slice(2, 8); }
+
+/* Default config for a newly added node: friendly built-ins, overridden by
+   contract defaults (BE NodeCatalog); built-in-only keys (trigger.schedule)
+   survive as fallbacks. The canvas creates nodes from contract defaults, so
+   the editor post-processes new nodes with this. */
+export function defaultConfig(type) {
+  const builtIn = {
+    trigger:{triggerKind: S.templateType === 'campaign' ? 'schedule' : 'crud', entity:'products', operation:'Create', timing:'Before', schedule:'Chạy thủ công'},
+    condition:{field:'tier', operator:'eq', value:'vip'},
+    segment:{field:'tier', operator:'eq', value:'vip'},
+    validation:{field:'price', operator:'lte', value:'0', message:'Giá phải lớn hơn 0.'},
+    setField:{field:'price', formula:'price * 1.05'},
+    decisionTable:{tableId:'discount-pricing'},
+    coupon:{code:'WELCOME10'}, customDiscount:{mode:'percent', value:10, minSubtotal:0, requiredTier:''},
+    shipping:{mode:'threshold', freeShippingThreshold:300, flatFee:0},
+    tax:{taxRatePercent:null}, risk:{reviewThreshold:null}, tier:{tierOverride:''},
+    discount:{percent:15, assumedBasket:200}, createCoupon:{code:'STUDIO10', percent:10, maxDiscount:100},
+    approval:{message:'Đơn cần duyệt'}, notification:{channel:'email', message:'Xin chào {name}!'},
+    generatePdf:{documentType:'invoice'}, pdfOutput:{documentType:'invoice'},
+    'webhook-trigger':{secret:''},
+    'schedule-trigger':{scheduleKind:'daily', time:'09:00', everyMinutes:30, weekday:1,
+      cron:'0 9 * * *', timezone:'Asia/Bangkok'},
+    'http-request':{method:'GET', url:'https://example.com/', headers:'', body:'',
+      timeoutSeconds:15, retry:1, continueOnError:true}
+  }[type] || {};
+  const config = {...builtIn};
+  for (const field of contractDef(type)?.config || [])
+    if ('default' in field && field.default !== undefined) config[field.key] = field.default;
+  return config;
+}
 
 export function sentenceFor(node) {
   const c = node.config || {};
@@ -169,13 +275,6 @@ export function nextRunPreview(c) {
   }
   return next.toLocaleString('vi-VN');
 }
-export function renderSentence() {
-  if (!S.graph) return;
-  const ordered = topoOrder(S.graph);
-  $('wfSentence').innerHTML = '<strong>Quy trình đọc như sau:</strong> ' +
-    ordered.map((n, i) => `${i + 1}. ${esc(sentenceFor(n))}`).join(' → ') + '.';
-  $('wfJson').value = JSON.stringify(S.graph, null, 2);
-}
 
 export function topoOrder(g) {
   const indeg = new Map(g.nodes.map(n => [n.id, 0]));
@@ -200,18 +299,15 @@ export function topoOrder(g) {
   return result;
 }
 
+/* Client-side validation (pure: returns issues; the editor renders the list
+   and paints canvas nodeIssues). Messages guide non-technical users. */
 export function validateClient() {
   const issues = [];
   if (!S.graph) return issues;
-  const ordered = topoOrder(S.graph);
   const ids = new Set(S.graph.nodes.map(n => n.id));
-  // cycle: topo incomplete
-  const indeg = new Map(S.graph.nodes.map(n => [n.id, 0]));
-  for (const e of S.graph.edges) if (ids.has(e.from) && ids.has(e.to)) indeg.set(e.to, indeg.get(e.to) + 1);
-  // simple cycle check via DFS
-  const state = new Map(); let cycleNode = null;
   const out = new Map(S.graph.nodes.map(n => [n.id, []]));
-  for (const e of S.graph.edges) if (out.has(e.from)) out.get(e.from).push(e.to);
+  for (const e of S.graph.edges) if (out.has(e.from) && ids.has(e.to)) out.get(e.from).push(e.to);
+  const state = new Map(); let cycleNode = null;
   const dfs = id => {
     state.set(id, 1);
     for (const to of out.get(id) || []) {
@@ -250,14 +346,43 @@ export function validateClient() {
       if (!seen.has(to)) { seen.add(to); queue.push(to); }
     for (const n of S.graph.nodes) if (!seen.has(n.id))
       issues.push({level:'warning', nodeId:n.id,
-        message:`Bước “${n.label}” chưa được nối vào quy trình nên chưa có tác dụng. Bấm nút ● của bước trước rồi bấm vào bước này để nối.`});
+        message:`Bước “${n.label}” chưa được nối vào quy trình nên chưa có tác dụng. Kéo từ cổng tròn cạnh phải của bước trước tới bước này để nối.`});
   }
-  $('wfValidation').innerHTML = issues.map(i =>
-    `<div class="issue ${i.level}" ${i.nodeId ? `data-issue-node="${esc(i.nodeId)}" title="Bấm để tới bước này"` : ''}>${icon(i.level === 'error' ? 'ban' : 'alert', 16)} ${esc(i.message)}</div>`).join('');
-  document.querySelectorAll('[data-issue-node]').forEach(el =>
-    el.addEventListener('click', () => selectNode(el.dataset.issueNode)));
-  const empty = $('canvasEmpty');
-  if (empty) empty.hidden = !(S.graph.edges.length === 0 && (S.graph.nodes.length === 0 ||
-    (S.graph.nodes.length === 1 && ['trigger','webhook-trigger','schedule-trigger'].includes(S.graph.nodes[0].type))));
   return issues;
+}
+
+/* ── Facts / entity fields / small form helpers (shared with other tabs) ── */
+export function entityFields(entity) {
+  const schema = S.schemas.find(s => s.entity === entity);
+  return schema ? schema.fields : [];
+}
+export const COMMON_FACTS = [
+  {name:'name',label:'Tên'},{name:'email',label:'Email'},{name:'total',label:'Tổng tiền'},
+  {name:'amount',label:'Số tiền'},{name:'status',label:'Trạng thái'},{name:'tier',label:'Hạng khách'},
+  {name:'price',label:'Giá'},{name:'httpStatus',label:'Mã HTTP trả về'},
+  {name:'scheduledAt',label:'Thời điểm chạy lịch'}];
+export function availableFacts() {
+  const names = new Map(COMMON_FACTS.map(f => [f.name, f.label]));
+  for (const f of S.sampleFacts) if (f.key.trim()) names.set(f.key.trim(), f.key.trim());
+  return [...names.entries()].map(([name, label]) => ({name, label}));
+}
+/* Options for a condition/setField "field" picker, as panel fieldOptions. */
+export function fieldOptionList(selected) {
+  const trigger = S.graph?.nodes.find(n => n.type === 'trigger');
+  const entity = trigger?.config?.entity || 'products';
+  const fields = S.templateType === 'campaign' ? entityFields('customers')
+    : S.templateType === 'crud' ? entityFields(entity)
+    : S.templateType === 'pricing'
+      ? [{name:'tier',label:'Hạng khách'},{name:'subtotal',label:'Tạm tính'},{name:'region',label:'Khu vực'}]
+      : [...availableFacts()];
+  const names = new Set(fields.map(f => f.name));
+  if (selected && !names.has(selected)) fields.push({name:selected, label:selected});
+  return fields.map(f => ({value:f.name, label:`${f.label} (${f.name})`}));
+}
+export function fieldHtml(label, inner, hint) {
+  return `<div class="field"><label>${esc(label)}</label>${inner}${hint ? `<div class="hint">${esc(hint)}</div>` : ''}</div>`;
+}
+export function selectInput(key, value, options) {
+  return `<select data-config="${key}">${options.map(([v, l]) =>
+    `<option value="${esc(v)}" ${String(value ?? '') === String(v) ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>`;
 }

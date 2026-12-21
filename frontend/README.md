@@ -1,7 +1,8 @@
 # Muonroi Studio frontend
 
 Vanilla ES modules, no bundler, no CDN. The build copies `src/` plus the
-published `@muonroi/ui-engine-contract` / `@muonroi/ui-engine-client` dist
+published `@muonroi/ui-engine-contract` / `@muonroi/ui-engine-client` /
+`@muonroi/ui-engine-components` dist
 files into the backend `wwwroot` (SDK files land in `wwwroot/vendor/`, bare
 imports resolve through the importmap in `src/studio.html`).
 
@@ -13,9 +14,8 @@ imports resolve through the importmap in `src/studio.html`).
 | `src/state.js` | Shared mutable state object `S` (former top-level `let`s) |
 | `src/util.js` | DOM/format helpers, toast |
 | `src/api.js` | `@muonroi/ui-engine-client` factory, generic `api()` escape hatch, ApiKey field, license/activation badge |
-| `src/palette-config.js` | Node definitions, UI-contract merge (`loadContract` from `@muonroi/ui-engine-contract`), sentences, client validation |
-| `src/canvas.js` | Palette, canvas rendering, drag/connect, step list |
-| `src/config-forms.js` | Per-node configuration forms |
+| `src/workflow-utils.js` | Node definitions, merged UI contract (`loadContract` from `@muonroi/ui-engine-contract` + built-in fallback), sentences, client validation, shared form/fact helpers |
+| `src/workflow-editor.js` | Host adapter for the OSS Web Components (`<mu-node-palette>`, `<mu-workflow-canvas>`, `<mu-properties-panel>` from `@muonroi/ui-engine-components`): graph/undo sync, dynamic panel wiring, sentence/validation chrome, step wizard list |
 | `src/simulation.js` | Try-it panels (pricing, generic, automation, campaign) |
 | `src/workflows.js` | Templates, save/publish, My Workflows |
 | `src/runs-logs.js` | Run history, system log viewer, outbox |
@@ -33,7 +33,7 @@ comments are English.
 
 ```bash
 cd frontend
-npm install        # @muonroi/ui-engine-contract ^0.2.0 + @muonroi/ui-engine-client ^0.3.1
+npm install        # @muonroi/ui-engine-{contract ^0.2.0, client ^0.3.1, components ^0.4.0}
 npm run check
 npm run build      # -> ../backend/src/MuonroiRuleEngine.Api/wwwroot
 ```

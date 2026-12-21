@@ -9,10 +9,6 @@ export const S = {
   templateType: 'pricing',
   selectedNodeId: null,
   selectedEdgeIdx: -1,
-  connectState: null, // pending connection {mode:'out'|'in', nodeId, kind}
-  zoom: 0.72,
-  panX: 0,
-  panY: 0,
   undoStack: [],
   simResult: null,
   genericResult: null,
@@ -20,7 +16,6 @@ export const S = {
   schemas: [],
   currentDescription: '',
   lastSavedWorkflow: null,
-  paletteFilter: '',
   sampleFacts: [
     {key: 'name', value: 'Khách mẫu'}, {key: 'email', value: 'khach@example.com'},
     {key: 'total', value: '250'}, {key: 'tier', value: 'vip'}

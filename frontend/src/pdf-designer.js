@@ -2,9 +2,8 @@
    Split from the former wwwroot/studio.js; user-facing strings stay Vietnamese. */
 import { S } from './state.js';
 import { apiHeaders, client, handleApiKeyError } from './api.js';
-import { fieldHtml, selectInput } from './config-forms.js';
+import { cart, fieldHtml, selectInput, uid } from './workflow-utils.js';
 import { icon } from './icons.js';
-import { cart, uid } from './palette-config.js';
 import { $, debounce, esc, toast } from './util.js';
 
 /* ───────────────────────── PDF Designer ───────────────────────── */

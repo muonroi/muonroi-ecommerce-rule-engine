@@ -2,7 +2,7 @@
    Split from the former wwwroot/studio.js; user-facing strings stay Vietnamese. */
 import { S } from './state.js';
 import { api } from './api.js';
-import { fieldHtml } from './config-forms.js';
+import { fieldHtml } from './workflow-utils.js';
 import { icon } from './icons.js';
 import { loadOutbox } from './runs-logs.js';
 import { $, esc, toast } from './util.js';

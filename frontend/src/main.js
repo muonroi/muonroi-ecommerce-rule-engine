@@ -3,9 +3,9 @@
 import { S } from './state.js';
 import { api, initApiKeyField, loadUiActivation } from './api.js';
 import { initAuth } from './auth.js';
-import { addNode, fitToView, refreshWorkflow, renderCanvas, renderPalette, renderWizard } from './canvas.js';
+import { fitToView, initWorkflowEditor, refreshWorkflow, renderWizard } from './workflow-editor.js';
 import { loadData, loadSchemas, renderDataForm, saveDataRecord } from './data.js';
-import { cart, loadUiContract, snapshot } from './palette-config.js';
+import { cart, loadUiContract, snapshot } from './workflow-utils.js';
 import { BAND_LABELS, loadSavedPdfTemplates, renderBands, renderFieldList, renderPdfPreview, renderPdfProps, savePdfTemplate, schedulePdfPreview } from './pdf-designer.js';
 import { loadLogs, loadOutbox, loadRuns } from './runs-logs.js';
 import { renderSimPanel, runPricingSim } from './simulation.js';
@@ -15,11 +15,15 @@ import { buildWithAi, closeWizard, finishWizard, openAiModal, openWizard, render
 import { loadMyWorkflows, loadSavedWorkflows, loadTemplate, openSavedWorkflow, saveWorkflow } from './workflows.js';
 
 /* ───────────────────────── Navigation / demo / init ───────────────────────── */
+let workflowFitted = false;
 export function switchTab(name) {
   document.querySelectorAll('.tab').forEach(t => t.classList.toggle('active', t.dataset.tab === name));
   document.querySelectorAll('.tab-panel').forEach(p =>
     p.classList.toggle('active', p.id === 'tab-' + name));
   setShellTitle(name);
+  // The initial template load fits while the workflow tab is hidden; refit
+  // once with the real canvas size when the user first opens the tab.
+  if (name === 'workflow' && !workflowFitted) { workflowFitted = true; fitToView(); }
   if (name === 'dashboard') loadDashboard();
   if (name === 'admin') loadAdmin();
   if (name === 'outbox') loadOutbox();
@@ -66,7 +70,8 @@ export async function runDemo(demo) {
 }
 
 export async function init() {
-  await loadUiContract(); // palette/form metadata from BE; silent fallback
+  await loadUiContract(); // merged contract for the Web Components; silent fallback
+  initWorkflowEditor(); // palette/canvas/panel from @muonroi/ui-engine-components
   // Guide: show on first visit, dismissible, reopenable via ? button.
   const dismissed = localStorage.getItem('muonroi-studio-guide-dismissed');
   $('guidePanel').hidden = !!dismissed;
@@ -97,9 +102,6 @@ export async function init() {
     $('viewWizard').classList.add('active'); $('viewCanvas').classList.remove('active');
     renderWizard();
   });
-  $('zoomIn').addEventListener('click', () => { S.zoom = Math.min(1.6, S.zoom + 0.1); renderCanvas(); });
-  $('zoomOut').addEventListener('click', () => { S.zoom = Math.max(0.35, S.zoom - 0.1); renderCanvas(); });
-  $('zoomFit')?.addEventListener('click', fitToView);
   $('wfUndo').addEventListener('click', () => {
     const prev = S.undoStack.pop();
     if (!prev) { toast('Chưa có thay đổi nào để hoàn tác.'); return; }
@@ -120,37 +122,6 @@ export async function init() {
       renderSimPanel(); refreshWorkflow();
       toast('Đã áp dụng JSON.');
     } catch (e) { toast('JSON không hợp lệ: ' + e.message); }
-  });
-
-  // Canvas pan + palette drop
-  const wrap = $('canvasWrap');
-  let panning = null;
-  wrap.addEventListener('pointerdown', e => {
-    if (e.target === wrap || e.target.id === 'canvas' || e.target.id === 'nodes' || e.target.id === 'edges')
-      panning = {x: e.clientX - S.panX, y: e.clientY - S.panY};
-  });
-  let panRaf = 0, panEvent = null;
-  document.addEventListener('pointermove', e => {
-    if (!panning) return;
-    panEvent = e;
-    if (!panRaf) panRaf = requestAnimationFrame(() => {
-      panRaf = 0;
-      if (!panning || !panEvent) return;
-      S.panX = panEvent.clientX - panning.x; S.panY = panEvent.clientY - panning.y;
-      $('canvas').style.transform = `translate3d(${S.panX}px,${S.panY}px,0) scale(${S.zoom})`;
-    });
-  }, {passive: true});
-  document.addEventListener('pointerup', () => { panning = null; });
-  document.addEventListener('keydown', e => {
-    if (e.key === 'Escape' && S.connectState) { S.connectState = null; renderCanvas(); toast('Đã huỷ nối.'); }
-  });
-  wrap.addEventListener('dragover', e => e.preventDefault());
-  wrap.addEventListener('drop', e => {
-    e.preventDefault();
-    const type = e.dataTransfer.getData('text/node-type');
-    if (!type) return;
-    const rect = $('canvas').getBoundingClientRect();
-    addNode(type, (e.clientX - rect.left) / S.zoom - 90, (e.clientY - rect.top) / S.zoom - 40);
   });
 
   // Data tab
@@ -207,10 +178,6 @@ export async function init() {
   $('logAuto').addEventListener('change', e => {
     clearInterval(S.logAutoTimer);
     if (e.target.checked) S.logAutoTimer = setInterval(loadLogs, 5000);
-  });
-  $('paletteSearch').addEventListener('input', e => {
-    S.paletteFilter = e.target.value;
-    renderPalette();
   });
   $('heroCreate').addEventListener('click', openWizard);
   $('wfCreateNew').addEventListener('click', openWizard);
