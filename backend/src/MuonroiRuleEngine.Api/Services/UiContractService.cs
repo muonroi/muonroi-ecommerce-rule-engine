@@ -23,7 +23,12 @@ public sealed class UiContractService
 
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
-        PropertyNamingPolicy = JsonNamingPolicy.CamelCase
+        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+        // Omit nulls: @muonroi/ui-engine-contract treats a present-but-null
+        // optionsSource/expression as invalid, which made loadContract throw
+        // and Studio silently fall back to its built-in contract (losing
+        // secret masking, expression metadata, dynamic options…).
+        DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull
     };
 
     private readonly Lazy<(byte[] Payload, string ETag)> _cached = new(BuildPayload);

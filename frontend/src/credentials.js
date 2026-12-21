@@ -7,7 +7,7 @@
    Chuỗi hiển thị tiếng Việt, icon SVG (icons.js), không emoji. */
 import { api, authToken, loadUiOptions } from './api.js';
 import { icon } from './icons.js';
-import { $, esc, toast } from './util.js';
+import { $, confirmDialog, esc, toast } from './util.js';
 
 const TYPE_META = {
   'http-header': {label: 'Khoá API (header HTTP)', icon: 'key',
@@ -197,8 +197,12 @@ async function testCredential(id, btn) {
 }
 
 async function deleteCredential(id, name) {
-  if (!confirm(`Xoá khoá kết nối “${name}”? Bước workflow đang chọn khoá này sẽ báo lỗi khi chạy, ` +
-      'và thông báo/campaign sẽ quay về ghi hộp thư đi. Hành động này không hoàn tác được.')) return;
+  const ok = await confirmDialog({
+    title: `Xoá khoá kết nối “${name}”?`,
+    message: 'Bước workflow đang chọn khoá này sẽ báo lỗi khi chạy, và thông báo/campaign ' +
+      'sẽ quay về ghi hộp thư đi. Hành động này không hoàn tác được.',
+    confirmLabel: 'Xoá khoá', danger: true});
+  if (!ok) return;
   try {
     await api(`/api/studio/credentials/${id}`, {method: 'DELETE'});
     delete testResults[id];

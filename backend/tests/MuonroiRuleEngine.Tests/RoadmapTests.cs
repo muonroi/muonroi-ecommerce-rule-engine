@@ -450,6 +450,25 @@ public sealed class RoadmapTests(AuthzFactory factory) : IClassFixture<AuthzFact
         Assert.Equal("{{fact}}", Field("condition", "value")
             .GetProperty("expression").GetProperty("format").GetString());
 
+        // Completeness: every secret/password-like field is masked, and no
+        // field carries present-but-null metadata (the contract validator
+        // rejects null optionsSource/expression, which once made Studio
+        // silently fall back to its built-in contract without masking).
+        foreach (JsonElement node in nodes)
+        foreach (JsonElement field in node.GetProperty("config").EnumerateArray())
+        {
+            string key = field.GetProperty("key").GetString()!;
+            if (Regex.IsMatch(key, "secret|password|passwd|token|apikey|api_key",
+                    RegexOptions.IgnoreCase))
+                Assert.True(field.TryGetProperty("secret", out JsonElement flag) &&
+                            flag.GetBoolean(),
+                    $"Field {node.GetProperty("type")}.{key} must be secret:true");
+            foreach (string meta in new[] { "optionsSource", "expression" })
+                Assert.False(field.TryGetProperty(meta, out JsonElement v) &&
+                             v.ValueKind == JsonValueKind.Null,
+                    $"Field {node.GetProperty("type")}.{key}.{meta} must be omitted, not null");
+        }
+
         JsonElement secret = Field("webhook-trigger", "secret");
         Assert.True(secret.GetProperty("secret").GetBoolean());
         Assert.Contains("X-Webhook-Secret",

@@ -55,15 +55,15 @@ export const NO_OUTPUT_TYPES = new Set(['end', 'pdfOutput']);
    be loaded, and supplies host-only fields the contract does not declare
    (trigger.schedule). When the contract loads it wins field-by-field; these
    only fill gaps. */
-const F = (key, label, type = 'string', def = '', options = [], required = false) =>
-  ({key, label:{vi:label}, type, default:def, options, required});
+const F = (key, label, type = 'string', def = '', options = [], required = false, extra = {}) =>
+  ({key, label:{vi:label}, type, default:def, options, required, ...extra});
 export const CONFIG_FIELDS = {
   trigger: [F('triggerKind','Khi nào chạy?','string','crud',['crud','manual','schedule','webhook'],true),
     F('entity','Loại dữ liệu','string','products',['products','customers','orders','promotions']),
     F('operation','Thao tác','string','Create',['Create','Update','Delete']),
     F('timing','Thời điểm','string','Before',['Before','After']),
     F('schedule','Lịch chạy (campaign)','string','Chạy thủ công')],
-  'webhook-trigger': [F('secret','Khoá bí mật (tuỳ chọn)')],
+  'webhook-trigger': [F('secret','Khoá bí mật (tuỳ chọn)','string','',[],false,{secret:true})],
   'schedule-trigger': [F('scheduleKind','Chạy khi nào?','string','daily',
       ['everyMinutes','hourly','daily','weekly'],true),
     F('everyMinutes','Mỗi bao nhiêu phút?','number',30), F('time','Lúc mấy giờ? (giờ Việt Nam)','string','09:00'),
@@ -153,7 +153,11 @@ export async function loadUiContract() {
     for (const type of Object.keys(NODE_DEFS)) if (!seen.has(type)) nodes.push(builtInDef(type));
     contract = {...be, nodes};
     window.__muonroiContractVersion = be.contractVersion;
-  } catch { /* offline/old server: built-in contract above stays authoritative */ }
+  } catch (e) {
+    // Offline/old server: built-in contract stays authoritative — but never
+    // silently: a contract validation failure here once hid secret masking.
+    console.warn('Không tải được contract từ máy chủ, dùng contract tích hợp sẵn.', e);
+  }
   return contract;
 }
 
