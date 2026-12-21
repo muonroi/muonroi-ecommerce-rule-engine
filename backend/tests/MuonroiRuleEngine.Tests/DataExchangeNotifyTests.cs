@@ -221,7 +221,16 @@ public sealed class DataExchangeNotifyTests(DataExchangeNotifyTests.Factory fact
     [Fact]
     public async Task Notify_NoCredential_OutboxHonest_ThenRealSendWithVaultSecretNeverReturned()
     {
-        // No credential yet → outbox, said plainly, nothing sent to provider.
+        // Clean slate (shared class DB; another test may have saved a
+        // Telegram key first): no credential → outbox, said plainly.
+        for (int i = 0; i < 5; i++)
+        {
+            using HttpRequestMessage del = await AuthedAsync(
+                HttpMethod.Delete, "/api/notify-channels/telegram");
+            JsonElement d = await (await _client.SendAsync(del))
+                .Content.ReadFromJsonAsync<JsonElement>();
+            if (!d.GetProperty("removed").GetBoolean()) break;
+        }
         int callsBefore = factory.Provider.Calls.Count;
         using HttpRequestMessage send1 = await AuthedAsync(HttpMethod.Post, "/api/notify-channels/telegram/send");
         send1.Content = JsonContent.Create(new { message = "Đơn mới P1" });
@@ -705,7 +714,7 @@ public sealed class DataExchangeNotifyTests(DataExchangeNotifyTests.Factory fact
         string createBody = await createRes.Content.ReadAsStringAsync();
         Assert.Equal(HttpStatusCode.Created, createRes.StatusCode);
         Assert.DoesNotContain("zalo-refresh-tu-ket-noi-3333", createBody);
-        Assert.Contains("••••9999", createBody); // renewed access token hint
+        Assert.Contains("\"last4\":\"9999\"", createBody); // renewed access token hint
 
         using HttpRequestMessage status = await AuthedAsync(
             HttpMethod.Get, "/api/notify-channels");

@@ -159,7 +159,7 @@ public sealed class UiContractController(
             string? edition = await db.Shops.AsNoTracking()
                 .Where(s => s.TenantId == credentialTenant)
                 .Select(s => s.Edition).FirstOrDefaultAsync(ct);
-            bool suspended = !BillingService.IsProOrAbove(edition);
+            bool suspended = edition is not null && !BillingService.IsProOrAbove(edition);
             credentialOptions = credentials
                 .Select(c => (c.Id.ToString(),
                     $"{c.Name} (••••{c.Last4})" +

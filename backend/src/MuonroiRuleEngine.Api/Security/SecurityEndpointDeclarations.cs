@@ -192,6 +192,10 @@ public sealed class SecurityEndpointDeclarations : IApplicationModelConvention
         ["GET api/studio/workflows/{id:int}"] = null,
         ["GET api/studio/workflows/versions"] = null,
         ["POST api/studio/workflows"] = Permissions.WorkflowsManage,
+        // Wizard khuyến mãi: preview = public demo tính thử trên đơn mẫu
+        // (TenantScope chặn tenant riêng tư); save như lưu quy trình.
+        ["POST api/studio/promotion-wizard/preview"] = null,
+        ["POST api/studio/promotion-wizard/save"] = Permissions.WorkflowsManage,
         ["POST api/studio/workflows/{id:int}/duplicate"] = Permissions.WorkflowsManage,
         ["PUT api/studio/workflows/{id:int}/rename"] = Permissions.WorkflowsManage,
         ["DELETE api/studio/workflows/{id:int}"] = Permissions.WorkflowsManage,

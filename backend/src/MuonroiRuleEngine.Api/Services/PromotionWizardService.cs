@@ -77,7 +77,7 @@ public sealed partial class PromotionWizardService(WorkflowSimulationService sim
         if (mode is not ("percent" or "fixed"))
             errors.Add("Hãy chọn giảm theo phần trăm (%) hoặc giảm số tiền cố định.");
         if (mode == "percent" && (input.Value <= 0 || input.Value > 100))
-            errors.Add("Mức giảm theo % phải lớn hơn 0 và không quá 100%.");
+            errors.Add("Mức giảm theo phần trăm (%) phải lớn hơn 0 và không quá 100%.");
         if (mode == "fixed" && (input.Value <= 0 || input.Value > 1_000_000_000m))
             errors.Add("Số tiền giảm cố định phải lớn hơn 0đ.");
         if (input.MinSubtotal < 0 || input.MinSubtotal > 1_000_000_000m)

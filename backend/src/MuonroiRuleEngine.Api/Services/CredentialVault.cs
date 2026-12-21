@@ -134,15 +134,17 @@ public sealed class CredentialVaultService(AppDbContext db, VaultCrypto crypto)
 
     public bool KeyConfigured => crypto.KeyConfigured;
 
-    /// <summary>True when the shop is on Free: existing connection keys are
-    /// suspended (kept, viewable/deletable, auto-reactivate on Pro) and the
-    /// runtime must not use them — callers fall back to the honest outbox.</summary>
+    /// <summary>True when the shop exists and is on Free: existing
+    /// connection keys are suspended (kept, viewable/deletable,
+    /// auto-reactivate on Pro) and the runtime must not use them — callers
+    /// fall back to the honest outbox. A tenant with no Shop row was never
+    /// downgraded, so its keys are not suspended.</summary>
     public async Task<bool> IsSuspendedByPlanAsync(string tenantId, CancellationToken ct)
     {
         string? edition = await db.Shops.AsNoTracking()
             .Where(s => s.TenantId == tenantId)
             .Select(s => s.Edition).FirstOrDefaultAsync(ct);
-        return !BillingService.IsProOrAbove(edition);
+        return edition is not null && !BillingService.IsProOrAbove(edition);
     }
 
     public static string TypeLabelVi(string type) => type switch
