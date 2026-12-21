@@ -282,3 +282,23 @@ th,td{overflow-wrap:anywhere}
 .confirm-modal p{margin:0;color:var(--muted,#5a6b6b);line-height:1.55}
 .confirm-actions{display:flex;justify-content:flex-end;gap:10px;margin-top:18px}
 .btn.danger{background:#b42318;color:#fff;border-color:#b42318}
+
+/* Demo session / impersonation banners + billing + org units */
+.session-banner{display:flex;gap:12px;align-items:center;justify-content:space-between;
+  padding:10px 16px;margin:10px 0;border-radius:10px;font-size:14px;line-height:1.45}
+.session-banner.demo{background:#e6f4f1;border:1px solid #0c6b6b;color:#083f3f}
+.session-banner.impersonation{background:#fff3d6;border:1px solid #b7791f;color:#5c3d05}
+.billing-note{display:flex;gap:10px;align-items:flex-start;background:#fff8e6;
+  border:1px solid #e3c878;border-radius:10px;padding:12px 14px;margin:12px 0;line-height:1.5}
+.plan-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:14px;margin:16px 0}
+.plan-card{border:1px solid #d8dee6;border-radius:12px;padding:16px;background:#fff}
+.plan-card.current{border-color:#0c6b6b;box-shadow:0 0 0 2px rgba(12,107,107,.15)}
+.plan-price{font-size:28px;font-weight:700;margin:6px 0}
+.plan-card ul{padding-left:18px;line-height:1.7}
+.usage-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:14px;margin:12px 0}
+.usage-card{border:1px solid #d8dee6;border-radius:12px;padding:14px;display:flex;flex-direction:column;gap:6px}
+.usage-bar{height:8px;background:#e8edf2;border-radius:99px;overflow:hidden}
+.usage-bar span{display:block;height:100%;background:#0c6b6b;border-radius:99px}
+.usage-bar.warn span{background:#d97706}
+.usage-bar.full span{background:#c0392b}
+.org-tree{list-style:none;padding-left:6px;line-height:2}

@@ -17,7 +17,7 @@ namespace MuonroiRuleEngine.Api.Controllers;
 [ApiController]
 [Route("api/dynamic")]
 public sealed class DynamicController(AppDbContext db, DynamicWorkflowEngine engine,
-    WorkflowRunService runService,
+    WorkflowRunService runService, TenantScope tenantScope,
     Muonroi.Logging.Abstractions.IMLog<DynamicController> log) : ControllerBase
 {
     [HttpGet("schemas")]
@@ -33,6 +33,9 @@ public sealed class DynamicController(AppDbContext db, DynamicWorkflowEngine eng
         string entity, [FromQuery] string tenantId = "default", CancellationToken ct = default)
     {
         if (DynamicSchemas.Find(entity) is null) return UnknownEntity(entity);
+        TenantScope.Result scope = await tenantScope.ResolveAsync(db, HttpContext, tenantId, ct);
+        if (!scope.Ok) return scope.Error!;
+        tenantId = scope.TenantId!;
         var records = await db.DynamicRecords.AsNoTracking()
             .Where(r => r.TenantId == tenantId && r.Entity == entity.ToLowerInvariant())
             .OrderBy(r => r.Id).ToListAsync(ct);
@@ -45,6 +48,20 @@ public sealed class DynamicController(AppDbContext db, DynamicWorkflowEngine eng
         [FromQuery] string tenantId = "default", CancellationToken ct = default)
     {
         if (DynamicSchemas.Find(entity) is null) return UnknownEntity(entity);
+        TenantScope.Result scope = await tenantScope.ResolveAsync(db, HttpContext, tenantId, ct);
+        if (!scope.Ok) return scope.Error!;
+        tenantId = scope.TenantId!;
+        // Demo-session storage cap (plan quota covers workflows/users/runs).
+        Shop? shop = await db.Shops.AsNoTracking()
+            .FirstOrDefaultAsync(x => x.TenantId == tenantId, ct);
+        if (shop is { IsDemoSession: true } &&
+            await db.DynamicRecords.CountAsync(r => r.TenantId == tenantId, ct)
+                >= DemoSessionService.MaxDynamicRecords)
+            return StatusCode(StatusCodes.Status403Forbidden, new
+            {
+                error = $"Phiên dùng thử đã đạt giới hạn {DemoSessionService.MaxDynamicRecords} " +
+                        "bản ghi dữ liệu. Hãy xoá bớt bản ghi cũ, hoặc đăng ký tài khoản thật để lưu lâu dài."
+            });
         var record = DynamicWorkflowEngine.NormalizeRecord(input);
         var (rejected, trace, actions, finalRecord) =
             await RunBeforeAsync(tenantId, entity, "Create", record, ct);
@@ -73,6 +90,9 @@ public sealed class DynamicController(AppDbContext db, DynamicWorkflowEngine eng
         [FromQuery] string tenantId = "default", CancellationToken ct = default)
     {
         if (DynamicSchemas.Find(entity) is null) return UnknownEntity(entity);
+        TenantScope.Result scope = await tenantScope.ResolveAsync(db, HttpContext, tenantId, ct);
+        if (!scope.Ok) return scope.Error!;
+        tenantId = scope.TenantId!;
         DynamicRecord? existing = await db.DynamicRecords
             .FirstOrDefaultAsync(r => r.Id == id && r.TenantId == tenantId &&
                                       r.Entity == entity.ToLowerInvariant(), ct);
@@ -99,6 +119,9 @@ public sealed class DynamicController(AppDbContext db, DynamicWorkflowEngine eng
         string entity, int id, [FromQuery] string tenantId = "default", CancellationToken ct = default)
     {
         if (DynamicSchemas.Find(entity) is null) return UnknownEntity(entity);
+        TenantScope.Result scope = await tenantScope.ResolveAsync(db, HttpContext, tenantId, ct);
+        if (!scope.Ok) return scope.Error!;
+        tenantId = scope.TenantId!;
         DynamicRecord? existing = await db.DynamicRecords
             .FirstOrDefaultAsync(r => r.Id == id && r.TenantId == tenantId &&
                                       r.Entity == entity.ToLowerInvariant(), ct);

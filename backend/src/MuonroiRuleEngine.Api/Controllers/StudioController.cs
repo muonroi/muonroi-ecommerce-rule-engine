@@ -30,7 +30,8 @@ public sealed class StudioController(
     IConfiguration configuration,
     LicenseState licenseState,
     LicenseBootstrap.LicenseMaterial licenseMaterial,
-    UserAuthService userAuth) : ControllerBase
+    UserAuthService userAuth, TenantScope tenantScope,
+    BillingService billing) : ControllerBase
 {
     // ── Templates & capabilities ────────────────────────────────────────────
     [HttpGet("workflow-templates")]
@@ -110,6 +111,10 @@ public sealed class StudioController(
     public async Task<IActionResult> SimulateGeneric(
         [FromBody] GenericSimulateRequest input, CancellationToken ct)
     {
+        TenantScope.Result scope = await tenantScope.ResolveAsync(
+            db, HttpContext, input.TenantId, ct);
+        if (!scope.Ok) return scope.Error!;
+        input.TenantId = scope.TenantId!;
         var errors = ValidateGenericGraph(input.Graph);
         if (errors.Count > 0) return BadRequest(new { errors });
         var record = DynamicWorkflowEngine.NormalizeRecord(input.Record);
@@ -126,6 +131,10 @@ public sealed class StudioController(
     [HttpPost("campaigns/simulate")]
     public async Task<IActionResult> SimulateCampaign([FromBody] CampaignRequest input, CancellationToken ct)
     {
+        TenantScope.Result scope = await tenantScope.ResolveAsync(
+            db, HttpContext, input.TenantId, ct);
+        if (!scope.Ok) return scope.Error!;
+        input.TenantId = scope.TenantId!;
         var errors = ValidateGenericGraph(input.Graph);
         if (errors.Count > 0) return BadRequest(new { errors });
         var (matched, percent, assumedBasket, couponCode) = await CampaignAudienceAsync(input, ct);
@@ -148,8 +157,15 @@ public sealed class StudioController(
     [HttpPost("campaigns/run")]
     public async Task<IActionResult> RunCampaign([FromBody] CampaignRequest input, CancellationToken ct)
     {
+        TenantScope.Result scope = await tenantScope.ResolveAsync(
+            db, HttpContext, input.TenantId, ct);
+        if (!scope.Ok) return scope.Error!;
+        input.TenantId = scope.TenantId!;
         var errors = ValidateGenericGraph(input.Graph);
         if (errors.Count > 0) return BadRequest(new { errors });
+        BillingService.QuotaCheck quota = await billing.CheckAsync(input.TenantId, "run", ct);
+        if (!quota.Allowed)
+            return StatusCode(StatusCodes.Status403Forbidden, new { error = quota.ErrorVi });
         var (matched, percent, assumedBasket, couponCode) = await CampaignAudienceAsync(input, ct);
         int outboxBefore = await db.Outbox.CountAsync(o => o.TenantId == input.TenantId, ct);
         var traces = new List<WorkflowStepTrace>();
@@ -236,6 +252,9 @@ public sealed class StudioController(
     [HttpGet("workflows")]
     public async Task<IActionResult> Workflows([FromQuery] string tenantId = "default", CancellationToken ct = default)
     {
+        TenantScope.Result scope = await tenantScope.ResolveAsync(db, HttpContext, tenantId, ct);
+        if (!scope.Ok) return scope.Error!;
+        tenantId = scope.TenantId!;
         var all = await db.Workflows.AsNoTracking()
             .Where(w => w.TenantId == tenantId).OrderByDescending(w => w.Version).ToListAsync(ct);
         return Ok(all.GroupBy(w => w.Name).Select(g => g.First()).Select(WorkflowDto));
@@ -245,15 +264,21 @@ public sealed class StudioController(
     public async Task<IActionResult> WorkflowById(int id, CancellationToken ct)
     {
         WorkflowDefinition? w = await db.Workflows.AsNoTracking().FirstOrDefaultAsync(x => x.Id == id, ct);
-        return w is null ? NotFound(new { error = "Không tìm thấy quy trình." }) : Ok(WorkflowDto(w));
+        if (w is null) return NotFound(new { error = "Không tìm thấy quy trình." });
+        IActionResult? rowError = await tenantScope.CheckRowAsync(db, HttpContext, w.TenantId, ct);
+        return rowError ?? Ok(WorkflowDto(w));
     }
 
     [HttpGet("workflows/versions")]
     public async Task<IActionResult> WorkflowVersions(
-        [FromQuery] string name, [FromQuery] string tenantId = "default", CancellationToken ct = default) =>
-        Ok((await db.Workflows.AsNoTracking()
-            .Where(w => w.TenantId == tenantId && w.Name == name)
+        [FromQuery] string name, [FromQuery] string tenantId = "default", CancellationToken ct = default)
+    {
+        TenantScope.Result scope = await tenantScope.ResolveAsync(db, HttpContext, tenantId, ct);
+        if (!scope.Ok) return scope.Error!;
+        return Ok((await db.Workflows.AsNoTracking()
+            .Where(w => w.TenantId == scope.TenantId && w.Name == name)
             .OrderByDescending(w => w.Version).ToListAsync(ct)).Select(WorkflowDto));
+    }
 
     [HttpPost("workflows")]
     public async Task<IActionResult> SaveWorkflow([FromBody] SaveWorkflowRequest input, CancellationToken ct)
@@ -262,8 +287,23 @@ public sealed class StudioController(
             return BadRequest(new { error = "Hãy đặt tên cho quy trình." });
         if (input.Status is not ("draft" or "published"))
             return BadRequest(new { error = "Trạng thái phải là draft (nháp) hoặc published (đã xuất bản)." });
+        TenantScope.Result scope = await tenantScope.ResolveAsync(
+            db, HttpContext, input.TenantId, ct);
+        if (!scope.Ok) return scope.Error!;
+        input.TenantId = scope.TenantId!;
         var errors = ValidateGenericGraph(input.Graph);
         if (errors.Count > 0) return BadRequest(new { errors });
+        // New workflow name = new quota slot; saving a new version is free.
+        bool isNewName = !await db.Workflows.AnyAsync(
+            w => w.TenantId == input.TenantId && w.Name == input.Name, ct);
+        if (isNewName)
+        {
+            BillingService.QuotaCheck quota =
+                await billing.CheckAsync(input.TenantId, "workflow", ct);
+            if (!quota.Allowed)
+                return StatusCode(StatusCodes.Status403Forbidden,
+                    new { error = quota.ErrorVi });
+        }
         int version = (await db.Workflows
             .Where(w => w.TenantId == input.TenantId && w.Name == input.Name)
             .MaxAsync(w => (int?)w.Version, ct) ?? 0) + 1;
@@ -321,6 +361,11 @@ public sealed class StudioController(
         WorkflowDefinition? source = await db.Workflows.AsNoTracking()
             .FirstOrDefaultAsync(w => w.Id == id, ct);
         if (source is null) return NotFound(new { error = "Không tìm thấy quy trình." });
+        IActionResult? rowError = await tenantScope.CheckRowAsync(db, HttpContext, source.TenantId, ct);
+        if (rowError is not null) return rowError;
+        BillingService.QuotaCheck quota = await billing.CheckAsync(source.TenantId, "workflow", ct);
+        if (!quota.Allowed)
+            return StatusCode(StatusCodes.Status403Forbidden, new { error = quota.ErrorVi });
         string baseName = source.Name + " (bản sao)";
         string name = baseName;
         int suffix = 2;
@@ -355,6 +400,8 @@ public sealed class StudioController(
             return BadRequest(new { error = "Hãy nhập tên mới cho quy trình." });
         WorkflowDefinition? source = await db.Workflows.FirstOrDefaultAsync(w => w.Id == id, ct);
         if (source is null) return NotFound(new { error = "Không tìm thấy quy trình." });
+        IActionResult? rowError = await tenantScope.CheckRowAsync(db, HttpContext, source.TenantId, ct);
+        if (rowError is not null) return rowError;
         string newName = input.Name.Trim();
         if (await db.Workflows.AnyAsync(w => w.TenantId == source.TenantId &&
                 w.Name == newName && w.Name != source.Name, ct))
@@ -376,6 +423,8 @@ public sealed class StudioController(
         WorkflowDefinition? source = await db.Workflows.AsNoTracking()
             .FirstOrDefaultAsync(w => w.Id == id, ct);
         if (source is null) return NotFound(new { error = "Không tìm thấy quy trình." });
+        IActionResult? rowError = await tenantScope.CheckRowAsync(db, HttpContext, source.TenantId, ct);
+        if (rowError is not null) return rowError;
         // Delete every version of this workflow name; run history is kept.
         int deleted = await db.Workflows
             .Where(w => w.TenantId == source.TenantId && w.Name == source.Name)
@@ -396,6 +445,9 @@ public sealed class StudioController(
     [HttpGet("pdf-templates")]
     public async Task<IActionResult> PdfTemplates([FromQuery] string tenantId = "default", CancellationToken ct = default)
     {
+        TenantScope.Result scope = await tenantScope.ResolveAsync(db, HttpContext, tenantId, ct);
+        if (!scope.Ok) return scope.Error!;
+        tenantId = scope.TenantId!;
         var all = await db.PdfTemplates.AsNoTracking()
             .Where(t => t.TenantId == tenantId).OrderByDescending(t => t.Version).ToListAsync(ct);
         return Ok(all.GroupBy(t => t.Name).Select(g => g.First()).Select(PdfTemplateDto));
@@ -405,19 +457,29 @@ public sealed class StudioController(
     public async Task<IActionResult> PdfTemplateById(int id, CancellationToken ct)
     {
         PdfTemplateDefinition? t = await db.PdfTemplates.AsNoTracking().FirstOrDefaultAsync(x => x.Id == id, ct);
-        return t is null ? NotFound(new { error = "Không tìm thấy mẫu PDF." }) : Ok(PdfTemplateDto(t));
+        if (t is null) return NotFound(new { error = "Không tìm thấy mẫu PDF." });
+        IActionResult? rowError = await tenantScope.CheckRowAsync(db, HttpContext, t.TenantId, ct);
+        return rowError ?? Ok(PdfTemplateDto(t));
     }
 
     [HttpGet("pdf-templates/versions")]
     public async Task<IActionResult> PdfTemplateVersions(
-        [FromQuery] string name, [FromQuery] string tenantId = "default", CancellationToken ct = default) =>
-        Ok((await db.PdfTemplates.AsNoTracking()
-            .Where(t => t.TenantId == tenantId && t.Name == name)
+        [FromQuery] string name, [FromQuery] string tenantId = "default", CancellationToken ct = default)
+    {
+        TenantScope.Result scope = await tenantScope.ResolveAsync(db, HttpContext, tenantId, ct);
+        if (!scope.Ok) return scope.Error!;
+        return Ok((await db.PdfTemplates.AsNoTracking()
+            .Where(t => t.TenantId == scope.TenantId && t.Name == name)
             .OrderByDescending(t => t.Version).ToListAsync(ct)).Select(PdfTemplateDto));
+    }
 
     [HttpPost("pdf-templates")]
     public async Task<IActionResult> SavePdfTemplate([FromBody] SavePdfTemplateRequest input, CancellationToken ct)
     {
+        TenantScope.Result scope = await tenantScope.ResolveAsync(
+            db, HttpContext, input.TenantId, ct);
+        if (!scope.Ok) return scope.Error!;
+        input.TenantId = scope.TenantId!;
         string? error = ValidateTemplate(input.Template);
         if (error is not null) return BadRequest(new { error });
         if (input.Status is not ("draft" or "published"))
@@ -449,12 +511,19 @@ public sealed class StudioController(
             PdfTemplateDefinition? def = await db.PdfTemplates.AsNoTracking()
                 .FirstOrDefaultAsync(t => t.Id == id, ct);
             if (def is null) return NotFound(new { error = "Không tìm thấy mẫu PDF." });
+            IActionResult? rowError = await tenantScope.CheckRowAsync(
+                db, HttpContext, def.TenantId, ct);
+            if (rowError is not null) return rowError;
             template = JsonSerializer.Deserialize<PdfTemplate>(def.TemplateJson, SeedData.JsonOptions);
         }
         if (template is null)
             return BadRequest(new { error = "Hãy gửi mẫu PDF (template) hoặc mã mẫu đã lưu (templateId)." });
         string? error = ValidateTemplate(template);
         if (error is not null) return BadRequest(new { error });
+        // Pricing runs against the caller's own shop settings when signed in.
+        TenantScope.Result pricingScope = await tenantScope.ResolveAsync(
+            db, HttpContext, input.Request.TenantId, ct);
+        if (pricingScope.Ok) input.Request.TenantId = pricingScope.TenantId!;
         try
         {
             (PricingResponse response, ShopSettings shop) =
@@ -522,10 +591,14 @@ public sealed class StudioController(
     // ── Outbox ──────────────────────────────────────────────────────────────
     [HttpGet("outbox")]
     public async Task<IActionResult> Outbox(
-        [FromQuery] string tenantId = "default", [FromQuery] int take = 50, CancellationToken ct = default) =>
-        Ok(await db.Outbox.AsNoTracking()
-            .Where(o => o.TenantId == tenantId)
+        [FromQuery] string tenantId = "default", [FromQuery] int take = 50, CancellationToken ct = default)
+    {
+        TenantScope.Result scope = await tenantScope.ResolveAsync(db, HttpContext, tenantId, ct);
+        if (!scope.Ok) return scope.Error!;
+        return Ok(await db.Outbox.AsNoTracking()
+            .Where(o => o.TenantId == scope.TenantId)
             .OrderByDescending(o => o.Id).Take(Math.Clamp(take, 1, 200)).ToListAsync(ct));
+    }
 }
 
 /// <summary>Sanitized license status (tier/features/expiry/valid only).</summary>

@@ -14,7 +14,8 @@ namespace MuonroiRuleEngine.Api.Controllers;
 /// </summary>
 [ApiController]
 [Route("api/auth")]
-public sealed class AuthController(AppDbContext db, UserAuthService auth) : ControllerBase
+public sealed class AuthController(AppDbContext db, UserAuthService auth,
+    DemoSessionService demoSessions, BillingService billing) : ControllerBase
 {
     public sealed record RegisterRequest(string? Email, string? Password,
         string? DisplayName, string? TenantId);
@@ -30,9 +31,14 @@ public sealed class AuthController(AppDbContext db, UserAuthService auth) : Cont
         email.Length is >= 3 and <= 254 && email.Contains('@') &&
         email.IndexOf('@') > 0 && email[(email.IndexOf('@') + 1)..].Contains('.');
 
-    private IActionResult SessionResult(AppUser user, int status = StatusCodes.Status200OK)
+    private async Task<IActionResult> SessionResultAsync(AppUser user,
+        int status = StatusCodes.Status200OK, AppUser? impersonator = null,
+        CancellationToken ct = default)
     {
-        UserAuthService.IssuedSession session = auth.Issue(user);
+        UserAuthService.IssuedSession session = auth.Issue(user, impersonator);
+        Shop? shop = user.IsHostAdmin ? null : await db.Shops.AsNoTracking()
+            .FirstOrDefaultAsync(s => s.TenantId == user.TenantId, ct);
+        string[] orgGrants = await UserAuthService.OrgGrantsAsync(db, user, ct);
         auth.SetSessionCookie(HttpContext, session);
         return StatusCode(status, new
         {
@@ -44,7 +50,16 @@ public sealed class AuthController(AppDbContext db, UserAuthService auth) : Cont
                 id = user.Id, email = user.Email,
                 displayName = user.DisplayName, tenantId = user.TenantId,
                 role = user.Role, isHostAdmin = user.IsHostAdmin,
-                permissions = UserAuthService.FromUser(user).PermissionsList
+                permissions = UserAuthService.FromUser(user, orgGrants).PermissionsList,
+                isGuest = user.IsGuest,
+                isDemoSession = shop?.IsDemoSession ?? false,
+                demoExpiresAt = shop?.DemoExpiresAt,
+                orgUnitId = user.OrgUnitId,
+                impersonatedBy = impersonator is null ? null : new
+                {
+                    id = impersonator.Id, email = impersonator.Email,
+                    displayName = impersonator.DisplayName
+                }
             }
         });
     }
@@ -68,6 +83,15 @@ public sealed class AuthController(AppDbContext db, UserAuthService auth) : Cont
                 error = "Shop (tenant) này đang bị tạm ngưng nên chưa đăng ký được. " +
                         "Hãy liên hệ quản trị hệ thống."
             });
+        if (shop.IsDemoSession)
+            return StatusCode(StatusCodes.Status403Forbidden, new
+            {
+                error = "Đây là phiên dùng thử tạm thời nên không đăng ký tài khoản vào được. " +
+                        "Hãy tạo phiên dùng thử của riêng bạn hoặc đăng ký vào shop thật."
+            });
+        BillingService.QuotaCheck quota = await billing.CheckAsync(tenantId, "user", ct);
+        if (!quota.Allowed)
+            return StatusCode(StatusCodes.Status403Forbidden, new { error = quota.ErrorVi });
         if (await db.Users.AnyAsync(u => u.Email == email, ct))
             return Conflict(new { error = "Email này đã có tài khoản. Hãy đăng nhập thay vì đăng ký." });
 
@@ -81,7 +105,7 @@ public sealed class AuthController(AppDbContext db, UserAuthService auth) : Cont
         };
         db.Users.Add(user);
         await db.SaveChangesAsync(ct);
-        return SessionResult(user, StatusCodes.Status201Created);
+        return await SessionResultAsync(user, StatusCodes.Status201Created, ct: ct);
     }
 
     [HttpPost("login")]
@@ -113,7 +137,20 @@ public sealed class AuthController(AppDbContext db, UserAuthService auth) : Cont
             user.PasswordHash = PasswordHasher.Hash(request.Password ?? "");
             await db.SaveChangesAsync(ct);
         }
-        return SessionResult(user);
+        return await SessionResultAsync(user, ct: ct);
+    }
+
+    /// <summary>One-tap guest demo: creates an ephemeral isolated workspace
+    /// (own tenant + seed clone) that auto-deletes after 2h of inactivity.
+    /// No email/password needed; the session token is the only credential.</summary>
+    [HttpPost("guest")]
+    public async Task<IActionResult> Guest(CancellationToken ct)
+    {
+        var (session, error) = await demoSessions.CreateGuestAsync(ct);
+        if (session is null)
+            return StatusCode(StatusCodes.Status429TooManyRequests, new { error });
+        return await SessionResultAsync(session.User,
+            StatusCodes.Status201Created, ct: ct);
     }
 
     [HttpPost("logout")]
@@ -139,7 +176,15 @@ public sealed class AuthController(AppDbContext db, UserAuthService auth) : Cont
                 id = user.Id, email = user.Email,
                 displayName = user.DisplayName, tenantId = user.TenantId,
                 role = user.Role, isHostAdmin = user.IsHostAdmin,
-                permissions = user.PermissionsList
+                permissions = user.PermissionsList,
+                isGuest = user.IsGuest,
+                isDemoSession = user.DemoExpiresAt is not null,
+                demoExpiresAt = user.DemoExpiresAt,
+                orgUnitId = user.OrgUnitId,
+                impersonatedBy = user.IsImpersonating ? new
+                {
+                    id = user.ImpersonatedById, email = user.ImpersonatedByEmail
+                } : null
             }
         });
     }

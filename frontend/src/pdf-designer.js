@@ -1,7 +1,7 @@
 /* Muonroi Studio — PDF report designer (bands, fields, properties, preview).
    Split from the former wwwroot/studio.js; user-facing strings stay Vietnamese. */
 import { S } from './state.js';
-import { apiHeaders, client, handleApiKeyError } from './api.js';
+import { apiHeaders, client, handleApiKeyError, currentTenantId } from './api.js';
 import { cart, fieldHtml, selectInput, uid } from './workflow-utils.js';
 import { icon } from './icons.js';
 import { $, debounce, esc, toast } from './util.js';
@@ -217,7 +217,7 @@ export function renderPdfProps() {
 export function pdfSampleRequest() {
   const mode = $('pdfSampleTier').value;
   return {
-    tenantId:'default',
+    tenantId: currentTenantId(),
     customer:{id:'studio-customer', name: cart.customerName,
       tier: mode === 'vip' ? 'vip' : 'standard', loyaltyYears: mode === 'vip' ? 6 : 0,
       isFirstOrder:false, ordersLastHour: mode === 'review' ? 12 : 0,
@@ -269,7 +269,7 @@ export async function savePdfTemplate(status) {
   syncPdfPageSettings();
   try {
     const saved = await client().pdfTemplates.save({
-      tenantId:'default', name: $('pdfName').value.trim() || S.pdfTemplate.name, status, template: S.pdfTemplate});
+      tenantId: currentTenantId(), name: $('pdfName').value.trim() || S.pdfTemplate.name, status, template: S.pdfTemplate});
     toast(status === 'published'
       ? `Đã xuất bản mẫu “${saved.name}” (phiên bản ${saved.version}).`
       : `Đã lưu nháp mẫu “${saved.name}” (phiên bản ${saved.version}).`);

@@ -28,6 +28,7 @@
     <button id="helpBtn" class="icon-btn" aria-label="Mở hướng dẫn" title="Hướng dẫn nhanh">?</button>
   </nav>
 </header>
+<div id="sessionBanner" class="session-banner" hidden role="status"></div>
 
 <section id="guidePanel" class="guide" hidden>
   <button id="guideClose" class="guide-close" aria-label="Đóng hướng dẫn"><span data-icon="x" data-icon-size="17"></span></button>
@@ -99,6 +100,7 @@
   <button class="tab" data-tab="logs"><span data-icon="list" data-icon-size="16"></span> Nhật ký hệ thống</button>
   <button class="tab" data-tab="outbox"><span data-icon="inbox" data-icon-size="16"></span> Hộp thư đi</button>
   <button class="tab" data-tab="credentials"><span data-icon="key" data-icon-size="16"></span> Kết nối &amp; khoá</button>
+  <button class="tab" data-tab="billing"><span data-icon="receipt" data-icon-size="16"></span> Gói &amp; thanh toán</button>
   <button class="tab" data-tab="admin"><span data-icon="users" data-icon-size="16"></span> Quản trị</button>
 </nav>
 
@@ -113,6 +115,20 @@
       <p class="muted">Số liệu thật từ máy chủ: quy trình, mẫu PDF, người dùng, lần chạy gần đây
         và gói (edition/license) của shop. Bấm vào một thẻ số liệu để tới đúng khu vực làm việc.</p>
       <div id="dashboardBody"><p class="muted">Đang kiểm tra đăng nhập…</p></div>
+    </div>
+  </section>
+
+  <!-- ═══════════ BILLING TAB ═══════════ -->
+  <section id="tab-billing" class="tab-panel">
+    <div class="card">
+      <div class="dash-toolbar">
+        <h2>Gói &amp; thanh toán</h2>
+        <button class="btn secondary small" id="billingRefresh" type="button">Tải lại</button>
+      </div>
+      <p class="muted">Chọn gói Free / Pro / Enterprise, xem hạn mức quy trình, người dùng và
+        lần chạy mỗi tháng. Thanh toán hiện ở <strong>chế độ giả lập</strong> để dùng thử —
+        chưa thu tiền thật, không cần thẻ.</p>
+      <div id="billingBody"><p class="muted">Đang kiểm tra đăng nhập…</p></div>
     </div>
   </section>
 
@@ -440,9 +456,13 @@
     <p class="muted">Đăng nhập để lưu, xuất bản quy trình và kích hoạt giao diện cho shop của bạn.
       Chưa đăng nhập bạn vẫn xem và chạy thử được mọi ví dụ.</p>
     <div class="auth-demo">
-      <strong>Thử ngay bằng tài khoản demo</strong>
+      <strong>Dùng thử ngay — shop riêng của bạn</strong>
+      <span>Một chạm là có không gian riêng (quy trình, dữ liệu, mẫu PDF mẫu),
+        khách khác không thấy dữ liệu của bạn. Dữ liệu tự xoá sau 2 giờ không hoạt động.</span>
+      <button id="authGuest" class="btn primary" type="button">Dùng thử ngay</button>
+      <strong>Hoặc thử bằng tài khoản demo chung</strong>
       <span>Quản trị shop demo: <code><!--email_off-->demo@muonroi.com<!--/email_off--></code> · <code>Demo@12345</code></span>
-      <button id="authDemo" class="btn primary" type="button">Đăng nhập bằng tài khoản demo</button>
+      <button id="authDemo" class="btn secondary" type="button">Đăng nhập bằng tài khoản demo</button>
       <span class="muted">Quản trị hệ thống (host): <code><!--email_off-->host@muonroi.com<!--/email_off--></code> · <code>Host@12345</code>
         <button id="authHost" class="link-btn" type="button">Đăng nhập host</button></span>
     </div>

@@ -12,6 +12,7 @@ Engine** (invoice / quotation / pricing decision report).
 - Phased plan: [`docs/PLAN.md`](docs/PLAN.md)
 - UI-engine upgrade roadmap: [`docs/UI-ENGINE-UPGRADE-PLAN.md`](docs/UI-ENGINE-UPGRADE-PLAN.md)
 - SaaS shell roadmap (host/tenant, editions, billing): [`docs/SAAS-SHELL-ROADMAP.md`](docs/SAAS-SHELL-ROADMAP.md)
+- Demo session isolation, billing/quota, impersonation, org units: [`docs/BILLING-DEMO-SESSIONS-ORG.md`](docs/BILLING-DEMO-SESSIONS-ORG.md)
 - Credentials vault + real email/Slack: [`docs/CREDENTIALS-VAULT.md`](docs/CREDENTIALS-VAULT.md)
 - Building-block package adoption (inventory, integration notes, migration plan): [`docs/BUILDING-BLOCK-ADOPTION.md`](docs/BUILDING-BLOCK-ADOPTION.md)
 
@@ -408,7 +409,8 @@ production must set it.
 Studio has real user accounts: `POST /api/auth/register` / `login` /
 `logout`, `GET /api/auth/me`. Passwords are PBKDF2-HMAC-SHA256 hashed
 (210k iterations, per-user salt). The model follows the ASP.NET Zero SaaS
-pattern (see [`docs/SAAS-SHELL-ROADMAP.md`](docs/SAAS-SHELL-ROADMAP.md)):
+pattern (see [`docs/SAAS-SHELL-ROADMAP.md`](docs/SAAS-SHELL-ROADMAP.md)
+- Demo session isolation, billing/quota, impersonation, org units: [`docs/BILLING-DEMO-SESSIONS-ORG.md`](docs/BILLING-DEMO-SESSIONS-ORG.md)):
 a **host admin** (platform side) manages tenants; each tenant/shop has
 **Admin/User roles** with per-feature permissions (`workflows.manage`,
 `pdf.manage`, `campaigns.manage`, `users.manage`, `settings.manage`,

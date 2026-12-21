@@ -60,6 +60,7 @@ public static class SeedData
         await EnsureAuthSchemaAsync(db, postgres, dt, ct);
         await EnsureRoadmapSchemaAsync(db, postgres, id, dt, ct);
         await EnsureVaultSchemaAsync(db, id, dt, ct);
+        await EnsureSaasSchemaAsync(db, postgres, id, dt, ct);
     }
 
     /// <summary>Roadmap additive schema: admin write ops (suspend flags,
@@ -103,6 +104,71 @@ public static class SeedData
             CREATE INDEX IF NOT EXISTS "IX_TenantCredentials_TenantId_Type"
                 ON "TenantCredentials" ("TenantId", "Type");
             """, ct);
+#pragma warning restore EF1002
+    }
+
+    /// <summary>SaaS batch additive schema: demo-session flags, guest/org
+    /// columns, org units, subscriptions, billing invoices. Idempotent
+    /// CREATE/ALTER IF NOT EXISTS so live Postgres upgrades in place.</summary>
+    private static async Task EnsureSaasSchemaAsync(
+        AppDbContext db, bool postgres, string id, string dt, CancellationToken ct)
+    {
+        string boolean = postgres ? "BOOLEAN" : "INTEGER";
+        string falseValue = postgres ? "FALSE" : "0";
+        string money = postgres ? "NUMERIC" : "TEXT";
+#pragma warning disable EF1002
+        await db.Database.ExecuteSqlRawAsync($"""
+            CREATE TABLE IF NOT EXISTS "OrgUnits" (
+                {id}, "TenantId" TEXT NOT NULL, "Name" TEXT NOT NULL,
+                "ParentId" INTEGER NULL, "PermissionsJson" TEXT NULL,
+                "CreatedAt" {dt} NOT NULL);
+            CREATE TABLE IF NOT EXISTS "Subscriptions" (
+                {id}, "TenantId" TEXT NOT NULL, "Plan" TEXT NOT NULL,
+                "Status" TEXT NOT NULL, "Provider" TEXT NOT NULL,
+                "ProviderCustomerId" TEXT NULL, "ProviderSubscriptionId" TEXT NULL,
+                "CurrentPeriodStart" {dt} NOT NULL, "CurrentPeriodEnd" {dt} NOT NULL,
+                "CancelAtPeriodEnd" {boolean} NOT NULL DEFAULT {falseValue},
+                "CreatedAt" {dt} NOT NULL, "UpdatedAt" {dt} NOT NULL);
+            CREATE UNIQUE INDEX IF NOT EXISTS "IX_Subscriptions_TenantId"
+                ON "Subscriptions" ("TenantId");
+            CREATE TABLE IF NOT EXISTS "BillingInvoices" (
+                {id}, "TenantId" TEXT NOT NULL, "Plan" TEXT NOT NULL,
+                "Amount" {money} NOT NULL, "Currency" TEXT NOT NULL,
+                "Status" TEXT NOT NULL, "Provider" TEXT NOT NULL,
+                "ProviderRef" TEXT NULL, "PeriodStart" {dt} NOT NULL,
+                "PeriodEnd" {dt} NOT NULL, "CreatedAt" {dt} NOT NULL);
+            """, ct);
+        (string Table, string Name, string Type)[] columns =
+        [
+            ("Shops", "IsDemoSession", $"{boolean} NOT NULL DEFAULT {falseValue}"),
+            ("Shops", "DemoExpiresAt", $"{dt} NULL"),
+            ("Shops", "DemoLastSeenAt", $"{dt} NULL"),
+            ("Users", "IsGuest", $"{boolean} NOT NULL DEFAULT {falseValue}"),
+            ("Users", "OrgUnitId", "INTEGER NULL")
+        ];
+        if (postgres)
+        {
+            foreach ((string table, string name, string type) in columns)
+                await db.Database.ExecuteSqlRawAsync(
+                    $"ALTER TABLE \"{table}\" ADD COLUMN IF NOT EXISTS \"{name}\" {type}", ct);
+        }
+        else
+        {
+            foreach (string table in columns.Select(c => c.Table).Distinct())
+            {
+                var existing = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                await using var cmd = db.Database.GetDbConnection().CreateCommand();
+                cmd.CommandText = $"PRAGMA table_info(\"{table}\")";
+                if (cmd.Connection!.State != System.Data.ConnectionState.Open)
+                    await cmd.Connection.OpenAsync(ct);
+                await using var reader = await cmd.ExecuteReaderAsync(ct);
+                while (await reader.ReadAsync(ct)) existing.Add(reader.GetString(1));
+                foreach ((string t, string name, string type) in columns.Where(c => c.Table == table))
+                    if (!existing.Contains(name))
+                        await db.Database.ExecuteSqlRawAsync(
+                            $"ALTER TABLE \"{t}\" ADD COLUMN \"{name}\" {type}", ct);
+            }
+        }
 #pragma warning restore EF1002
     }
 
@@ -225,7 +291,7 @@ public static class SeedData
 #pragma warning restore EF1002
     }
 
-    private static async Task SeedStudioDefaultsAsync(AppDbContext db, CancellationToken ct)
+    internal static async Task SeedStudioDefaultsAsync(AppDbContext db, CancellationToken ct)
     {
         if (!await db.Workflows.AnyAsync(ct))
         {
@@ -290,7 +356,7 @@ public static class SeedData
     public const string HostAdminEmail = "host@muonroi.com";
     public const string HostAdminPassword = "Host@12345";
 
-    private static async Task SeedDemoUserAsync(AppDbContext db, CancellationToken ct)
+    internal static async Task SeedDemoUserAsync(AppDbContext db, CancellationToken ct)
     {
         // Demo user = Admin of the demo tenant so every Studio feature is tryable.
         AppUser? demo = await db.Users.FirstOrDefaultAsync(u => u.Email == DemoEmail, ct);
@@ -325,12 +391,12 @@ public static class SeedData
         await db.SaveChangesAsync(ct);
     }
 
-    private static async Task SeedShopsAsync(AppDbContext db, CancellationToken ct)
+    internal static async Task SeedShopsAsync(AppDbContext db, CancellationToken ct)
     {
 
         db.Shops.AddRange(
-            new Shop { TenantId = "default", ShopName = "Muonroi Store", BrandColor = "#0c6b6b", Currency = "USD", HighValueThreshold = 1000m, MaxDiscountRate = 0.40m, ReviewRiskScoreThreshold = 60 },
-            new Shop { TenantId = "fashion-shop", ShopName = "Fashion Shop", BrandColor = "#7c3aed", Currency = "USD", HighValueThreshold = 500m, MaxDiscountRate = 0.30m, ReviewRiskScoreThreshold = 50 });
+            new Shop { TenantId = "default", ShopName = "Muonroi Store", BrandColor = "#0c6b6b", Currency = "USD", HighValueThreshold = 1000m, MaxDiscountRate = 0.40m, ReviewRiskScoreThreshold = 60, Edition = "Enterprise" },
+            new Shop { TenantId = "fashion-shop", ShopName = "Fashion Shop", BrandColor = "#7c3aed", Currency = "USD", HighValueThreshold = 500m, MaxDiscountRate = 0.30m, ReviewRiskScoreThreshold = 50, Edition = "Enterprise" });
 
         db.Promotions.AddRange(
             new PromotionRule { TenantId = "default", Code = "WELCOME10", Description = "10% off, cap 50", DiscountType = "Percent", Value = 0.10m, MaxDiscountAmount = 50m },

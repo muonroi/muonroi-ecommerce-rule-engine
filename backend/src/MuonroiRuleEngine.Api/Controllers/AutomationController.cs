@@ -21,7 +21,8 @@ namespace MuonroiRuleEngine.Api.Controllers;
 /// </summary>
 [ApiController]
 public sealed partial class AutomationController(
-    AppDbContext db, WorkflowRunService runService,
+    AppDbContext db, WorkflowRunService runService, TenantScope tenantScope,
+    BillingService billing,
     Muonroi.Logging.Abstractions.IMLog<AutomationController> log) : ControllerBase
 {
     private const int MaxWebhookPayloadBytes = 256 * 1024;
@@ -154,6 +155,9 @@ public sealed partial class AutomationController(
         [FromQuery] string tenantId = "default", [FromQuery] int? workflowId = null,
         [FromQuery] int take = 50, CancellationToken ct = default)
     {
+        TenantScope.Result scope = await tenantScope.ResolveAsync(db, HttpContext, tenantId, ct);
+        if (!scope.Ok) return scope.Error!;
+        tenantId = scope.TenantId!;
         IQueryable<WorkflowRun> query = db.WorkflowRuns.AsNoTracking()
             .Where(r => r.TenantId == tenantId);
         if (workflowId is { } id) query = query.Where(r => r.WorkflowId == id);
@@ -169,6 +173,8 @@ public sealed partial class AutomationController(
             .Include(r => r.Steps)
             .FirstOrDefaultAsync(r => r.Id == id, ct);
         if (run is null) return NotFound(new { error = "Không tìm thấy lần chạy này." });
+        IActionResult? rowError = await tenantScope.CheckRowAsync(db, HttpContext, run.TenantId, ct);
+        if (rowError is not null) return rowError;
         return Ok(new
         {
             run.Id, run.TenantId, run.WorkflowId, run.WorkflowName, run.WorkflowVersion,
@@ -195,12 +201,25 @@ public sealed partial class AutomationController(
     [HttpPost("api/studio/runs/manual")]
     public async Task<IActionResult> ManualRun([FromBody] ManualRunRequest input, CancellationToken ct)
     {
+        TenantScope.Result scope = await tenantScope.ResolveAsync(
+            db, HttpContext, input.TenantId, ct);
+        if (!scope.Ok) return scope.Error!;
+        input.TenantId = scope.TenantId!;
         string? error = StudioController.ValidateAutomationGraph(input.Graph);
         if (error is not null) return BadRequest(new { error });
+        BillingService.QuotaCheck quota = await billing.CheckAsync(input.TenantId, "run", ct);
+        if (!quota.Allowed)
+            return StatusCode(StatusCodes.Status403Forbidden, new { error = quota.ErrorVi });
         WorkflowDefinition? def = null;
         if (input.WorkflowId is { } workflowId)
+        {
             def = await db.Workflows.AsNoTracking().FirstOrDefaultAsync(w => w.Id == workflowId, ct);
+            if (def is not null && def.TenantId != input.TenantId &&
+                scope.User is { IsHostAdmin: false })
+                def = null; // never attach another tenant's workflow to a run
+        }
         var facts = DynamicWorkflowEngine.NormalizeRecord(input.Record);
+        await billing.RecordRunAsync(input.TenantId, ct);
         (WorkflowRun run, GenericRunResult result) = await runService.ExecuteAndRecordAsync(
             def, input.Graph, input.TenantId,
             string.IsNullOrWhiteSpace(input.Name) ? "Quy trình của tôi" : input.Name.Trim(),

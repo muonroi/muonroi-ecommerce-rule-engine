@@ -52,6 +52,14 @@ export async function api(path, options = {}) {
   }
 }
 
+/** Tenant của phiên hiện tại: khách dùng thử/demo theo tài khoản của họ;
+    host admin và khách chưa đăng nhập xem shop mẫu "default". Máy chủ vẫn
+    ép scope theo phiên, đây chỉ để giao diện gửi đúng tenant. */
+export function currentTenantId() {
+  const tenant = sessionTenantId();
+  return !tenant || tenant === 'host' ? 'default' : tenant;
+}
+
 function sessionTenantId() {
   try {
     return JSON.parse(sessionStorage.getItem('muonroi-auth-user') || 'null')?.tenantId || undefined;

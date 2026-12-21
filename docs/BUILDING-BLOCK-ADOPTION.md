@@ -29,14 +29,14 @@ Already in use before this round: `Muonroi.RuleEngine.Core`,
 | Roles/permissions/users | `Muonroi.AspNetCore` `PermissionService<TPermission, TDbContext>` | **Plan** — requires `MDbContext` (`Muonroi.Data.EntityFrameworkCore`) + `MAuthenticateInfoContext`; adopting means re-platforming the DbContext and user model (Guid `MUser`) |
 | Tenant resolution/context | `Muonroi.Tenancy` middleware + `Muonroi.Tenancy.Core` `TenantContext` | **Adapter** — ambient `TenantContext.CurrentTenantId` published from the session; package middleware not used (401s claim-less requests, breaks public demo endpoints) |
 | Caching | `Muonroi.Caching.Abstractions` / `.Memory` / `.Redis` (commercial) | **Plan** — no current need (contract payload is process-cached); adopt Memory when a second cache appears |
-| Background jobs/scheduling | `Muonroi.BackgroundJobs.Abstractions` + `.Quartz` / `.Hangfire` (commercial) | **Plan** — current scheduler is a simple DB ticker for workflow schedules; move when jobs need retries/clustering |
+| Background jobs/scheduling | `Muonroi.BackgroundJobs.Abstractions` + `.Quartz` | **Replaced (TTL cleanup)** — Quartz in-memory recurring job sweeps expired demo sessions every 10 min; workflow schedule ticker still app-owned. Provider module-initializer does not self-register without a direct type reference (see BILLING-DEMO-SESSIONS-ORG.md) |
 | Messaging/events | `Muonroi.Messaging.Abstractions` / `.MassTransit` (commercial), `Muonroi.Mediator` | **Plan** — no broker in the demo; outbox table is the seam |
 | Settings / feature flags | `Muonroi.Governance(.Abstractions)` license feature gates; `SystemSettingKey` in Core.Abstractions | **Partial** — license tiers already gate features; no general settings/flag store found |
 | Audit | `Muonroi.Logging` IMLog audit (in use) + `IAuditable` (`Muonroi.Data.Abstractions`) | **Partial** — IMLog audit everywhere; DB audit table is app-owned (admin/vault actions) |
-| Billing/subscription | `Muonroi.Billing.Abstractions` (record-only seam) | **Plan** — editions/subscription fields exist; adopt when billing lands |
+| Billing/subscription | `Muonroi.Billing.Abstractions` (record-only seam) | **Adapter** — `IBillingProvider` records run/checkout events, `IUsageAggregator` prices previews; subscription/invoice/checkout/webhook models are app-owned (no upstream concepts), checkout simulated + Stripe webhook stub |
 | Templating | `Muonroi.Templating.Scriban` | **Plan** — notification `{fact}` rendering is intentionally trivial for end users |
 | HTTP resilience | `Muonroi.Resilience`, `Muonroi.Http` | **Plan** — HTTP node keeps its SSRF guard + retry; evaluate `UrlSafetyValidator` in Integration.Connectors for convergence |
-| Quota | `Muonroi.Quota.Abstractions` + Tenancy quota | **Plan** — with billing |
+| Quota | `Muonroi.Quota.Abstractions` | **Adapter** — tier presets + store/tracker check workflow quota; usage computed from DB and synced in; users/runs-per-month dimensions missing upstream, in-memory store resets all tenants |
 
 ## Integration notes (evidence from this round)
 

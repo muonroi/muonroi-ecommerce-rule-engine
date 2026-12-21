@@ -93,17 +93,47 @@ public sealed class UserAuthService
 
     public sealed record SessionUser(int Id, string Email, string DisplayName, string TenantId,
         string Role = Permissions.RoleUser, bool IsHostAdmin = false,
-        string[]? ExplicitPermissions = null)
+        string[]? ExplicitPermissions = null,
+        bool IsGuest = false, DateTime? DemoExpiresAt = null,
+        int? ImpersonatedById = null, string? ImpersonatedByEmail = null,
+        string[]? OrgPermissions = null, int? OrgUnitId = null)
     {
-        public string[] PermissionsList => Permissions.For(Role, IsHostAdmin, ExplicitPermissions);
+        public string[] PermissionsList =>
+            Permissions.For(Role, IsHostAdmin, ExplicitPermissions, OrgPermissions);
         public bool Has(string permission) => PermissionsList.Contains(permission);
+        public bool IsImpersonating => ImpersonatedById is not null;
     }
 
     /// <summary>SessionUser built from the current DB row (fresh role /
     /// explicit permissions), not from possibly stale token claims.</summary>
-    public static SessionUser FromUser(AppUser user) => new(
+    public static SessionUser FromUser(AppUser user,
+        string[]? orgPermissions = null, DateTime? demoExpiresAt = null,
+        int? impersonatedById = null, string? impersonatedByEmail = null) => new(
         user.Id, user.Email, user.DisplayName, user.TenantId, user.Role,
-        user.IsHostAdmin, Permissions.ParseExplicit(user.PermissionsJson));
+        user.IsHostAdmin, Permissions.ParseExplicit(user.PermissionsJson),
+        user.IsGuest, demoExpiresAt, impersonatedById, impersonatedByEmail,
+        orgPermissions, user.OrgUnitId);
+
+    /// <summary>Org-unit permission grants for a user: own unit + ancestors
+    /// (inheritance down the tree). Cycle-safe, tenant-scoped.</summary>
+    public static async Task<string[]> OrgGrantsAsync(
+        AppDbContext db, AppUser user, CancellationToken ct = default)
+    {
+        if (user.OrgUnitId is not { } startId || user.IsHostAdmin) return [];
+        var units = await db.OrgUnits.AsNoTracking()
+            .Where(o => o.TenantId == user.TenantId).ToListAsync(ct);
+        var byId = units.ToDictionary(o => o.Id);
+        var grants = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var seen = new HashSet<int>();
+        int? current = startId;
+        while (current is { } id && seen.Add(id) && byId.TryGetValue(id, out OrgUnit? unit))
+        {
+            foreach (string perm in Permissions.ParseExplicit(unit.PermissionsJson) ?? [])
+                grants.Add(perm);
+            current = unit.ParentId;
+        }
+        return [.. grants];
+    }
 
     /// <summary>Result of a fresh (DB-backed) session check: either the
     /// current user, or an HTTP status + Vietnamese error to return as-is.</summary>
@@ -133,19 +163,55 @@ public sealed class UserAuthService
         if (!user.IsActive)
             return new FreshSession(null, StatusCodes.Status403Forbidden,
                 "Tài khoản của bạn đã bị tạm khoá. Hãy liên hệ quản trị shop để được mở lại.");
+        Shop? shop = null;
         if (!user.IsHostAdmin)
         {
-            Shop? shop = await db.Shops.AsNoTracking()
-                .FirstOrDefaultAsync(s => s.TenantId == user.TenantId, ct);
+            shop = await db.Shops.FirstOrDefaultAsync(s => s.TenantId == user.TenantId, ct);
             if (shop is { IsActive: false })
                 return new FreshSession(null, StatusCodes.Status403Forbidden,
                     "Shop (tenant) của bạn đang bị tạm ngưng. Hãy liên hệ quản trị hệ thống.");
+            // Ephemeral demo workspace: expired guest sessions are dead even
+            // if the cleanup job has not swept the rows yet. Activity slides
+            // the TTL (throttled to one write per 5 minutes).
+            if (shop is { IsDemoSession: true })
+            {
+                DateTime now = DateTime.UtcNow;
+                if (shop.DemoExpiresAt is { } expires && expires <= now)
+                    return new FreshSession(null, StatusCodes.Status401Unauthorized,
+                        "Phiên dùng thử đã hết hạn và dữ liệu tạm đã được xoá. " +
+                        "Hãy bấm “Dùng thử ngay” để tạo phiên mới.");
+                if (shop.DemoLastSeenAt is null ||
+                    shop.DemoLastSeenAt < now.AddMinutes(-5))
+                {
+                    shop.DemoLastSeenAt = now;
+                    shop.DemoExpiresAt = now.Add(DemoSessionService.Ttl);
+                    await db.SaveChangesAsync(ct);
+                }
+            }
         }
-        return new FreshSession(FromUser(user), StatusCodes.Status200OK, null);
+        // Impersonation: the impersonator must still be an active host admin;
+        // otherwise the impersonated session dies immediately.
+        if (claims.ImpersonatedById is { } impersonatorId)
+        {
+            AppUser? impersonator = await db.Users.AsNoTracking()
+                .FirstOrDefaultAsync(u => u.Id == impersonatorId, ct);
+            if (impersonator is null || !impersonator.IsHostAdmin || !impersonator.IsActive)
+                return new FreshSession(null, StatusCodes.Status401Unauthorized,
+                    "Phiên đăng nhập thay mặt đã kết thúc. Hãy đăng nhập lại.");
+            if (user.IsHostAdmin)
+                return new FreshSession(null, StatusCodes.Status403Forbidden,
+                    "Không thể đăng nhập thay mặt quản trị hệ thống khác.");
+        }
+        string[] orgGrants = await OrgGrantsAsync(db, user, ct);
+        return new FreshSession(
+            FromUser(user, orgGrants, shop?.DemoExpiresAt,
+                claims.ImpersonatedById, claims.ImpersonatedByEmail),
+            StatusCodes.Status200OK, null);
     }
     public sealed record IssuedSession(string Token, DateTimeOffset ExpiresAt);
 
-    public IssuedSession Issue(AppUser user)
+    public IssuedSession Issue(AppUser user,
+        AppUser? impersonator = null)
     {
         DateTimeOffset now = _time.GetUtcNow();
         DateTimeOffset expiresAt = now.AddHours(LifetimeHours);
@@ -160,6 +226,9 @@ public sealed class UserAuthService
             role = user.Role,
             hostAdmin = user.IsHostAdmin,
             permissions = FromUser(user).PermissionsList,
+            guest = user.IsGuest,
+            impBy = impersonator?.Id,
+            impEmail = impersonator?.Email,
             iss = UiActivationTokenService.Issuer,
             scope = SessionScope,
             iat = now.ToUnixTimeSeconds(),
@@ -214,7 +283,15 @@ public sealed class UserAuthService
                 root.TryGetProperty("name", out JsonElement name) ? name.GetString() ?? "" : "",
                 root.TryGetProperty("tenant", out JsonElement tenant) ? tenant.GetString() ?? "default" : "default",
                 root.TryGetProperty("role", out JsonElement role) ? role.GetString() ?? Permissions.RoleUser : Permissions.RoleUser,
-                root.TryGetProperty("hostAdmin", out JsonElement host) && host.ValueKind == JsonValueKind.True);
+                root.TryGetProperty("hostAdmin", out JsonElement host) && host.ValueKind == JsonValueKind.True,
+                null,
+                root.TryGetProperty("guest", out JsonElement guest) && guest.ValueKind == JsonValueKind.True,
+                null,
+                root.TryGetProperty("impBy", out JsonElement impBy) &&
+                    impBy.ValueKind == JsonValueKind.Number && impBy.TryGetInt32(out int impId)
+                    ? impId : null,
+                root.TryGetProperty("impEmail", out JsonElement impEmail) &&
+                    impEmail.ValueKind == JsonValueKind.String ? impEmail.GetString() : null);
         }
         catch (Exception ex) when (ex is FormatException or JsonException or KeyNotFoundException)
         {

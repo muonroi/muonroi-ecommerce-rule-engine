@@ -21,6 +21,11 @@ public sealed class Shop
     /// <summary>false = tenant suspended by host admin: its users cannot log
     /// in or use existing sessions (host admin is never blocked).</summary>
     public bool IsActive { get; set; } = true;
+    /// <summary>true = ephemeral per-visitor demo workspace (guest session):
+    /// seeded on creation, auto-deleted after DemoExpiresAt (TTL cleanup job).</summary>
+    public bool IsDemoSession { get; set; }
+    public DateTime? DemoExpiresAt { get; set; }
+    public DateTime? DemoLastSeenAt { get; set; }
 }
 
 /// <summary>
@@ -202,6 +207,62 @@ public sealed class AppUser
     /// <summary>Explicit permission list as JSON array; null = role default
     /// (see Permissions.For). tenants.manage is filtered for non-host.</summary>
     public string? PermissionsJson { get; set; }
+    /// <summary>true = one-tap guest account owning an ephemeral demo tenant.</summary>
+    public bool IsGuest { get; set; }
+    /// <summary>Org unit (phòng ban/nhóm) inside the tenant; its permission
+    /// grants (plus ancestors') are unioned into the effective permissions.</summary>
+    public int? OrgUnitId { get; set; }
+    public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+}
+
+/// <summary>Org unit tree node inside one tenant. PermissionsJson is a JSON
+/// array of permission keys granted to members of this unit and (by
+/// inheritance) all descendant units.</summary>
+public sealed class OrgUnit
+{
+    public int Id { get; set; }
+    public string TenantId { get; set; } = "default";
+    public string Name { get; set; } = string.Empty;
+    public int? ParentId { get; set; }
+    public string? PermissionsJson { get; set; }
+    public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+}
+
+/// <summary>One subscription per tenant (billing). Plan mirrors Shop.Edition
+/// (Free|Pro|Enterprise); Provider is "simulated" until a real Stripe adapter
+/// lands behind Muonroi.Billing.Abstractions.IBillingProvider.</summary>
+public sealed class Subscription
+{
+    public int Id { get; set; }
+    public string TenantId { get; set; } = "default";
+    public string Plan { get; set; } = "Free";
+    /// <summary>active | trialing | past-due | cancelled</summary>
+    public string Status { get; set; } = "active";
+    public string Provider { get; set; } = "simulated";
+    public string? ProviderCustomerId { get; set; }
+    public string? ProviderSubscriptionId { get; set; }
+    public DateTime CurrentPeriodStart { get; set; } = DateTime.UtcNow;
+    public DateTime CurrentPeriodEnd { get; set; } = DateTime.UtcNow.AddMonths(1);
+    public bool CancelAtPeriodEnd { get; set; }
+    public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+    public DateTime UpdatedAt { get; set; } = DateTime.UtcNow;
+}
+
+/// <summary>Simulated (or future Stripe) invoice. Amount in USD; simulated
+/// invoices are clearly labelled and never charge a real card.</summary>
+public sealed class BillingInvoice
+{
+    public int Id { get; set; }
+    public string TenantId { get; set; } = "default";
+    public string Plan { get; set; } = "Free";
+    public decimal Amount { get; set; }
+    public string Currency { get; set; } = "USD";
+    /// <summary>paid | open | void</summary>
+    public string Status { get; set; } = "paid";
+    public string Provider { get; set; } = "simulated";
+    public string? ProviderRef { get; set; }
+    public DateTime PeriodStart { get; set; }
+    public DateTime PeriodEnd { get; set; }
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
 }
 
@@ -270,6 +331,9 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
     public DbSet<AuditLog> AuditLogs => Set<AuditLog>();
     public DbSet<GeneratedPdfFile> GeneratedPdfFiles => Set<GeneratedPdfFile>();
     public DbSet<TenantCredential> TenantCredentials => Set<TenantCredential>();
+    public DbSet<OrgUnit> OrgUnits => Set<OrgUnit>();
+    public DbSet<Subscription> Subscriptions => Set<Subscription>();
+    public DbSet<BillingInvoice> BillingInvoices => Set<BillingInvoice>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -293,5 +357,8 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
         modelBuilder.Entity<GeneratedPdfFile>().HasIndex(f => new { f.TenantId, f.CreatedAt });
         modelBuilder.Entity<TenantCredential>().HasIndex(c => new { c.TenantId, c.Name }).IsUnique();
         modelBuilder.Entity<TenantCredential>().HasIndex(c => new { c.TenantId, c.Type });
+        modelBuilder.Entity<OrgUnit>().HasIndex(o => new { o.TenantId, o.ParentId });
+        modelBuilder.Entity<Subscription>().HasIndex(s => s.TenantId).IsUnique();
+        modelBuilder.Entity<BillingInvoice>().HasIndex(i => new { i.TenantId, i.CreatedAt });
     }
 }

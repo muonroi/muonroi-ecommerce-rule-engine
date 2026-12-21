@@ -1,7 +1,7 @@
 /* Muonroi Studio — Templates, save/publish, My Workflows.
    Split from the former wwwroot/studio.js; user-facing strings stay Vietnamese. */
 import { S } from './state.js';
-import { client, handleApiKeyError } from './api.js';
+import { client, handleApiKeyError, currentTenantId } from './api.js';
 import { fitToView, refreshWorkflow } from './workflow-editor.js';
 import { icon } from './icons.js';
 import { switchTab } from './main.js';
@@ -46,7 +46,7 @@ export async function loadSavedWorkflows() {
 export async function saveWorkflow(status) {
   try {
     const saved = await client().workflows.save({
-      tenantId:'default', name: $('wfName').value.trim() || 'Quy trình của tôi',
+      tenantId: currentTenantId(), name: $('wfName').value.trim() || 'Quy trình của tôi',
       description: S.currentDescription || null, status, graph: S.graph});
     S.lastSavedWorkflow = saved;
     toast(status === 'published'

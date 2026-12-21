@@ -6,7 +6,7 @@
    sao chép — không lưu vào đâu cả. Nhật ký quản trị (audit) ở cuối trang.
    Mọi thao tác qua client().admin.* của SDK; máy chủ kiểm tra quyền lại,
    lỗi 403 hiển thị tiếng Việt thân thiện. */
-import { client, loadUiOptions } from './api.js';
+import { api, client, loadUiOptions, setAuthSession } from './api.js';
 import { icon } from './icons.js';
 import { $, esc, toast } from './util.js';
 import { editionOptions, permissionOptions } from './workflow-utils.js';
@@ -18,6 +18,7 @@ let users = [];
 let auditEntries = null;
 let auditError = null;
 let tempSecret = null; // {title, account, password} — shown once, memory only
+let orgUnits = []; // flat list for selected tenant
 
 const tenantIdOf = t => t?.tenantId ?? t?.id ?? t?.slug ?? '';
 const userIdOf = u => u?.id ?? u?.userId ?? '';
@@ -102,13 +103,17 @@ function tenantsHtml() {
   const rows = tenants.length ? tenants.map(t => {
     const id = tenantIdOf(t), active = isActiveOf(t);
     return `<tr>
-      <td><strong>${esc(t.shopName || t.name || id)}</strong><br/><code>${esc(id)}</code></td>
+      <td><strong>${esc(t.shopName || t.name || id)}</strong>
+        ${t.isDemoSession ? '<span class="edition-badge">Phiên dùng thử</span>' : ''}
+        <br/><code>${esc(id)}</code></td>
       <td>${editionSelect(t.edition || 'Free', `data-action="tenant-edition" data-tenant-id="${esc(id)}" aria-label="Gói của shop ${esc(id)}"`)}</td>
       <td>${esc(t.subscriptionStatus || '—')}</td>
       <td>${statusBadge(active)}</td>
       <td>${esc(t.userCount ?? '—')}</td>
       <td><div class="admin-actions">
         <button class="btn small secondary" type="button" data-action="select-tenant" data-tenant-id="${esc(id)}">Xem người dùng</button>
+        <button class="btn small secondary" type="button" data-action="impersonate" data-tenant-id="${esc(id)}"
+          title="Đăng nhập với tư cách quản trị shop này (có banner + nhật ký kiểm toán)">Đăng nhập thay mặt</button>
         ${active
           ? `<button class="btn small secondary" type="button" data-action="suspend-tenant" data-tenant-id="${esc(id)}">Tạm khoá shop</button>`
           : `<button class="btn small primary" type="button" data-action="activate-tenant" data-tenant-id="${esc(id)}">Mở lại shop</button>`}
@@ -177,7 +182,13 @@ function usersHtml() {
         ${u.isHostAdmin ? ' <span class="edition-badge">Host</span>' : ''}${self ? ' <span class="muted">(bạn)</span>' : ''}
         <br/><span class="muted">${esc(u.email || '')}</span></td>
       <td>${u.isHostAdmin ? esc(u.role || 'Admin')
-        : roleSelect(u.role || 'User', `data-action="user-role" data-user-id="${esc(id)}" aria-label="Vai trò của ${esc(u.email || '')}"`)}</td>
+        : roleSelect(u.role || 'User', `data-action="user-role" data-user-id="${esc(id)}" aria-label="Vai trò của ${esc(u.email || '')}"`)}
+        ${u.isHostAdmin ? '' : `<br/><label class="muted">Phòng ban
+          <select class="inline-select" data-action="user-org" data-user-id="${esc(id)}"
+            aria-label="Phòng ban của ${esc(u.email || '')}">
+            <option value="">— Chưa gán —</option>
+            ${orgUnits.map(o => `<option value="${esc(o.id)}" ${String(u.orgUnitId ?? '') === String(o.id) ? 'selected' : ''}>${esc(o.name)}</option>`).join('')}
+          </select></label>`}</td>
       <td>${statusBadge(active)}</td>
       <td>${permissionEditorHtml(u)}</td>
       <td>${esc(u.createdAt ? new Date(u.createdAt).toLocaleDateString('vi-VN') : '')}</td>
@@ -211,7 +222,11 @@ const AUDIT_ACTION_LABELS = {
   'tenant.create': 'Tạo shop', 'tenant.update': 'Cập nhật shop', 'tenant.suspend': 'Tạm khoá shop',
   'tenant.activate': 'Mở lại shop', 'user.create': 'Tạo người dùng', 'user.update': 'Cập nhật người dùng',
   'user.suspend': 'Tạm khoá người dùng', 'user.activate': 'Mở lại người dùng',
-  'user.reset-password': 'Đặt lại mật khẩu'
+  'user.reset-password': 'Đặt lại mật khẩu',
+  'impersonation.start': 'Bắt đầu đăng nhập thay mặt', 'impersonation.stop': 'Kết thúc đăng nhập thay mặt',
+  'orgunit.create': 'Tạo phòng ban', 'orgunit.update': 'Cập nhật phòng ban', 'orgunit.delete': 'Xoá phòng ban',
+  'billing.checkout.simulated': 'Đổi gói (giả lập)', 'billing.cancel': 'Huỷ gia hạn (giả lập)',
+  'demo.reset': 'Đặt lại dữ liệu demo'
 };
 function auditHtml() {
   let inner;
@@ -236,12 +251,52 @@ function auditHtml() {
     <button class="btn small secondary" type="button" data-action="refresh-audit">${icon('refresh', 14)} Tải lại nhật ký</button></div>${inner}`;
 }
 
+function orgTreeHtml(units, parentId = null, depth = 0) {
+  return units.filter(u => (u.parentId ?? null) === parentId).map(u => `
+    <li style="margin-left:${depth * 18}px">
+      <strong>${esc(u.name)}</strong>
+      <span class="muted">· ${esc(u.memberCount ?? 0)} thành viên${
+        (u.permissions || []).length
+          ? ` · quyền cấp cho nhóm (kế thừa xuống nhóm con): ${esc(u.permissions.join(', '))}`
+          : ' · chưa cấp quyền riêng'}</span>
+      <button class="btn small secondary" type="button" data-action="delete-org" data-org-id="${esc(u.id)}">Xoá</button>
+      ${orgTreeHtml(units, u.id, depth + 1) ? `<ul class="org-tree">${orgTreeHtml(units, u.id, depth + 1)}</ul>` : ''}
+    </li>`).join('');
+}
+function orgUnitsHtml() {
+  const catalog = permissionsCatalog().filter(p => p.key !== 'tenants.manage');
+  return `<div class="admin-section-head"><h3>Phòng ban / nhóm (org units)</h3></div>
+    <p class="muted">Cây phòng ban trong shop. Quyền cấp cho một phòng ban được
+      <strong>kế thừa xuống các nhóm con</strong> và cộng thêm vào quyền theo vai trò của thành viên.
+      Gán người dùng vào phòng ban ở cột Vai trò trong bảng người dùng phía trên.</p>
+    ${orgUnits.length
+      ? `<ul class="org-tree">${orgTreeHtml(orgUnits)}</ul>`
+      : '<p class="muted">Chưa có phòng ban nào. Tạo phòng ban đầu tiên bằng form bên dưới.</p>'}
+    <form id="adminCreateOrgForm" class="admin-form" autocomplete="off">
+      <h4>Tạo phòng ban / nhóm</h4>
+      <div class="admin-form-grid">
+        <div class="field"><label for="newOrgName">Tên phòng ban</label>
+          <input id="newOrgName" name="name" required placeholder="vd Kinh doanh"/></div>
+        <div class="field"><label for="newOrgParent">Thuộc phòng ban cha</label>
+          <select id="newOrgParent" name="parentId">
+            <option value="">— Cấp cao nhất —</option>
+            ${orgUnits.map(o => `<option value="${esc(o.id)}">${esc(o.name)}</option>`).join('')}
+          </select></div>
+      </div>
+      <div class="perm-list">${catalog.map(p => `
+        <label class="perm-item"><input type="checkbox" name="orgPerm" value="${esc(p.key)}"/>
+          <span>${esc(p.label)} <code>${esc(p.key)}</code></span></label>`).join('')}</div>
+      <button class="btn primary" type="submit">${icon('plus', 15)} Tạo phòng ban</button>
+    </form>`;
+}
+
 function render() {
   const body = $('adminBody');
   if (!body || !ctx) return;
   body.innerHTML = tempSecretHtml()
     + (ctx.currentUser.isHostAdmin ? tenantsHtml() : '')
     + usersHtml()
+    + orgUnitsHtml()
     + auditHtml();
   if (tempSecret) body.querySelector('.temp-password')?.scrollIntoView({behavior: 'smooth', block: 'center'});
 }
@@ -284,6 +339,10 @@ async function reload(tenantId) {
   users = selectedTenantId || !ctx.currentUser.isHostAdmin
     ? unwrapList(await sdk.admin.users(selectedTenantId || undefined), ['users', 'items'])
     : [];
+  try {
+    const org = await api(`/api/admin/org-units?tenantId=${encodeURIComponent(selectedTenantId || '')}`);
+    orgUnits = org.units || [];
+  } catch { orgUnits = []; }
   await loadAudit();
   if (body) render();
 }
@@ -338,7 +397,7 @@ function wireAdmin(body) {
 
   body.addEventListener('submit', async event => {
     const form = event.target;
-    if (form.id !== 'adminCreateTenantForm' && form.id !== 'adminCreateUserForm') return;
+    if (!['adminCreateTenantForm', 'adminCreateUserForm', 'adminCreateOrgForm'].includes(form.id)) return;
     event.preventDefault();
     const data = Object.fromEntries(new FormData(form).entries());
     const submit = form.querySelector('[type="submit"]');
@@ -354,6 +413,15 @@ function wireAdmin(body) {
           account: data.adminEmail.trim(), password} : null;
         if (!password) toast('Đã tạo shop. Máy chủ không trả mật khẩu tạm — quản trị shop hãy dùng “Quên mật khẩu” hoặc bạn đặt lại mật khẩu ở bảng người dùng.', 8000);
       }, 'Đã tạo shop mới.');
+    } else if (form.id === 'adminCreateOrgForm') {
+      const permissions = [...form.querySelectorAll('[name="orgPerm"]:checked')].map(x => x.value);
+      await runAction(submit, () => api('/api/admin/org-units', {
+        method: 'POST',
+        body: JSON.stringify({
+          name: data.name.trim(),
+          parentId: data.parentId ? Number(data.parentId) : null,
+          permissions, tenantId: selectedTenantId || undefined})}),
+        'Đã tạo phòng ban.');
     } else {
       await runAction(submit, async () => {
         const result = await client().admin.createUser({
@@ -379,6 +447,11 @@ function wireAdmin(body) {
       const tenant = findTenant(tenantId);
       await runAction(el, () => client().admin.updateTenant(tenantId, {edition: el.value}),
         `Đã đổi gói của shop “${tenant?.shopName || tenantId}” sang ${el.value}.`);
+    } else if (action === 'user-org') {
+      const user = findUser(userId);
+      await runAction(el, () => client().admin.updateUser((user ? userIdOf(user) : userId),
+        {orgUnitId: el.value ? Number(el.value) : null}),
+        el.value ? 'Đã gán người dùng vào phòng ban.' : 'Đã bỏ gán phòng ban.');
     } else if (action === 'user-role') {
       const user = findUser(userId);
       await runAction(el, () => client().admin.updateUser((user ? userIdOf(user) : userId), {role: el.value}),
@@ -451,6 +524,26 @@ function wireAdmin(body) {
         await runAction(el, () => client().admin.updateUser((user ? userIdOf(user) : userId), {permissions: null}),
           'Đã đưa quyền về mặc định theo vai trò.');
         break;
+      case 'impersonate': {
+        if (!confirm(`Đăng nhập với tư cách quản trị shop “${tenant?.shopName || tenantId}”?\n` +
+          'Bạn sẽ thấy banner rõ ràng, có nút thoát, và mọi thao tác đều ghi nhật ký kiểm toán.')) return;
+        el.disabled = true;
+        try {
+          const session = await api('/api/admin/impersonate', {
+            method: 'POST', body: JSON.stringify({tenantId})});
+          setAuthSession(session.token, session.user);
+          toast('Đang đăng nhập thay mặt quản trị shop. Bấm “Thoát đăng nhập thay mặt” trên banner để quay lại host.', 8000);
+          location.reload();
+        } catch (e) { toast(errorText(e), 7000); el.disabled = false; }
+        break;
+      }
+      case 'delete-org': {
+        if (!confirm('Xoá phòng ban này? Nhóm con chuyển lên cấp cha, thành viên bỏ gán (không xoá người dùng).')) return;
+        await runAction(el, () => api(
+          `/api/admin/org-units/${el.dataset.orgId}?tenantId=${encodeURIComponent(selectedTenantId || '')}`,
+          {method: 'DELETE'}), 'Đã xoá phòng ban.');
+        break;
+      }
       case 'refresh-audit':
         await loadAudit();
         render();

@@ -1,7 +1,7 @@
 /* Muonroi Studio — Data tab: dynamic CRUD records + rule trace.
    Split from the former wwwroot/studio.js; user-facing strings stay Vietnamese. */
 import { S } from './state.js';
-import { api } from './api.js';
+import { api, currentTenantId } from './api.js';
 import { fieldHtml, optionLabel } from './workflow-utils.js';
 import { icon } from './icons.js';
 import { loadOutbox } from './runs-logs.js';
@@ -19,7 +19,7 @@ export async function loadSchemas() {
 export async function loadData() {
   const schema = S.schemas.find(s => s.entity === S.currentEntity);
   if (!schema) return;
-  const records = await api(`/api/dynamic/${S.currentEntity}?tenantId=default`);
+  const records = await api(`/api/dynamic/${S.currentEntity}?tenantId=${currentTenantId()}`);
   $('dataTable').innerHTML = records.length ? `<div class="table-wrap"><table><tr>${schema.fields.map(f => `<th>${esc(f.label)}</th>`).join('')}<th></th></tr>
     ${records.map(r => `<tr>${schema.fields.map(f => `<td>${esc(r.data[f.name] ?? '')}</td>`).join('')}
       <td style="white-space:nowrap">
@@ -37,7 +37,7 @@ export async function loadData() {
     b.addEventListener('click', async () => {
       if (!confirm('Xoá bản ghi này? Quy tắc đã xuất bản (nếu có) sẽ chạy trước khi xoá.')) return;
       try {
-        const result = await api(`/api/dynamic/${S.currentEntity}/${b.dataset.delRecord}?tenantId=default`, {method:'DELETE'});
+        const result = await api(`/api/dynamic/${S.currentEntity}/${b.dataset.delRecord}?tenantId=${currentTenantId()}`, {method:'DELETE'});
         showDataTrace(result, 'Đã xoá bản ghi.');
         loadData();
       } catch (e) { showDataError(e); }
@@ -87,9 +87,9 @@ export async function saveDataRecord() {
   const data = readDataForm();
   try {
     const result = S.editingRecordId
-      ? await api(`/api/dynamic/${S.currentEntity}/${S.editingRecordId}?tenantId=default`,
+      ? await api(`/api/dynamic/${S.currentEntity}/${S.editingRecordId}?tenantId=${currentTenantId()}`,
           {method:'PUT', body: JSON.stringify(data)})
-      : await api(`/api/dynamic/${S.currentEntity}?tenantId=default`,
+      : await api(`/api/dynamic/${S.currentEntity}?tenantId=${currentTenantId()}`,
           {method:'POST', body: JSON.stringify(data)});
     showDataTrace(result, S.editingRecordId ? 'Đã cập nhật bản ghi.' : 'Đã tạo bản ghi mới.');
     toast('Đã lưu dữ liệu.');

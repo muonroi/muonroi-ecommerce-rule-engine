@@ -1,6 +1,6 @@
 /* Muonroi Studio — Run history, system log viewer, outbox.
    Split from the former wwwroot/studio.js; user-facing strings stay Vietnamese. */
-import { api, client } from './api.js';
+import { api, client, currentTenantId } from './api.js';
 import { icon } from './icons.js';
 import { $, esc } from './util.js';
 
@@ -11,7 +11,7 @@ export const RUN_STATUS_LABELS = {success:['ok','Thành công'], failed:['error'
   partial:['partial','Xong nhưng có lỗi']};
 export async function loadRuns(selectRunId) {
   try {
-    const runs = await client().runs.list({tenantId: 'default', take: 50});
+    const runs = await client().runs.list({tenantId: currentTenantId(), take: 50});
     $('runsList').innerHTML = runs.length
       ? `<div class="table-wrap"><table><tr><th>Thời gian</th><th>Workflow</th><th>Kích hoạt</th><th>Kết quả</th><th>Thời lượng</th></tr>
         ${runs.map(r => {
@@ -89,7 +89,7 @@ export async function loadLogs() {
 /* ───────────────────────── Outbox ───────────────────────── */
 export async function loadOutbox() {
   try {
-    const items = await api('/api/studio/outbox?tenantId=default&take=50');
+    const items = await api(`/api/studio/outbox?tenantId=${currentTenantId()}&take=50`);
     $('outboxList').innerHTML = items.length
       ? `<div class="table-wrap"><table><tr><th>Thời gian</th><th>Loại</th><th>Người nhận</th><th>Nội dung</th></tr>
          ${items.map(o => `<tr><td>${esc(new Date(o.createdAt).toLocaleString('vi-VN'))}</td>

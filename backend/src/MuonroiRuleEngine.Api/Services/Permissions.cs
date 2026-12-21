@@ -20,12 +20,24 @@ public static class Permissions
     public const string CredentialsManage = "credentials.manage";
     public const string TenantsManage = "tenants.manage";
     public const string DashboardView = "dashboard.view";
+    public const string BillingManage = "billing.manage";
 
     public const string RoleAdmin = "Admin";
     public const string RoleUser = "User";
 
-    /// <summary>SaaS editions a tenant can be on (host-assigned, no billing yet).</summary>
-    public static readonly string[] Editions = ["Free", "Licensed", "Enterprise"];
+    /// <summary>SaaS plans/editions a tenant can subscribe to (billing).
+    /// "Licensed" is the pre-billing legacy name and normalizes to Pro.</summary>
+    public static readonly string[] Editions = ["Free", "Pro", "Enterprise"];
+
+    /// <summary>Canonical plan name, or null when unknown. Licensed -&gt; Pro.</summary>
+    public static string? NormalizeEdition(string? edition)
+    {
+        if (string.IsNullOrWhiteSpace(edition)) return null;
+        string e = edition.Trim();
+        if (e.Equals("Licensed", StringComparison.OrdinalIgnoreCase)) return "Pro";
+        return Editions.FirstOrDefault(
+            x => x.Equals(e, StringComparison.OrdinalIgnoreCase));
+    }
 
     /// <summary>Permission catalog with Vietnamese labels for admin UI / options API.
     /// tenants.manage is host-only and never grantable to tenant users.</summary>
@@ -38,6 +50,7 @@ public static class Permissions
         (SettingsManage, "Cài đặt hệ thống"),
         (CredentialsManage, "Quản lý khoá kết nối (API/SMTP/Slack)"),
         (DashboardView, "Xem tổng quan"),
+        (BillingManage, "Gói & thanh toán"),
         (TenantsManage, "Quản lý tenant (chỉ host)")
     ];
 
@@ -47,7 +60,7 @@ public static class Permissions
     private static readonly string[] TenantAdminPermissions =
     [
         WorkflowsManage, PdfManage, CampaignsManage, UsersManage,
-        SettingsManage, CredentialsManage, DashboardView
+        SettingsManage, CredentialsManage, DashboardView, BillingManage
     ];
 
     private static readonly string[] TenantUserPermissions =
@@ -72,6 +85,22 @@ public static class Permissions
                             explicitList.Contains(k, StringComparer.OrdinalIgnoreCase))
                 .ToArray();
         return role == RoleAdmin ? TenantAdminPermissions : TenantUserPermissions;
+    }
+
+    /// <summary>Effective permissions including org-unit grants: base
+    /// (role/explicit) union org grants (unit + ancestors). Org grants can
+    /// never add tenants.manage; host admin already has everything.</summary>
+    public static string[] For(string role, bool isHostAdmin,
+        IReadOnlyCollection<string>? explicitList,
+        IReadOnlyCollection<string>? orgGrants)
+    {
+        string[] basePerms = For(role, isHostAdmin, explicitList);
+        if (isHostAdmin || orgGrants is null || orgGrants.Count == 0) return basePerms;
+        return Catalog.Select(c => c.Key)
+            .Where(k => k != TenantsManage &&
+                (basePerms.Contains(k, StringComparer.OrdinalIgnoreCase) ||
+                 orgGrants.Contains(k, StringComparer.OrdinalIgnoreCase)))
+            .ToArray();
     }
 
     /// <summary>Parse AppUser.PermissionsJson; null/invalid JSON = role default.</summary>

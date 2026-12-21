@@ -22,7 +22,7 @@ public sealed class UiContractController(
     UiContractService contract,
     UiActivationTokenService activation,
     UserAuthService auth,
-    AppDbContext db) : ControllerBase
+    AppDbContext db, TenantScope tenantScope) : ControllerBase
 {
     /// <summary>Shared node/graph/error contract, generated from NodeCatalog.
     /// ETag + Cache-Control: private, max-age=60; If-None-Match -> 304.</summary>
@@ -93,7 +93,9 @@ public sealed class UiContractController(
     public async Task<IActionResult> Options(
         [FromQuery] string tenantId = "default", CancellationToken ct = default)
     {
-        tenantId = string.IsNullOrWhiteSpace(tenantId) ? "default" : tenantId.Trim();
+        TenantScope.Result scope = await tenantScope.ResolveAsync(db, HttpContext, tenantId, ct);
+        if (!scope.Ok) return scope.Error!;
+        tenantId = scope.TenantId!;
         var tableRecords = await db.DecisionTables.AsNoTracking()
             .Where(t => t.TenantId == tenantId || t.TenantId == "default")
             .OrderBy(t => t.TableId).ToListAsync(ct);

@@ -2,7 +2,7 @@
    Phiên đăng nhập: token lưu sessionStorage (mất khi đóng tab) + cookie
    HttpOnly do máy chủ đặt. Chưa đăng nhập vẫn xem/chạy thử được; lưu,
    xuất bản, chạy thật và kích hoạt giao diện cần đăng nhập (hoặc ApiKey). */
-import { client, loadUiActivation, setAuthSession } from './api.js';
+import { api, client, loadUiActivation, setAuthSession } from './api.js';
 import { $, toast } from './util.js';
 
 export const DEMO_EMAIL = 'demo@muonroi.com';
@@ -18,8 +18,58 @@ let currentUser = null;
 
 export function getCurrentUser() { return currentUser; }
 
+function renderSessionBanner() {
+  const banner = $('sessionBanner');
+  if (!banner) return;
+  if (currentUser?.impersonatedBy) {
+    banner.hidden = false;
+    banner.className = 'session-banner impersonation';
+    banner.innerHTML =
+      `<span><strong>Đang đăng nhập thay mặt</strong> ${esc(currentUser.displayName || currentUser.email)}` +
+      ` (shop ${esc(currentUser.tenantId)}) — host ${esc(currentUser.impersonatedBy.email || '')} ` +
+      `đang xem/thao tác như quản trị shop này. Mọi thao tác đều được ghi nhật ký kiểm toán.</span>` +
+      `<button id="stopImpersonateBtn" class="btn small primary" type="button">Thoát đăng nhập thay mặt</button>`;
+    $('stopImpersonateBtn').addEventListener('click', stopImpersonation);
+    return;
+  }
+  if (currentUser?.isGuest || currentUser?.isDemoSession) {
+    const expires = currentUser.demoExpiresAt
+      ? new Date(currentUser.demoExpiresAt) : null;
+    const mins = expires
+      ? Math.max(0, Math.round((expires - Date.now()) / 60000)) : null;
+    banner.hidden = false;
+    banner.className = 'session-banner demo';
+    banner.innerHTML =
+      `<span><strong>Phiên dùng thử — shop riêng của bạn</strong> (${esc(currentUser.tenantId)}). ` +
+      `Dữ liệu tự xoá sau ${mins != null ? `khoảng ${mins} phút không hoạt động` : '2 giờ không hoạt động'}; ` +
+      `khách khác không thấy dữ liệu của bạn. Muốn giữ lâu dài hãy đăng ký tài khoản thật.</span>`;
+    return;
+  }
+  banner.hidden = true;
+  banner.innerHTML = '';
+}
+
+async function stopImpersonation() {
+  try {
+    const session = await api('/api/admin/impersonate/stop', {method: 'POST', body: '{}'});
+    setAuthSession(session.token, session.user);
+    toast('Đã thoát đăng nhập thay mặt, quay lại tài khoản host.');
+    location.reload();
+  } catch (e) { toast(e.message || 'Chưa thoát được phiên thay mặt.', 7000); }
+}
+
+export async function startGuestSession() {
+  const session = await api('/api/auth/guest', {method: 'POST', body: '{}'});
+  setAuthSession(session.token, session.user);
+  currentUser = session.user;
+  renderAuthState();
+  toast('Đã tạo shop dùng thử riêng cho bạn — dữ liệu tự xoá sau 2 giờ không hoạt động.', 8000);
+  location.reload();
+}
+
 function renderAuthState() {
   window.dispatchEvent(new CustomEvent('muonroi-auth', {detail: {user: currentUser}}));
+  renderSessionBanner();
   const area = $('authArea');
   if (!area) return;
   if (currentUser) {
@@ -31,9 +81,14 @@ function renderAuthState() {
     $('logoutBtn').addEventListener('click', logout);
   } else {
     area.innerHTML =
-      `<span class="badge">Chưa đăng nhập</span>` +
-      `<button id="loginBtn" class="btn small" type="button">Đăng nhập</button>`;
+      `<button class="btn small primary" type="button" data-guest-login>Dùng thử ngay</button>` +
+      `<button id="loginBtn" class="btn small secondary" type="button">Đăng nhập</button>`;
     $('loginBtn').addEventListener('click', () => openAuthModal('login'));
+    area.querySelector('[data-guest-login]').addEventListener('click', async (e) => {
+      e.target.disabled = true;
+      try { await startGuestSession(); }
+      catch (err) { toast(err.message || 'Chưa tạo được phiên dùng thử.', 7000); e.target.disabled = false; }
+    });
   }
 }
 
@@ -66,7 +121,7 @@ async function submitAuth(email, password, displayName) {
   renderAuthState();
   closeAuthModal();
   toast(`Đăng nhập thành công. Xin chào ${currentUser.displayName || currentUser.email}!`);
-  await loadUiActivation();
+  location.reload();
 }
 
 async function logout() {
@@ -75,8 +130,8 @@ async function logout() {
   currentUser = null;
   window.__muonroiActivation = undefined;
   renderAuthState();
-  toast('Đã đăng xuất. Bạn vẫn xem và chạy thử được; hãy đăng nhập lại khi cần lưu/xuất bản.');
-  await loadUiActivation();
+  toast('Đã đăng xuất.');
+  location.reload();
 }
 
 export async function initAuth() {
@@ -95,6 +150,11 @@ export async function initAuth() {
     catch (e) { $('authError').textContent = e.message; }
   };
   $('authDemo').addEventListener('click', () => quickLogin(DEMO_EMAIL, DEMO_PASSWORD));
+  $('authGuest')?.addEventListener('click', async () => {
+    $('authError').textContent = '';
+    try { await startGuestSession(); }
+    catch (e) { $('authError').textContent = e.message || 'Chưa tạo được phiên dùng thử.'; }
+  });
   $('authHost')?.addEventListener('click', () => quickLogin(HOST_EMAIL, HOST_PASSWORD));
   $('authForm').addEventListener('submit', async (event) => {
     event.preventDefault();

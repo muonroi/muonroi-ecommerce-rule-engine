@@ -36,6 +36,13 @@
     <PackageReference Include="Muonroi.Secrets" Version="3.0.0" />
     <PackageReference Include="Muonroi.Auth" Version="3.0.0" />
     <PackageReference Include="Muonroi.Tenancy.Core" Version="3.0.0" />
+    <!-- Billing/Quota seams (record-only provider + usage aggregator + quota
+         presets/tracker) and BackgroundJobs (Quartz in-memory provider drives
+         the demo-session TTL cleanup recurring job). -->
+    <PackageReference Include="Muonroi.Billing.Abstractions" Version="3.0.0" />
+    <PackageReference Include="Muonroi.Quota.Abstractions" Version="3.0.0" />
+    <PackageReference Include="Muonroi.BackgroundJobs.Abstractions" Version="3.0.0" />
+    <PackageReference Include="Muonroi.BackgroundJobs.Quartz" Version="3.0.0" />
   </ItemGroup>
   <!-- Muonroi.RuleEngine.DecisionTable.Web 3.0.0 declares a static web asset
        (css/decision-table-editor.css) that is missing from the nupkg; without

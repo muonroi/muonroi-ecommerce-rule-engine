@@ -7,13 +7,14 @@ using Muonroi.RuleEngine.DecisionTable.Validators;
 using Muonroi.RuleEngine.Abstractions;
 using MuonroiRuleEngine.Api.Data;
 using MuonroiRuleEngine.Api.Domain;
+using MuonroiRuleEngine.Api.Services;
 
 namespace MuonroiRuleEngine.Api.Controllers;
 
 /// <summary>Dynamic promotion rules, decision tables and execution history (admin/audit).</summary>
 [ApiController]
 [Route("api")]
-public sealed class AdminController(AppDbContext db) : ControllerBase
+public sealed class AdminController(AppDbContext db, TenantScope tenantScope) : ControllerBase
 {
 
     /// <summary>Catalog of compiled + source-generated rules.</summary>
@@ -31,8 +32,11 @@ public sealed class AdminController(AppDbContext db) : ControllerBase
         [FromQuery] int page = 1, [FromQuery] int pageSize = 20, CancellationToken ct = default)
     {
         pageSize = Math.Clamp(pageSize, 1, 100);
-        var query = db.Executions.AsNoTracking().OrderByDescending(e => e.CreatedAt).AsQueryable();
-        if (!string.IsNullOrEmpty(tenantId)) query = query.Where(e => e.TenantId == tenantId);
+        TenantScope.Result scope = await tenantScope.ResolveAsync(
+            db, HttpContext, tenantId ?? "default", ct);
+        if (!scope.Ok) return scope.Error!;
+        var query = db.Executions.AsNoTracking().OrderByDescending(e => e.CreatedAt)
+            .Where(e => e.TenantId == scope.TenantId).AsQueryable();
         if (!string.IsNullOrEmpty(customerId)) query = query.Where(e => e.CustomerId == customerId);
         int total = await query.CountAsync(ct);
         var items = await query.Skip((page - 1) * pageSize).Take(pageSize)
@@ -45,8 +49,10 @@ public sealed class AdminController(AppDbContext db) : ControllerBase
     public async Task<IActionResult> Execution(Guid id, CancellationToken ct)
     {
         ExecutionRecord? e = await db.Executions.AsNoTracking().FirstOrDefaultAsync(x => x.Id == id, ct);
-        return e is null ? NotFound(new { error = "Execution not found." })
-            : Ok(new
+        if (e is null) return NotFound(new { error = "Execution not found." });
+        IActionResult? rowError = await tenantScope.CheckRowAsync(db, HttpContext, e.TenantId, ct);
+        if (rowError is not null) return rowError;
+        return Ok(new
             {
                 e.Id, e.Kind, e.TenantId, e.CustomerId, e.Decision, e.GrandTotal, e.CreatedAt,
                 Request = JsonDocument.Parse(e.RequestJson).RootElement,
@@ -61,19 +67,27 @@ public sealed class AdminController(AppDbContext db) : ControllerBase
         DateTimeOffset? StartsAt, DateTimeOffset? EndsAt, bool IsActive = true);
 
     [HttpGet("rule-definitions")]
-    public async Task<IActionResult> Promotions([FromQuery] string tenantId = "default", CancellationToken ct = default) =>
-        Ok(await db.Promotions.AsNoTracking()
-            .Where(p => p.TenantId == tenantId)
+    public async Task<IActionResult> Promotions([FromQuery] string tenantId = "default", CancellationToken ct = default)
+    {
+        TenantScope.Result scope = await tenantScope.ResolveAsync(db, HttpContext, tenantId, ct);
+        if (!scope.Ok) return scope.Error!;
+        return Ok(await db.Promotions.AsNoTracking()
+            .Where(p => p.TenantId == scope.TenantId)
             .GroupBy(p => p.Code)
             .Select(g => g.OrderByDescending(p => p.Version).First())
             .OrderBy(p => p.Code).ToListAsync(ct));
+    }
 
     [HttpGet("rule-definitions/{code}/versions")]
     public async Task<IActionResult> PromotionVersions(
-        string code, [FromQuery] string tenantId = "default", CancellationToken ct = default) =>
-        Ok(await db.Promotions.AsNoTracking()
-            .Where(p => p.TenantId == tenantId && p.Code == code.ToUpperInvariant())
+        string code, [FromQuery] string tenantId = "default", CancellationToken ct = default)
+    {
+        TenantScope.Result scope = await tenantScope.ResolveAsync(db, HttpContext, tenantId, ct);
+        if (!scope.Ok) return scope.Error!;
+        return Ok(await db.Promotions.AsNoTracking()
+            .Where(p => p.TenantId == scope.TenantId && p.Code == code.ToUpperInvariant())
             .OrderByDescending(p => p.Version).ToListAsync(ct));
+    }
 
     /// <summary>Create a promotion, or a new version of an existing code (hot-applied, no redeploy).</summary>
     [HttpPost("rule-definitions")]
@@ -81,6 +95,9 @@ public sealed class AdminController(AppDbContext db) : ControllerBase
     {
         if (input.DiscountType is not ("Percent" or "Fixed" or "FreeShipping"))
             return BadRequest(new { error = "DiscountType must be Percent | Fixed | FreeShipping." });
+        TenantScope.Result scope = await tenantScope.ResolveAsync(db, HttpContext, input.TenantId, ct);
+        if (!scope.Ok) return scope.Error!;
+        input = input with { TenantId = scope.TenantId! };
         string code = input.Code.Trim().ToUpperInvariant();
         int nextVersion = (await db.Promotions
             .Where(p => p.TenantId == input.TenantId && p.Code == code)
@@ -103,6 +120,9 @@ public sealed class AdminController(AppDbContext db) : ControllerBase
     public async Task<IActionResult> DeactivatePromotion(
         string code, [FromQuery] string tenantId = "default", CancellationToken ct = default)
     {
+        TenantScope.Result scope = await tenantScope.ResolveAsync(db, HttpContext, tenantId, ct);
+        if (!scope.Ok) return scope.Error!;
+        tenantId = scope.TenantId!;
         PromotionRule? latest = await db.Promotions
             .Where(p => p.TenantId == tenantId && p.Code == code.ToUpperInvariant())
             .OrderByDescending(p => p.Version).FirstOrDefaultAsync(ct);
@@ -125,6 +145,9 @@ public sealed class AdminController(AppDbContext db) : ControllerBase
     [HttpGet("decision-tables")]
     public async Task<IActionResult> DecisionTables([FromQuery] string tenantId = "default", CancellationToken ct = default)
     {
+        TenantScope.Result scope = await tenantScope.ResolveAsync(db, HttpContext, tenantId, ct);
+        if (!scope.Ok) return scope.Error!;
+        tenantId = scope.TenantId!;
         var records = await db.DecisionTables.AsNoTracking()
             .Where(t => t.TenantId == tenantId).OrderBy(t => t.TableId).ToListAsync(ct);
         return Ok(records.Select(r => new
@@ -141,6 +164,9 @@ public sealed class AdminController(AppDbContext db) : ControllerBase
         [FromServices] DecisionTableValidator validator,
         [FromQuery] string tenantId = "default", CancellationToken ct = default)
     {
+        TenantScope.Result scope = await tenantScope.ResolveAsync(db, HttpContext, tenantId, ct);
+        if (!scope.Ok) return scope.Error!;
+        tenantId = scope.TenantId!;
         table.Id = tableId;
         table.TenantId = tenantId;
         var validation = validator.Validate(table);
@@ -171,6 +197,9 @@ public sealed class AdminController(AppDbContext db) : ControllerBase
         [FromServices] IDecisionTableExecutor executor,
         [FromQuery] string tenantId = "default", CancellationToken ct = default)
     {
+        TenantScope.Result scope = await tenantScope.ResolveAsync(db, HttpContext, tenantId, ct);
+        if (!scope.Ok) return scope.Error!;
+        tenantId = scope.TenantId!;
         DecisionTableRecord? record =
             await db.DecisionTables.AsNoTracking().FirstOrDefaultAsync(t => t.TenantId == tenantId && t.TableId == tableId, ct)
             ?? await db.DecisionTables.AsNoTracking().FirstOrDefaultAsync(t => t.TenantId == "default" && t.TableId == tableId, ct);

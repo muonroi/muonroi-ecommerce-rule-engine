@@ -19,6 +19,9 @@ using MuonroiRuleEngine.Api.Domain;
 using MuonroiRuleEngine.Api.Pdf;
 using MuonroiRuleEngine.Api.Rules;
 using MuonroiRuleEngine.Api.Services;
+using Muonroi.Billing.Abstractions;
+using Muonroi.Quota.Abstractions;
+using Muonroi.BackgroundJobs.Abstractions;
 
 WebApplicationBuilder builder = WebApplication.CreateBuilder(args);
 
@@ -173,6 +176,44 @@ Muonroi.Integration.Connectors.Registration.ConnectorRegistration
     .AddMBuiltInConnectors(builder.Services);
 builder.Services.AddSingleton<INotificationSender, MuonroiConnectorNotificationSender>();
 builder.Services.AddHostedService<WorkflowSchedulerService>();
+// SaaS batch: demo-session isolation + billing/quota + org units.
+// Building-block seams: Muonroi.Quota (store/tracker/presets),
+// Muonroi.Billing record-only provider + usage aggregator, and
+// Muonroi.BackgroundJobs Quartz provider for the TTL cleanup recurring job.
+// Not AddTenantQuotaManagement(): the store is decorated so unknown
+// tenants do not fall back to Free engine throttling (see
+// AppTenantQuotaStore). Tracker/aggregator seams stay building-block.
+builder.Services.AddSingleton<InMemoryTenantQuotaStore>();
+builder.Services.AddSingleton<ITenantQuotaStore, AppTenantQuotaStore>();
+builder.Services.AddScoped<ITenantQuotaTracker, InMemoryTenantQuotaTracker>();
+builder.Services.AddRecordOnlyBilling();
+builder.Services.AddScoped<BillingService>();
+builder.Services.AddScoped<DemoSessionService>();
+builder.Services.AddSingleton<TenantScope>();
+builder.Services.AddTransient<DemoSessionCleanupJob>();
+// Tests set Schedule:Enabled=false (same switch as the workflow ticker):
+// many WebApplicationFactory hosts in one process cannot each own a Quartz
+// scheduler with the same name. Startup + on-guest-creation sweeps still run.
+bool cleanupSchedulerEnabled =
+    builder.Configuration.GetValue("Schedule:Enabled", true);
+if (cleanupSchedulerEnabled &&
+    string.IsNullOrWhiteSpace(builder.Configuration["BackgroundJobConfigs:JobType"]))
+{
+    builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
+    {
+        ["BackgroundJobConfigs:JobType"] = "Quartz"
+    });
+}
+// The Quartz provider self-registers via a module initializer, which only
+// runs once its assembly is loaded — with no direct type reference the
+// runtime never loads it and AddBackgroundJobs throws "no provider
+// registered". Touch a provider type to force the load (upstream friction:
+// see docs/BILLING-DEMO-SESSIONS-ORG.md).
+if (cleanupSchedulerEnabled)
+{
+    _ = typeof(Muonroi.BackgroundJobs.Quartz.Quartz.QuartzJobScheduler).Assembly;
+    builder.Services.AddBackgroundJobs(builder.Configuration);
+}
 
 WebApplication app = builder.Build();
 
@@ -181,6 +222,8 @@ using (IServiceScope scope = app.Services.CreateScope())
 {
     AppDbContext db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
     await SeedData.SeedAsync(db);
+    // Sweep guest workspaces that expired while the app was down.
+    await DemoSessionService.CleanupExpiredAsync(db, DateTime.UtcNow);
     // Shop editions are host-assigned via the admin API and must survive
     // restarts; the dashboard falls back to the license tier for Free shops.
     var startupLog = scope.ServiceProvider.GetRequiredService<IMLog<Program>>();
@@ -191,6 +234,26 @@ using (IServiceScope scope = app.Services.CreateScope())
         app.Environment.EnvironmentName,
         preVerifiedLicense.TrustedTier.ToString(), preVerifiedLicense.IsValid,
         db.Database.ProviderName ?? "unknown");
+}
+
+// Demo-session TTL sweep every 10 minutes via Muonroi.BackgroundJobs
+// (Quartz in-memory). Guest workspaces idle >2h are deleted wholesale.
+try
+{
+    if (!cleanupSchedulerEnabled) throw new InvalidOperationException(
+        "cleanup scheduler disabled by Schedule:Enabled=false");
+    // IBackgroundJobScheduler is registered scoped by the Quartz provider,
+    // so resolve it inside a scope (root resolution throws in Development).
+    using IServiceScope jobScope = app.Services.CreateScope();
+    var jobScheduler = jobScope.ServiceProvider
+        .GetRequiredService<Muonroi.BackgroundJobs.Abstractions.IBackgroundJobScheduler>();
+    jobScheduler.AddOrUpdateRecurring<DemoSessionCleanupJob>(
+        "demo-session-ttl-cleanup", job => job.CleanupAsync(), "0 0/10 * * * ?");
+}
+catch (Exception ex)
+{
+    app.Services.GetRequiredService<IMLog<Program>>().Warn(
+        "Could not schedule demo-session TTL cleanup job: {Message}", ex.Message);
 }
 
 app.UseForwardedHeaders();

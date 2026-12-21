@@ -17,6 +17,7 @@ const TAB_TITLES = {
   logs: 'Nhật ký hệ thống',
   outbox: 'Hộp thư đi',
   credentials: 'Kết nối & khoá',
+  billing: 'Gói & thanh toán',
   admin: 'Quản trị'
 };
 
@@ -42,6 +43,7 @@ function navItems() {
     {id: 'logs', label: 'Nhật ký hệ thống', icon: 'list'},
     {id: 'outbox', label: 'Hộp thư đi', icon: 'inbox'}
   ];
+  items.push({id: 'billing', label: 'Gói & thanh toán', icon: 'receipt'});
   if (hasPermission('credentials.manage') || currentUser?.isHostAdmin)
     items.push({id: 'credentials', label: 'Kết nối & khoá', icon: 'key'});
   if (hasPermission('users.manage') || currentUser?.isHostAdmin)

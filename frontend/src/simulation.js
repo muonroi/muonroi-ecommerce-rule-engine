@@ -1,7 +1,7 @@
 /* Muonroi Studio — Try-it panels: pricing, generic, automation, campaign.
    Split from the former wwwroot/studio.js; user-facing strings stay Vietnamese. */
 import { S } from './state.js';
-import { api, apiHeaders, client } from './api.js';
+import { api, apiHeaders, client, currentTenantId } from './api.js';
 import { highlightNode, renderWizard, syncNodeStates } from './workflow-editor.js';
 import { cart, entityFields, fieldHtml, optionLabel, selectInput, validateClient } from './workflow-utils.js';
 import { icon } from './icons.js';
@@ -174,7 +174,7 @@ export async function runManualReal() {
   if (!confirm('Chạy thật ngay với dữ liệu mẫu? Các bước hành động (gọi API, tạo coupon, thông báo) sẽ thực thi thật và được ghi vào Run history.')) return;
   try {
     const result = await client().runManual({
-      tenantId:'default', name: $('wfName').value.trim() || 'Quy trình của tôi',
+      tenantId: currentTenantId(), name: $('wfName').value.trim() || 'Quy trình của tôi',
       workflowId: S.lastSavedWorkflow?.id ?? null, graph: S.graph, record: factsFromRows()});
     S.genericResult = {rejected: result.rejected, rejectMessage: result.rejectMessage,
       record: result.record, trace: result.trace};
@@ -219,7 +219,7 @@ export function renderGenericSim() {
     });
     try {
       S.genericResult = await client().simulate(
-        {graph: S.graph, tenantId:'default', entity, operation: t.operation || 'Create', record});
+        {graph: S.graph, tenantId: currentTenantId(), entity, operation: t.operation || 'Create', record});
       $('genericResult').innerHTML = genericResultHtml();
       await animateNodes(S.genericResult.trace.map(x => x.nodeId));
     } catch (e) { toast('Không chạy thử được: ' + e.message); }
@@ -240,7 +240,7 @@ export function renderAutomationSim() {
   $('genericRun').addEventListener('click', async () => {
     try {
       S.genericResult = await client().simulate(
-        {graph: S.graph, tenantId:'default', entity:'automation',
+        {graph: S.graph, tenantId: currentTenantId(), entity:'automation',
           operation:'Simulate', record: factsFromRows()});
       $('genericResult').innerHTML = genericResultHtml();
       await animateNodes(S.genericResult.trace.filter(t => t.status !== 'skipped').map(t => t.nodeId));
@@ -293,7 +293,7 @@ export function renderCampaignSim() {
   $('campaignSimBtn').addEventListener('click', async () => {
     try {
       S.campaignResult = await api('/api/studio/campaigns/simulate', {method:'POST',
-        body: JSON.stringify({graph: S.graph, tenantId:'default'})});
+        body: JSON.stringify({graph: S.graph, tenantId: currentTenantId()})});
       $('campaignResult').innerHTML = campaignResultHtml();
       toast(`Có ${S.campaignResult.matchedCount} khách khớp nhóm.`);
     } catch (e) { toast('Không chạy thử được: ' + e.message); }
@@ -303,7 +303,7 @@ export function renderCampaignSim() {
         'thông báo sẽ GỬI THẬT cho từng khách khớp nhóm. Chưa có khoá thì chỉ ghi vào hộp thư đi.')) return;
     try {
       S.campaignResult = await api('/api/studio/campaigns/run', {method:'POST',
-        body: JSON.stringify({graph: S.graph, tenantId:'default'})});
+        body: JSON.stringify({graph: S.graph, tenantId: currentTenantId()})});
       $('campaignResult').innerHTML = campaignResultHtml();
       toast(`Campaign xong: ${S.campaignResult.matchedCount} khách, coupon ${S.campaignResult.couponCode}` +
         `${S.campaignResult.sentReal ? `, đã gửi thật ${S.campaignResult.sentReal} thông báo` : ', thông báo ghi hộp thư đi'}. Xem ở Lịch sử chạy.`, 6000);

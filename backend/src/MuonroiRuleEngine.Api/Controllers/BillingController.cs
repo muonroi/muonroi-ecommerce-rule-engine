@@ -1,0 +1,266 @@
+using System.Text.Json;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.EntityFrameworkCore;
+using MuonroiRuleEngine.Api.Data;
+using MuonroiRuleEngine.Api.Services;
+
+namespace MuonroiRuleEngine.Api.Controllers;
+
+/// <summary>
+/// Billing &amp; plans (Studio “Gói &amp; thanh toán”). Checkout is SIMULATED
+/// and labelled as such everywhere: no card is collected and no external
+/// payment call happens. The Stripe-ready seam is
+/// POST /api/billing/webhook/stripe (signature verification TODO when a real
+/// Stripe adapter + webhook secret are configured) plus the
+/// Muonroi.Billing.Abstractions.IBillingProvider record-only rail.
+/// </summary>
+[ApiController]
+[Route("api/billing")]
+public sealed class BillingController(
+    AppDbContext db, UserAuthService auth, BillingService billing,
+    IConfiguration configuration,
+    Muonroi.Logging.Abstractions.IMLog<BillingController> log) : ControllerBase
+{
+    public sealed record CheckoutRequest(string? Plan);
+
+    private static object PlanDto(BillingService.Plan p) => new
+    {
+        key = p.Key, nameVi = p.NameVi, monthlyPriceUsd = p.MonthlyPriceUsd,
+        maxWorkflows = p.MaxWorkflows == int.MaxValue ? (int?)null : p.MaxWorkflows,
+        maxUsers = p.MaxUsers == int.MaxValue ? (int?)null : p.MaxUsers,
+        maxRunsPerMonth = p.MaxRunsPerMonth == int.MaxValue ? (int?)null : p.MaxRunsPerMonth,
+        featuresVi = p.FeaturesVi
+    };
+
+    private async Task<(UserAuthService.SessionUser? User, Shop? Shop, IActionResult? Error)>
+        RequireShopAsync(string? permission, CancellationToken ct)
+    {
+        UserAuthService.FreshSession fresh = await auth.ResolveFreshAsync(db, HttpContext, ct);
+        if (!fresh.Ok)
+            return (null, null, StatusCode(fresh.Status, new { error = fresh.Error }));
+        UserAuthService.SessionUser user = fresh.User!;
+        if (permission is not null && !user.Has(permission))
+            return (null, null, StatusCode(StatusCodes.Status403Forbidden, new
+            {
+                error = "Bạn chưa có quyền xem/thay đổi gói thanh toán (billing.manage). " +
+                        "Hãy nhờ quản trị shop thực hiện."
+            }));
+        if (user.IsHostAdmin)
+            return (null, null, BadRequest(new
+            {
+                error = "Quản trị hệ thống (host) xem doanh thu giả lập ở mục quản trị; " +
+                        "gói thanh toán thuộc về từng shop."
+            }));
+        Shop? shop = await db.Shops.FirstOrDefaultAsync(s => s.TenantId == user.TenantId, ct);
+        if (shop is null)
+            return (null, null, NotFound(new { error = "Không tìm thấy shop của bạn." }));
+        return (user, shop, null);
+    }
+
+    private void Audit(UserAuthService.SessionUser actor, string action,
+        string tenantId, string details)
+    {
+        db.AuditLogs.Add(new AuditLog
+        {
+            ActorUserId = actor.Id, ActorEmail = actor.Email, Action = action,
+            TargetType = "Subscription", TargetId = tenantId, TenantId = tenantId,
+            Details = details + (actor.IsImpersonating
+                ? $" (thực hiện khi đăng nhập thay mặt bởi {actor.ImpersonatedByEmail})" : "")
+        });
+        log.Audit(action, "Subscription", tenantId, isSuccess: true,
+            extraData: new { actor = actor.Email, tenantId, details });
+    }
+
+    /// <summary>Plan catalog (public, for the pricing page).</summary>
+    [HttpGet("plans")]
+    public IActionResult Plans() => Ok(new
+    {
+        simulated = true,
+        note = "Thanh toán đang ở chế độ giả lập để dùng thử: chưa thu tiền thật, " +
+               "không cần thẻ. Khi nối Stripe thật, nút nâng gói sẽ chuyển tới trang thanh toán của Stripe.",
+        plans = BillingService.Plans.Select(PlanDto)
+    });
+
+    /// <summary>Current subscription + usage vs quota + invoices.</summary>
+    [HttpGet("me")]
+    public async Task<IActionResult> Me(CancellationToken ct)
+    {
+        var (user, shop, error) = await RequireShopAsync(Permissions.DashboardView, ct);
+        if (error is not null) return error;
+        Subscription sub = await billing.EnsureSubscriptionAsync(shop!, ct);
+        BillingService.Plan plan = BillingService.PlanFor(shop!.Edition);
+        BillingService.Usage usage = await billing.UsageAsync(shop.TenantId, ct);
+        var invoices = await db.BillingInvoices.AsNoTracking()
+            .Where(i => i.TenantId == shop.TenantId)
+            .OrderByDescending(i => i.Id).Take(24).ToListAsync(ct);
+        return Ok(new
+        {
+            simulated = true,
+            tenantId = shop.TenantId,
+            isDemoSession = shop.IsDemoSession,
+            demoExpiresAt = shop.DemoExpiresAt,
+            subscription = new
+            {
+                plan = sub.Plan, status = sub.Status, provider = sub.Provider,
+                currentPeriodStart = sub.CurrentPeriodStart,
+                currentPeriodEnd = sub.CurrentPeriodEnd,
+                cancelAtPeriodEnd = sub.CancelAtPeriodEnd
+            },
+            plan = PlanDto(plan),
+            usage = new
+            {
+                workflows = usage.Workflows, users = usage.Users,
+                runsThisMonth = usage.RunsThisMonth,
+                periodStart = usage.PeriodStart, periodEnd = usage.PeriodEnd
+            },
+            invoices = invoices.Select(i => new
+            {
+                i.Id, i.Plan, i.Amount, i.Currency, i.Status, i.Provider,
+                i.ProviderRef, i.PeriodStart, i.PeriodEnd, i.CreatedAt
+            }),
+            canManage = user!.Has(Permissions.BillingManage)
+        });
+    }
+
+    /// <summary>Simulated checkout: switch plan instantly, simulated invoice.</summary>
+    [HttpPost("checkout")]
+    public async Task<IActionResult> Checkout(
+        [FromBody] CheckoutRequest request, CancellationToken ct)
+    {
+        var (user, shop, error) = await RequireShopAsync(Permissions.BillingManage, ct);
+        if (error is not null) return error;
+        string? planKey = Permissions.NormalizeEdition(request.Plan);
+        if (planKey is null)
+            return BadRequest(new { error = "Gói phải là Free, Pro hoặc Enterprise." });
+        BillingService.Plan plan = BillingService.PlanFor(planKey);
+        string before = shop!.Edition;
+        BillingService.CheckoutResult result =
+            await billing.SimulatedCheckoutAsync(shop, plan, ct);
+        Audit(user!, "billing.checkout.simulated", shop.TenantId,
+            $"Đổi gói {before} → {plan.Key} (thanh toán giả lập, chưa thu tiền thật).");
+        await db.SaveChangesAsync(ct);
+        return Ok(new
+        {
+            simulated = true,
+            message = plan.MonthlyPriceUsd > 0
+                ? $"Đã nâng lên gói {plan.NameVi} (thanh toán giả lập ${plan.MonthlyPriceUsd}/tháng — " +
+                  "chưa thu tiền thật, không cần thẻ)."
+                : $"Đã chuyển về gói {plan.NameVi}.",
+            subscription = new
+            {
+                plan = result.Subscription.Plan, status = result.Subscription.Status,
+                currentPeriodEnd = result.Subscription.CurrentPeriodEnd
+            },
+            invoice = result.Invoice is null ? null : new
+            {
+                result.Invoice.Id, result.Invoice.Amount, result.Invoice.Currency,
+                result.Invoice.Status, result.Invoice.ProviderRef
+            }
+        });
+    }
+
+    /// <summary>Cancel at period end (simulated; plan stays until period end).</summary>
+    [HttpPost("cancel")]
+    public async Task<IActionResult> Cancel(CancellationToken ct)
+    {
+        var (user, shop, error) = await RequireShopAsync(Permissions.BillingManage, ct);
+        if (error is not null) return error;
+        Subscription sub = await billing.EnsureSubscriptionAsync(shop!, ct);
+        sub.CancelAtPeriodEnd = true;
+        sub.UpdatedAt = DateTime.UtcNow;
+        Audit(user!, "billing.cancel", shop!.TenantId,
+            $"Huỷ gia hạn gói {sub.Plan} vào cuối kỳ (giả lập).");
+        await db.SaveChangesAsync(ct);
+        return Ok(new
+        {
+            simulated = true, cancelAtPeriodEnd = true,
+            message = "Đã ghi nhận huỷ gia hạn (giả lập). Gói hiện tại vẫn dùng tới hết kỳ."
+        });
+    }
+
+    /// <summary>
+    /// Stripe webhook STUB (Stripe-ready): accepts the event shape and logs
+    /// the type, but does not mutate subscriptions until a real Stripe
+    /// adapter with signature verification (Billing:StripeWebhookSecret) is
+    /// configured. Never trust unsigned payloads in production.
+    /// </summary>
+    [HttpPost("webhook/stripe")]
+    public async Task<IActionResult> StripeWebhook(CancellationToken ct)
+    {
+        string raw;
+        using (var reader = new StreamReader(Request.Body))
+            raw = await reader.ReadToEndAsync(ct);
+        string? eventType = null;
+        try
+        {
+            using JsonDocument doc = JsonDocument.Parse(raw);
+            if (doc.RootElement.TryGetProperty("type", out JsonElement typeEl))
+                eventType = typeEl.GetString();
+        }
+        catch (JsonException)
+        {
+            return BadRequest(new { error = "Payload webhook chưa đúng JSON." });
+        }
+        bool secretConfigured =
+            !string.IsNullOrWhiteSpace(configuration["Billing:StripeWebhookSecret"]);
+        log.Info("Stripe webhook stub received event {EventType}; signature verification " +
+                 "configured: {Configured} (stub: no subscription mutation)",
+            eventType ?? "unknown", secretConfigured);
+        return Ok(new
+        {
+            received = true, stub = true, eventType,
+            note = "Webhook stub: chưa nối Stripe thật nên sự kiện chỉ được ghi nhận, " +
+                   "chưa thay đổi subscription."
+        });
+    }
+
+    /// <summary>Host admin: all subscriptions + simulated revenue.</summary>
+    [HttpGet("host/overview")]
+    public async Task<IActionResult> HostOverview(CancellationToken ct)
+    {
+        UserAuthService.FreshSession fresh = await auth.ResolveFreshAsync(db, HttpContext, ct);
+        if (!fresh.Ok)
+            return StatusCode(fresh.Status, new { error = fresh.Error });
+        if (!fresh.User!.Has(Permissions.TenantsManage))
+            return StatusCode(StatusCodes.Status403Forbidden, new
+            {
+                error = "Chỉ quản trị hệ thống (host admin) mới xem được tổng quan thanh toán."
+            });
+        var shops = await db.Shops.AsNoTracking().OrderBy(s => s.TenantId).ToListAsync(ct);
+        var subs = await db.Subscriptions.AsNoTracking().ToListAsync(ct);
+        var invoices = await db.BillingInvoices.AsNoTracking()
+            .OrderByDescending(i => i.Id).Take(100).ToListAsync(ct);
+        DateTime monthStart = new(DateTime.UtcNow.Year, DateTime.UtcNow.Month, 1,
+            0, 0, 0, DateTimeKind.Utc);
+        decimal mrr = shops.Where(s => !s.IsDemoSession)
+            .Sum(s => BillingService.PlanFor(s.Edition).MonthlyPriceUsd);
+        return Ok(new
+        {
+            simulated = true,
+            note = "Doanh thu giả lập (chưa nối cổng thanh toán thật).",
+            mrrSimulatedUsd = mrr,
+            revenueThisMonthSimulatedUsd = invoices
+                .Where(i => i.Status == "paid" && i.CreatedAt >= monthStart)
+                .Sum(i => i.Amount),
+            subscriptions = shops.Select(s =>
+            {
+                Subscription? sub = subs.FirstOrDefault(x => x.TenantId == s.TenantId);
+                return new
+                {
+                    tenantId = s.TenantId, shopName = s.ShopName,
+                    plan = BillingService.PlanFor(s.Edition).Key,
+                    status = sub?.Status ?? s.SubscriptionStatus,
+                    isDemoSession = s.IsDemoSession,
+                    demoExpiresAt = s.DemoExpiresAt,
+                    monthlyPriceUsd = BillingService.PlanFor(s.Edition).MonthlyPriceUsd,
+                    currentPeriodEnd = sub?.CurrentPeriodEnd
+                };
+            }),
+            recentInvoices = invoices.Take(20).Select(i => new
+            {
+                i.Id, i.TenantId, i.Plan, i.Amount, i.Currency, i.Status,
+                i.Provider, i.CreatedAt
+            })
+        });
+    }
+}

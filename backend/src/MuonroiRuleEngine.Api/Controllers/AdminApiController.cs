@@ -20,6 +20,7 @@ namespace MuonroiRuleEngine.Api.Controllers;
 [Route("api/admin")]
 public sealed partial class AdminApiController(
     AppDbContext db, UserAuthService auth, LicenseState license,
+    BillingService billing, DemoSessionService demoSessions,
     Muonroi.Logging.Abstractions.IMLog<AdminApiController> log) : ControllerBase
 {
     public sealed record CreateTenantRequest(string? TenantId, string? ShopName,
@@ -49,7 +50,8 @@ public sealed partial class AdminApiController(
         {
             ActorUserId = actor.Id, ActorEmail = actor.Email, Action = action,
             TargetType = targetType, TargetId = targetId, TenantId = tenantId,
-            Details = details
+            Details = details + (actor.IsImpersonating
+                ? $" (đăng nhập thay mặt bởi {actor.ImpersonatedByEmail})" : "")
         });
         log.Audit(action, targetType, targetId, isSuccess: true,
             extraData: new { actor = actor.Email, tenantId, details });
@@ -64,8 +66,10 @@ public sealed partial class AdminApiController(
     private static object TenantDto(Shop s, int userCount) => new
     {
         tenantId = s.TenantId, shopName = s.ShopName, currency = s.Currency,
-        edition = s.Edition, subscriptionStatus = s.SubscriptionStatus,
+        edition = BillingService.PlanFor(s.Edition).Key,
+        subscriptionStatus = s.SubscriptionStatus,
         subscriptionEndsAt = s.SubscriptionEndsAt, isActive = s.IsActive,
+        isDemoSession = s.IsDemoSession, demoExpiresAt = s.DemoExpiresAt,
         userCount
     };
 
@@ -76,6 +80,7 @@ public sealed partial class AdminApiController(
         isActive = u.IsActive,
         permissions = UserAuthService.FromUser(u).PermissionsList,
         explicitPermissions = Permissions.ParseExplicit(u.PermissionsJson),
+        isGuest = u.IsGuest, orgUnitId = u.OrgUnitId,
         createdAt = u.CreatedAt
     };
 
@@ -116,12 +121,10 @@ public sealed partial class AdminApiController(
         string shopName = (request.ShopName ?? "").Trim();
         if (shopName.Length == 0)
             return BadRequest(new { error = "Hãy nhập tên shop." });
-        string edition = string.IsNullOrWhiteSpace(request.Edition)
-            ? "Free" : request.Edition.Trim();
-        if (!Permissions.Editions.Contains(edition, StringComparer.OrdinalIgnoreCase))
-            return BadRequest(new { error = "Gói (edition) phải là Free, Licensed hoặc Enterprise." });
-        edition = Permissions.Editions.First(
-            e => string.Equals(e, edition, StringComparison.OrdinalIgnoreCase));
+        string? edition = string.IsNullOrWhiteSpace(request.Edition)
+            ? "Free" : Permissions.NormalizeEdition(request.Edition);
+        if (edition is null)
+            return BadRequest(new { error = "Gói (edition) phải là Free, Pro hoặc Enterprise." });
         string adminEmail = NormalizeEmail(request.AdminEmail);
         if (!LooksLikeEmail(adminEmail))
             return BadRequest(new { error = "Email quản trị chưa hợp lệ. Hãy nhập dạng ten@congty.com." });
@@ -183,11 +186,9 @@ public sealed partial class AdminApiController(
         if (body.TryGetProperty("edition", out JsonElement editionEl) &&
             editionEl.ValueKind == JsonValueKind.String)
         {
-            string edition = (editionEl.GetString() ?? "").Trim();
-            if (!Permissions.Editions.Contains(edition, StringComparer.OrdinalIgnoreCase))
-                return BadRequest(new { error = "Gói (edition) phải là Free, Licensed hoặc Enterprise." });
-            edition = Permissions.Editions.First(
-                e => string.Equals(e, edition, StringComparison.OrdinalIgnoreCase));
+            string? edition = Permissions.NormalizeEdition(editionEl.GetString());
+            if (edition is null)
+                return BadRequest(new { error = "Gói (edition) phải là Free, Pro hoặc Enterprise." });
             if (edition != shop.Edition) changes.Add($"gói {shop.Edition} → {edition}");
             shop.Edition = edition;
         }
@@ -283,6 +284,9 @@ public sealed partial class AdminApiController(
             return BadRequest(new { error = "Mật khẩu cần ít nhất 8 ký tự." });
         if (await db.Users.AnyAsync(u => u.Email == email, ct))
             return Conflict(new { error = "Email này đã có tài khoản." });
+        BillingService.QuotaCheck quota = await billing.CheckAsync(tenantId, "user", ct);
+        if (!quota.Allowed)
+            return StatusCode(StatusCodes.Status403Forbidden, new { error = quota.ErrorVi });
 
         string? temporaryPassword = string.IsNullOrEmpty(request.Password)
             ? TemporaryPassword.Generate() : null;
@@ -402,6 +406,22 @@ public sealed partial class AdminApiController(
         target.Role = newRole;
         if (permissionsPresent)
             target.PermissionsJson = Permissions.SerializeExplicit(newExplicit);
+        if (body.TryGetProperty("orgUnitId", out JsonElement orgEl))
+        {
+            int? orgUnitId = orgEl.ValueKind == JsonValueKind.Number &&
+                orgEl.TryGetInt32(out int oid) ? oid : null;
+            if (orgUnitId is { } oid2 &&
+                !await db.OrgUnits.AnyAsync(
+                    o => o.Id == oid2 && o.TenantId == target.TenantId, ct))
+                return BadRequest(new
+                {
+                    error = "Phòng ban không tồn tại trong shop của người dùng này."
+                });
+            if (target.OrgUnitId != orgUnitId)
+                changes.Add(orgUnitId is null
+                    ? "bỏ gán phòng ban" : $"gán phòng ban #{orgUnitId}");
+            target.OrgUnitId = orgUnitId;
+        }
         Audit(actor, "user.update", "User", target.Id.ToString(), target.TenantId,
             changes.Count > 0
                 ? $"Cập nhật người dùng {target.Email}: {string.Join("; ", changes)}."
@@ -506,6 +526,147 @@ public sealed partial class AdminApiController(
             action = a.Action, targetType = a.TargetType, targetId = a.TargetId,
             tenantId = a.TenantId, details = a.Details, createdAt = a.CreatedAt
         }));
+    }
+
+    // ── Impersonation ───────────────────────────────────────────────────────
+
+    public sealed record ImpersonateRequest(string? TenantId, int? UserId);
+
+    /// <summary>Host admin only: sign in as a tenant admin (banner + audit).
+    /// Never impersonate another host admin or a suspended account/tenant.
+    /// The issued token carries impBy/impEmail claims; ResolveFreshAsync
+    /// kills it if the impersonator loses host-admin status.</summary>
+    [HttpPost("impersonate")]
+    public async Task<IActionResult> Impersonate(
+        [FromBody] ImpersonateRequest request, CancellationToken ct)
+    {
+        var (actor, error) = await RequireAsync(Permissions.TenantsManage,
+            "Chỉ quản trị hệ thống (host admin) mới đăng nhập thay mặt được.", ct);
+        if (error is not null) return error;
+        if (actor!.IsImpersonating)
+            return BadRequest(new
+            {
+                error = "Bạn đang ở trong phiên đăng nhập thay mặt. Hãy thoát phiên này trước."
+            });
+        AppUser? target = null;
+        if (request.UserId is { } userId)
+        {
+            target = await db.Users.FirstOrDefaultAsync(u => u.Id == userId, ct);
+        }
+        else if (!string.IsNullOrWhiteSpace(request.TenantId))
+        {
+            string tenantId = request.TenantId.Trim();
+            target = await db.Users
+                .Where(u => u.TenantId == tenantId && !u.IsHostAdmin && u.IsActive)
+                .OrderByDescending(u => u.Role == Permissions.RoleAdmin)
+                .ThenBy(u => u.Id)
+                .FirstOrDefaultAsync(ct);
+        }
+        if (target is null)
+            return NotFound(new
+            {
+                error = "Không tìm thấy quản trị của shop này để đăng nhập thay mặt."
+            });
+        if (target.IsHostAdmin)
+            return StatusCode(StatusCodes.Status403Forbidden, new
+            {
+                error = "Không thể đăng nhập thay mặt quản trị hệ thống khác."
+            });
+        if (!target.IsActive)
+            return StatusCode(StatusCodes.Status403Forbidden, new
+            {
+                error = "Tài khoản đích đang bị tạm khoá nên không đăng nhập thay mặt được."
+            });
+        Shop? shop = await db.Shops.AsNoTracking()
+            .FirstOrDefaultAsync(s => s.TenantId == target.TenantId, ct);
+        if (shop is { IsActive: false })
+            return StatusCode(StatusCodes.Status403Forbidden, new
+            {
+                error = "Shop đích đang bị tạm ngưng nên không đăng nhập thay mặt được."
+            });
+        AppUser host = await db.Users.FirstAsync(u => u.Id == actor.Id, ct);
+        Audit(actor, "impersonation.start", "User", target.Id.ToString(),
+            target.TenantId,
+            $"Host {actor.Email} bắt đầu đăng nhập thay mặt {target.Email} " +
+            $"(shop {target.TenantId}).");
+        await db.SaveChangesAsync(ct);
+        UserAuthService.IssuedSession session = auth.Issue(target, host);
+        auth.SetSessionCookie(HttpContext, session);
+        string[] orgGrants = await UserAuthService.OrgGrantsAsync(db, target, ct);
+        return Ok(new
+        {
+            token = session.Token, tokenType = "Bearer",
+            expiresAt = session.ExpiresAt,
+            user = new
+            {
+                id = target.Id, email = target.Email,
+                displayName = target.DisplayName, tenantId = target.TenantId,
+                role = target.Role, isHostAdmin = false,
+                permissions = UserAuthService.FromUser(target, orgGrants).PermissionsList,
+                isGuest = target.IsGuest, orgUnitId = target.OrgUnitId,
+                isDemoSession = shop?.IsDemoSession ?? false,
+                demoExpiresAt = shop?.DemoExpiresAt,
+                impersonatedBy = new
+                {
+                    id = host.Id, email = host.Email, displayName = host.DisplayName
+                }
+            }
+        });
+    }
+
+    /// <summary>Exit impersonation: re-issue the host admin's own session.</summary>
+    [HttpPost("impersonate/stop")]
+    public async Task<IActionResult> StopImpersonation(CancellationToken ct)
+    {
+        UserAuthService.FreshSession fresh =
+            await auth.ResolveFreshAsync(db, HttpContext, ct);
+        if (!fresh.Ok)
+            return StatusCode(fresh.Status, new { error = fresh.Error });
+        UserAuthService.SessionUser current = fresh.User!;
+        if (!current.IsImpersonating)
+            return BadRequest(new { error = "Bạn không ở trong phiên đăng nhập thay mặt." });
+        AppUser host = await db.Users
+            .FirstAsync(u => u.Id == current.ImpersonatedById!.Value, ct);
+        Audit(current, "impersonation.stop", "User", current.Id.ToString(),
+            current.TenantId,
+            $"Host {host.Email} kết thúc đăng nhập thay mặt {current.Email} " +
+            $"(shop {current.TenantId}).");
+        await db.SaveChangesAsync(ct);
+        UserAuthService.IssuedSession session = auth.Issue(host);
+        auth.SetSessionCookie(HttpContext, session);
+        return Ok(new
+        {
+            token = session.Token, tokenType = "Bearer",
+            expiresAt = session.ExpiresAt,
+            user = new
+            {
+                id = host.Id, email = host.Email, displayName = host.DisplayName,
+                tenantId = host.TenantId, role = host.Role, isHostAdmin = true,
+                permissions = UserAuthService.FromUser(host).PermissionsList,
+                isGuest = false, impersonatedBy = (object?)null
+            }
+        });
+    }
+
+    /// <summary>Host admin only: reset the public demo to clean seed
+    /// (wipes accumulated data + guest/extra tenants, keeps host account,
+    /// license and env). Audited.</summary>
+    [HttpPost("demo/reset")]
+    public async Task<IActionResult> ResetDemo(CancellationToken ct)
+    {
+        var (actor, error) = await RequireAsync(Permissions.TenantsManage,
+            "Chỉ quản trị hệ thống (host admin) mới đặt lại dữ liệu demo được.", ct);
+        if (error is not null) return error;
+        object result = await demoSessions.ResetDemoDataAsync(ct);
+        db.AuditLogs.Add(new AuditLog
+        {
+            ActorUserId = actor!.Id, ActorEmail = actor.Email,
+            Action = "demo.reset", TargetType = "Tenant", TargetId = "default",
+            TenantId = "default",
+            Details = $"Host {actor.Email} đặt lại dữ liệu demo về seed sạch."
+        });
+        await db.SaveChangesAsync(ct);
+        return Ok(result);
     }
 
     // ── Dashboard ───────────────────────────────────────────────────────────

@@ -14,6 +14,7 @@ import { initShell, loadAdmin, loadDashboard, setShellTitle } from './shell-dash
 import { $, debounce, toast } from './util.js';
 import { buildWithAi, closeWizard, finishWizard, openAiModal, openWizard, renderWizardStep } from './wizard-ai.js';
 import { loadMyWorkflows, loadSavedWorkflows, loadTemplate, openSavedWorkflow, saveWorkflow } from './workflows.js';
+import { loadBilling } from './billing.js';
 
 /* ───────────────────────── Navigation / demo / init ───────────────────────── */
 let workflowFitted = false;
@@ -29,6 +30,7 @@ export function switchTab(name) {
   if (name === 'dashboard') loadDashboard();
   if (name === 'credentials') loadCredentials();
   if (name === 'admin') loadAdmin();
+  if (name === 'billing') loadBilling();
   if (name === 'outbox') loadOutbox();
   if (name === 'runs') loadRuns();
   if (name === 'logs') loadLogs();
@@ -179,6 +181,7 @@ export async function init() {
     } catch (e) { toast('JSON không hợp lệ: ' + e.message); }
   });
   $('outboxRefresh').addEventListener('click', loadOutbox);
+  $('billingRefresh').addEventListener('click', loadBilling);
   $('runsRefresh').addEventListener('click', () => loadRuns());
   $('logsRefresh').addEventListener('click', loadLogs);
   $('logLevel').addEventListener('change', loadLogs);
