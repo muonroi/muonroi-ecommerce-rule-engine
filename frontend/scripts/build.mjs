@@ -68,6 +68,9 @@ for (const file of readdirSync(outDir)) {
   if (file.endsWith('.js') || file.endsWith('.html') || file.endsWith('.css'))
     hash.update(readFileSync(join(outDir, file)));
 }
+for (const folder of readdirSync(join(outDir, 'vendor')))
+  for (const file of readdirSync(join(outDir, 'vendor', folder)))
+    if (file.endsWith('.js')) hash.update(readFileSync(join(outDir, 'vendor', folder, file)));
 const v = hash.digest('hex').slice(0, 10);
 for (const file of readdirSync(outDir)) {
   const path = join(outDir, file);
