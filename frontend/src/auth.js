@@ -33,15 +33,26 @@ function renderSessionBanner() {
     return;
   }
   if (currentUser?.isGuest || currentUser?.isDemoSession) {
-    const expires = currentUser.demoExpiresAt
-      ? new Date(currentUser.demoExpiresAt) : null;
-    const mins = expires
-      ? Math.max(0, Math.round((expires - Date.now()) / 60000)) : null;
+    // BE stores DemoExpiresAt as UTC DateTime; JSON may omit the zone
+    // suffix, and a naive string would parse as local time (+07) making
+    // a fresh 2h session look already expired ("0 phút"). Force UTC.
+    const rawExpires = currentUser.demoExpiresAt;
+    const expires = rawExpires
+      ? new Date(/(Z|[+-]\d{2}:?\d{2})$/.test(rawExpires)
+          ? rawExpires : `${rawExpires}Z`)
+      : null;
+    const mins = expires && !Number.isNaN(expires)
+      ? Math.round((expires - Date.now()) / 60000) : null;
+    const ttlText = mins == null || mins <= 0
+      ? '2 giờ không hoạt động'
+      : mins >= 90
+        ? `khoảng ${Math.round(mins / 60)} giờ không hoạt động`
+        : `khoảng ${mins} phút không hoạt động`;
     banner.hidden = false;
     banner.className = 'session-banner demo';
     banner.innerHTML =
       `<span><strong>Phiên dùng thử — shop riêng của bạn</strong> (${esc(currentUser.tenantId)}). ` +
-      `Dữ liệu tự xoá sau ${mins != null ? `khoảng ${mins} phút không hoạt động` : '2 giờ không hoạt động'}; ` +
+      `Dữ liệu tự xoá sau ${ttlText}; ` +
       `khách khác không thấy dữ liệu của bạn. Muốn giữ lâu dài hãy đăng ký tài khoản thật.</span>`;
     return;
   }

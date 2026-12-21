@@ -305,7 +305,7 @@ th,td{overflow-wrap:anywhere}
 
 /* Focus mode (mu-app-shell[focus] hides sidebar/topbar; body.focus-mode
    hides Studio chrome so only editor + palette + properties + run remain). */
-body.focus-mode header,body.focus-mode .hero,body.focus-mode .tabs,
+body.focus-mode header,body.focus-mode .hero,body.focus-mode .demo-row,body.focus-mode .tabs,
 body.focus-mode #guidePanel,body.focus-mode #sessionBanner{display:none}
 body.focus-mode main{padding-top:8px}
 body.focus-mode #tab-workflow .toolbar .toolbar-group:first-child,
