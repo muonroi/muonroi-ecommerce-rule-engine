@@ -194,4 +194,49 @@ if (!credentialsJs.includes('result.verified')
   failed = true;
   console.error('CREDENTIAL TEST: format-only result must not read as verified');
 }
+// Regression (P3 channels): Telegram/Zalo are real channels in the
+// notification "Kênh gửi" dropdown (no outbox label), keys are saved only
+// at Kết nối & khoá (outbox panel is status-only, no save form), the Zalo
+// form carries the refresh trio, Gmail is labelled "Gmail (SMTP)", the
+// data table refreshes after Excel/CSV import, and saved/published
+// workflow dropdowns refresh after publish.
+const dataExchangeJs = readFileSync(join(frontendDir, 'src', 'data-exchange.js'), 'utf8');
+const dataJs = readFileSync(join(frontendDir, 'src', 'data.js'), 'utf8');
+const workflowsJs = readFileSync(join(frontendDir, 'src', 'workflows.js'), 'utf8');
+for (const needle of ["['telegram','Telegram (gửi thật)']",
+    "['zalo','Zalo OA (gửi thật)']", "['email','Gmail (SMTP) (gửi thật)']",
+    "credentialOptions('telegramCredentials')",
+    "credentialOptions('zaloCredentials')"])
+  if (!editor.includes(needle)) {
+    failed = true;
+    console.error(`CHANNEL DROPDOWN missing ${needle} in workflow-editor.js`);
+  }
+if (editor.includes("['zalo','Zalo (hộp thư đi)']") ||
+    utils.includes("'sms','zalo']") ||
+    !utils.includes("F('channel','Kênh gửi'")) {
+  failed = true;
+  console.error('CHANNEL LABEL: Zalo/Telegram must not be labelled outbox; field is "Kênh gửi"');
+}
+if (/data-nc-(save|delete|send)/.test(dataExchangeJs) ||
+    dataExchangeJs.includes('>Lưu khoá<') ||
+    !dataExchangeJs.includes('notifyGoCredentials')) {
+  failed = true;
+  console.error('SINGLE KEY PLACE: outbox panel must be status-only with a link to Kết nối & khoá');
+}
+for (const needle of ["label: 'Gmail (SMTP)'", 'credZaloRefresh', 'credZaloAppId',
+    'credZaloAppSecret', 'credZaloUser', 'data-channel-send'])
+  if (!credentialsJs.includes(needle)) {
+    failed = true;
+    console.error(`CREDENTIALS FORM missing ${needle} in credentials.js`);
+  }
+if (!dataExchangeJs.includes("muonroi:data-imported") ||
+    !dataJs.includes("addEventListener('muonroi:data-imported'")) {
+  failed = true;
+  console.error('IMPORT REFRESH: data table must reload on muonroi:data-imported');
+}
+if (!workflowsJs.includes('loadSavedWorkflows(saved.id)') ||
+    !workflowsJs.includes('refreshUiOptions(true)')) {
+  failed = true;
+  console.error('PUBLISH REFRESH: saved/sub-workflow dropdowns must refresh after publish');
+}
 process.exit(failed ? 1 : 0);

@@ -10,6 +10,13 @@ import { $, confirmDialog, esc, toast } from './util.js';
 
 /* ───────────────────────── Data tab ───────────────────────── */
 
+/* Nhập Excel/CSV thành công (data-exchange.js phát sự kiện này) thì bảng
+   dữ liệu tự tải lại ngay — không cần reload trang. Trước đây sự kiện
+   được phát nhưng không ai nghe nên bảng đứng yên sau khi nhập. */
+document.addEventListener('muonroi:data-imported', e => {
+  if (!e.detail?.entity || e.detail.entity === S.currentEntity) loadData();
+});
+
 export async function loadSchemas() {
   S.schemas = await api('/api/dynamic/schemas');
   $('entityTabs').innerHTML = S.schemas.map(s =>

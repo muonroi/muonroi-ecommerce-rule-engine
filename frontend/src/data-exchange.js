@@ -1,9 +1,8 @@
 /* Muonroi Studio — Excel/CSV import-export (products/customers/orders) +
-   notification channels Email(Gmail)/Slack/Telegram/Zalo. Panels are
-   injected into the Data tab and Outbox tab so studio.html stays untouched.
-   Secrets are typed into password fields, sent once, then cleared; the
-   server only ever returns a masked hint. Saving a channel key is a Pro
-   feature — the server returns a Vietnamese 403 for Free shops. */
+   read-only notification-channel status. Panels are injected into the
+   Data tab and Outbox tab so studio.html stays untouched. Channel keys
+   are saved ONLY at Kết nối & khoá (credentials.js); this module never
+   renders a key form. */
 import { S } from './state.js';
 import { apiHeaders } from './api.js';
 import { isAuthReady } from './auth.js';
@@ -103,7 +102,8 @@ function buildExchangePanel() {
         <p><b>${esc(body.message)}</b></p>
         ${errors ? `<p class="muted">Các dòng chưa nhập được (sửa trong file rồi nhập lại, dòng đã đúng không bị trùng):</p><ul>${errors}</ul>` : ''}`;
       toast(body.message, 7000);
-      document.dispatchEvent(new CustomEvent('muonroi:data-imported'));
+      document.dispatchEvent(new CustomEvent('muonroi:data-imported',
+        {detail: {entity: S.currentEntity}}));
     } catch (e) {
       $('dxResult').innerHTML = `<p><b>Chưa nhập được:</b> ${esc(e.message)}</p>`;
       toast(e.message, 8000);
@@ -122,45 +122,12 @@ export function refreshExchangeHint() {
     : `Đang chọn: ${label} — loại này chỉ xuất CSV; muốn nhập hãy chọn Sản phẩm, Khách hàng hoặc Đơn hàng.`;
 }
 
-/* ─────── Kênh thông báo Email/Slack/Telegram/Zalo (Outbox tab) ─────── */
+/* ─────── Trạng thái kênh thông báo (Outbox tab) ───────
+   Chỉ hiển thị trạng thái + lịch sử gửi. Lưu khoá/gửi thử nằm duy nhất ở
+   mục Kết nối & khoá — không còn form lưu trùng tại đây. */
 
-const CHANNELS = [
-  {id: 'email', label: 'Email (Gmail)', secretLabel: 'Mật khẩu ứng dụng Gmail (16 ký tự)',
-   targetLabel: 'Địa chỉ Gmail gửi đi',
-   secretPh: 'Mã 16 ký tự, ví dụ: abcd efgh ijkl mnop', targetPh: 'Ví dụ: shopcuaban@gmail.com',
-   note: 'Không dán mật khẩu đăng nhập Gmail. Mở hướng dẫn bên dưới: bật xác minh 2 bước, ' +
-     'tạo mật khẩu ứng dụng, rồi dán mã 16 ký tự vào ô này.'},
-  {id: 'slack', label: 'Slack', secretLabel: 'Slack webhook URL',
-   targetLabel: 'Tên kênh Slack (để dễ nhớ, không bắt buộc)',
-   secretPh: 'https://hooks.slack.com/services/…', targetPh: 'Ví dụ: #don-hang'},
-  {id: 'telegram', label: 'Telegram', secretLabel: 'Bot token',
-   targetLabel: 'Chat ID người nhận/nhóm',
-   secretPh: '123456789:AAE…', targetPh: 'Ví dụ: 123456789 hoặc -1001234567890'},
-  {id: 'zalo', label: 'Zalo OA', secretLabel: 'Access token của OA',
-   targetLabel: 'User ID người nhận trên Zalo',
-   secretPh: 'Dán access token lấy từ Zalo OA', targetPh: 'Ví dụ: 1234567890123456789',
-   extra: [
-     {key: 'refreshToken', label: 'Refresh token (để tự gia hạn)',
-      ph: 'Dán refresh token — hệ thống tự gia hạn access token khi hết hạn'},
-     {key: 'appId', label: 'App ID của ứng dụng Zalo', ph: 'Ví dụ: 1234567890123456789', plain: true},
-     {key: 'appSecret', label: 'Secret Key của ứng dụng Zalo',
-      ph: 'Secret Key trong trang ứng dụng ở developers.zalo.me'}],
-   note: 'Access token Zalo chỉ sống khoảng 1 ngày. Dán thêm Refresh token + App ID + ' +
-     'Secret Key thì hệ thống tự gia hạn khi hết hạn và tự lưu refresh token mới — ' +
-     'không phải dán lại hằng ngày. Refresh token hết hạn sau khoảng 3 tháng không dùng; ' +
-     'khi đó cần cấp quyền lại cho OA và dán bộ token mới.'}
-];
-const CHANNEL_LABEL = Object.fromEntries(CHANNELS.map(c => [c.id, c.label]));
-
-/* Guide text comes from the server; render it with clickable links so the
-   Gmail/Zalo/Slack steps can be followed without copying URLs by hand. */
-function guideHtml(text) {
-  return esc(text || '').replace(/https:\/\/[^\s<]+/g, url => {
-    const clean = url.replace(/[.,)]+$/, '');
-    const tail = url.slice(clean.length);
-    return `<a href="${clean}" target="_blank" rel="noopener noreferrer">${clean}</a>${tail}`;
-  });
-}
+const CHANNEL_LABEL = {email: 'Gmail (SMTP)', slack: 'Slack',
+  telegram: 'Telegram', zalo: 'Zalo OA'};
 
 function buildNotifyPanel() {
   const host = $('tab-outbox')?.querySelector('.card') || $('tab-outbox');
@@ -169,16 +136,24 @@ function buildNotifyPanel() {
   panel.id = 'notifyChannelsPanel';
   panel.innerHTML = `
     <hr/>
-    <h3>Kênh thông báo Email / Slack / Telegram / Zalo</h3>
-    <p class="muted">Cấu hình khoá một lần cho shop: quy trình dùng bước <b>Gửi thông báo</b> chọn kênh
-      Email (Gmail), Slack, Telegram hoặc Zalo sẽ <b>gửi thật</b>. Chưa có khoá thì thông báo chỉ ghi
-      vào hộp thư đi bên trên — hệ thống nói rõ, không giả vờ đã gửi. Khoá được mã hoá trong két của
-      shop, không hiển thị lại (chỉ hiện 4 ký tự cuối để bạn đối chiếu). Lưu khoá kết nối là tính năng
-      gói Pro; cần quyền quản trị shop (Admin) để lưu khoá/gửi thử.</p>
+    <h3>Trạng thái kênh thông báo Gmail (SMTP) / Slack / Telegram / Zalo OA</h3>
+    <p class="muted">Quy trình dùng bước <b>Gửi thông báo</b> chọn kênh nào đã kết nối sẽ
+      <b>gửi thật</b> qua kênh đó; chưa có khoá thì thông báo chỉ ghi vào hộp thư đi bên trên —
+      hệ thống nói rõ, không giả vờ đã gửi. Khoá chỉ lưu tại một nơi duy nhất:
+      mục <b>Kết nối &amp; khoá</b> (kèm hướng dẫn lấy khoá và nút gửi thử từng kênh).</p>
+    <p><button class="btn primary" id="notifyGoCredentials" type="button">
+      Mở Kết nối &amp; khoá để cài đặt kênh / gửi thử</button></p>
     <div id="notifyChannelsBody"><p class="muted">Đang tải trạng thái kênh…</p></div>
     <h4>Lịch sử gửi gần đây</h4>
     <div id="notifyDeliveries"><p class="muted">—</p></div>`;
   host.appendChild(panel);
+  $('notifyGoCredentials').addEventListener('click', () => {
+    // Tab button wiring (main.js) handles island/shell sync; fall back to
+    // the hash route used by the Angular shell.
+    const tab = document.querySelector('[data-tab="credentials"]');
+    if (tab) tab.click();
+    else location.hash = '#/ket-noi';
+  });
   loadNotifyChannels();
 }
 
@@ -192,93 +167,21 @@ export async function loadNotifyChannels() {
     body.innerHTML = `<p class="muted">${esc(e.message)}</p>`;
     return;
   }
-  body.innerHTML = CHANNELS.map(ch => {
-    const s = (status.channels || []).find(c => c.channel === ch.id) || {};
-    const extraStatus = ch.id === 'zalo' && s.configured
-      ? (s.hasRefreshToken
-          ? ` · đã có refresh token (${esc(s.refreshHint || '')}) nên access token sẽ tự gia hạn khi hết hạn` +
-            (s.accessTokenExpiresAt
-              ? ` · access token hiện tại hết hạn ${esc(new Date(s.accessTokenExpiresAt).toLocaleString('vi-VN'))}` : '')
-          : ' · chưa có refresh token — access token hết hạn (khoảng 1 ngày) sẽ phải dán lại')
-      : '';
-    const extraFields = (ch.extra || []).map(f => `
-        <label class="inline">${esc(f.label)}
-          <input id="nc-${ch.id}-${f.key}" type="${f.plain ? 'text' : 'password'}" autocomplete="off"
-            placeholder="${esc(f.ph)}" aria-label="${esc(f.label)}"
-            value="${esc(f.plain ? (s.appId || '') : '')}"
-            style="min-width:280px"/></label>`).join('');
-    return `
-    <div class="card" style="margin:10px 0">
-      <h4 style="margin-top:0">${ch.label} — ${s.configured
-        ? `đã kết nối (khoá ${esc(s.secretHint || '')}${s.targetId ? `, ${esc(s.targetId)}` : ''})${extraStatus}`
-        : 'chưa kết nối'}</h4>
-      <details ${s.configured ? '' : 'open'}><summary>Hướng dẫn lấy khoá ${ch.label} từng bước</summary>
-        <p class="muted">${guideHtml(s.guide)}</p></details>
-      ${ch.note ? `<p class="muted">${esc(ch.note)}</p>` : ''}
-      <div class="toolbar-group" style="flex-wrap:wrap;gap:8px;margin-top:8px">
-        <label class="inline">${esc(ch.targetLabel)}
-          <input id="nc-${ch.id}-target" type="text" autocomplete="off"
-            placeholder="${esc(ch.targetPh)}" aria-label="${esc(ch.targetLabel)}"
-            value="${esc(s.targetId || '')}" style="min-width:240px"/></label>
-        <label class="inline">${esc(ch.secretLabel)}${s.configured ? ' (để trống = giữ khoá cũ)' : ''}
-          <input id="nc-${ch.id}-secret" type="password" autocomplete="off"
-            placeholder="${esc(ch.secretPh)}" aria-label="${esc(ch.secretLabel)}" style="min-width:280px"/></label>
-        ${extraFields}
-        <button class="btn primary" data-nc-save="${ch.id}">Lưu khoá</button>
-        ${s.configured ? `<button class="btn secondary" data-nc-delete="${ch.id}">Xoá khoá</button>` : ''}
-      </div>
-      <div class="toolbar-group" style="flex-wrap:wrap;gap:8px;margin-top:8px">
-        ${ch.id === 'email' ? `<label class="inline">Gửi thử tới
-          <input id="nc-email-test-to" type="email" autocomplete="off"
-            placeholder="Để trống = gửi về chính Gmail của shop" style="min-width:260px"/></label>` : ''}
-        <label class="inline">Nội dung gửi thử
-          <input id="nc-${ch.id}-message" type="text" style="min-width:320px"
-            value="Xin chào! Đây là tin nhắn thử từ Muonroi Studio." aria-label="Nội dung gửi thử"/></label>
-        <button class="btn secondary" data-nc-send="${ch.id}">Gửi thử qua ${ch.label}</button>
-      </div>
-      <div id="nc-${ch.id}-result" aria-live="polite"></div>
-    </div>`;
-  }).join('');
-
-  body.querySelectorAll('[data-nc-save]').forEach(btn => btn.addEventListener('click', async () => {
-    const id = btn.dataset.ncSave;
-    const ch = CHANNELS.find(c => c.id === id);
-    const payload = {secret: $(`nc-${id}-secret`).value, targetId: $(`nc-${id}-target`).value};
-    (ch.extra || []).forEach(f => { payload[f.key] = $(`nc-${id}-${f.key}`).value; });
-    try {
-      const r = await fetchJson(`/api/notify-channels/${id}`, {
-        method: 'PUT', body: JSON.stringify(payload)
-      });
-      toast(r.message, 7000);
-      loadNotifyChannels();
-    } catch (e) { toast(e.message, 9000); }
-  }));
-  body.querySelectorAll('[data-nc-delete]').forEach(btn => btn.addEventListener('click', async () => {
-    if (!confirm('Xoá khoá kênh này? Thông báo sau đó chỉ ghi vào hộp thư đi.')) return;
-    try {
-      const r = await fetchJson(`/api/notify-channels/${btn.dataset.ncDelete}`, {method: 'DELETE'});
-      toast(r.message, 7000);
-      loadNotifyChannels();
-    } catch (e) { toast(e.message, 8000); }
-  }));
-  body.querySelectorAll('[data-nc-send]').forEach(btn => btn.addEventListener('click', async () => {
-    const id = btn.dataset.ncSend;
-    const out = $(`nc-${id}-result`);
-    out.innerHTML = '<p class="muted">Đang gửi…</p>';
-    try {
-      const r = await fetchJson(`/api/notify-channels/${id}/send`, {
-        method: 'POST',
-        body: JSON.stringify({
-          message: $(`nc-${id}-message`).value,
-          targetId: id === 'email' ? ($('nc-email-test-to')?.value || null) : null
-        })
-      });
-      out.innerHTML = `<p><b>${esc(r.message)}</b>${r.detail ? `<br/><span class="muted">Chi tiết kỹ thuật: ${esc(r.detail)}</span>` : ''}</p>`;
-      loadDeliveries();
-    } catch (e) {
-      out.innerHTML = `<p><b>Chưa gửi được:</b> ${esc(e.message)}</p>`;
-    }
-  }));
+  body.innerHTML = `<div class="table-wrap"><table>
+    <tr><th>Kênh</th><th>Trạng thái</th><th>Người nhận / đích</th></tr>
+    ${(status.channels || []).map(s => {
+      const zaloExtra = s.channel === 'zalo' && s.configured
+        ? (s.hasRefreshToken
+            ? ' · access token tự gia hạn bằng refresh token'
+            : ' · chưa có refresh token, access token hết hạn sẽ phải dán lại ở Kết nối & khoá')
+        : '';
+      return `<tr><td><strong>${esc(CHANNEL_LABEL[s.channel] || s.channel)}</strong></td>
+        <td>${s.configured
+          ? `Đã kết nối (khoá ${esc(s.secretHint || '')})${esc(zaloExtra)}`
+          : 'Chưa kết nối — thông báo chỉ ghi hộp thư đi, chưa gửi thật'}</td>
+        <td>${esc(s.targetId || '—')}</td></tr>`;
+    }).join('')}
+    </table></div>`;
   loadDeliveries();
 }
 

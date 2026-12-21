@@ -434,12 +434,22 @@ public sealed class DataExchangeNotifyTests(DataExchangeNotifyTests.Factory fact
         Assert.Contains(factory.Provider.Calls,
             c => c.Host == "hooks.slack.com" && c.Body.Contains("Đơn lớn"));
 
-        // Workflow notification dropdown (contract source of truth) lists
-        // Email/Slack/SMS/Zalo AND Telegram.
+        // Workflow notification dropdown "Kênh gửi" (contract source of
+        // truth) lists Gmail (SMTP)/Slack/Telegram/Zalo OA/SMS. Telegram
+        // and Zalo are real channels — their labels must not claim
+        // "hộp thư đi" (only SMS is outbox-only).
         NodeCatalog.ConfigField channel = NodeCatalog.Find("notification")!
             .Config.First(f => f.Key == "channel");
-        Assert.Equal(new[] { "email", "slack", "sms", "zalo", "telegram" },
+        Assert.Equal("Kênh gửi", channel.LabelVi);
+        Assert.Equal(new[] { "email", "slack", "telegram", "zalo", "sms" },
             channel.Options!.Select(o => o.Value).ToArray());
+        Assert.Equal("Gmail (SMTP)",
+            channel.Options!.First(o => o.Value == "email").LabelVi);
+        foreach (string real in new[] { "telegram", "zalo" })
+            Assert.DoesNotContain("hộp thư đi",
+                channel.Options!.First(o => o.Value == real).LabelVi);
+        Assert.Contains("hộp thư đi",
+            channel.Options!.First(o => o.Value == "sms").LabelVi);
     }
 
     [Fact]
@@ -512,6 +522,250 @@ public sealed class DataExchangeNotifyTests(DataExchangeNotifyTests.Factory fact
         });
         string trioBody = await (await _client.SendAsync(saveTrio)).Content.ReadAsStringAsync();
         Assert.Contains("••••9999", trioBody); // renewed access token hint
+    }
+
+
+    [Fact]
+    public void ZaloCredential_ValidateValues_KeepsRefreshTrio_PartialTrioRefused()
+    {
+        // Saving at Kết nối & khoá goes through ValidateValues: the
+        // refresh trio must survive (it was silently dropped before, so
+        // auto-renewal could never work for keys saved there).
+        string? error = CredentialVaultService.ValidateValues(
+            CredentialVaultService.TypeZaloOa,
+            new Dictionary<string, string?>
+            {
+                ["accessToken"] = "zalo-access-12345678",
+                ["refreshToken"] = "zalo-refresh-12345678",
+                ["appId"] = "1234567890",
+                ["appSecret"] = "zalo-secret-12345678",
+                ["targetId"] = "998877"
+            }, out Dictionary<string, string> values);
+        Assert.Null(error);
+        Assert.Equal("zalo-refresh-12345678", values["refreshToken"]);
+        Assert.Equal("1234567890", values["appId"]);
+        Assert.Equal("zalo-secret-12345678", values["appSecret"]);
+        Assert.Equal("998877", values["targetId"]);
+
+        // Trio alone (no access token yet) is accepted: first send renews.
+        Assert.Null(CredentialVaultService.ValidateValues(
+            CredentialVaultService.TypeZaloOa,
+            new Dictionary<string, string?>
+            {
+                ["accessToken"] = "",
+                ["refreshToken"] = "zalo-refresh-12345678",
+                ["appId"] = "1234567890",
+                ["appSecret"] = "zalo-secret-12345678",
+                ["targetId"] = "998877"
+            }, out Dictionary<string, string> trioOnly));
+        Assert.False(trioOnly.ContainsKey("accessToken"));
+
+        // Partial trio is refused in Vietnamese naming all three parts.
+        string? partial = CredentialVaultService.ValidateValues(
+            CredentialVaultService.TypeZaloOa,
+            new Dictionary<string, string?>
+            {
+                ["accessToken"] = "zalo-access-12345678",
+                ["refreshToken"] = "zalo-refresh-12345678",
+                ["targetId"] = "998877"
+            }, out _);
+        Assert.NotNull(partial);
+        Assert.Contains("App ID", partial);
+        Assert.Contains("Secret Key", partial);
+    }
+
+    private async Task<JsonElement> ManualRunNotificationAsync(string channel)
+    {
+        using HttpRequestMessage run = await AuthedAsync(
+            HttpMethod.Post, "/api/studio/runs/manual");
+        run.Content = JsonContent.Create(new
+        {
+            tenantId = "default",
+            name = $"P3 kênh {channel} " + Guid.NewGuid().ToString("N")[..8],
+            graph = JsonDocument.Parse($$"""
+            {
+              "workflow": "p3-channel-{{channel}}",
+              "metadata": { "templateType": "automation" },
+              "nodes": [
+                { "id": "start", "type": "trigger", "label": "Bắt đầu", "order": 1,
+                  "config": { "triggerKind": "manual" } },
+                { "id": "notify", "type": "notification", "label": "Thông báo", "order": 2,
+                  "config": { "channel": "{{channel}}",
+                              "message": "Đơn mới từ {name}: {total}" } },
+                { "id": "end", "type": "end", "label": "Kết thúc", "order": 3, "config": {} }
+              ],
+              "edges": [
+                { "from": "start", "to": "notify", "kind": "dependsOn" },
+                { "from": "notify", "to": "end", "kind": "dependsOn" }
+              ]
+            }
+            """).RootElement,
+            record = new { name = "An Nguyen", total = 600000 }
+        });
+        HttpResponseMessage res = await _client.SendAsync(run);
+        Assert.Equal(HttpStatusCode.OK, res.StatusCode);
+        return await res.Content.ReadFromJsonAsync<JsonElement>();
+    }
+
+    [Fact]
+    public async Task WorkflowNotification_TelegramAndZalo_OutboxHonestWithoutKey_SentWithKey()
+    {
+        await UpgradeToProAsync();
+        foreach (string channel in new[] { "telegram", "zalo" })
+        {
+            // Remove every saved key of this channel (other tests in this
+            // class may have saved one; delete is one row at a time).
+            for (int i = 0; i < 5; i++)
+            {
+                using HttpRequestMessage del = await AuthedAsync(
+                    HttpMethod.Delete, $"/api/notify-channels/{channel}");
+                JsonElement d = await (await _client.SendAsync(del))
+                    .Content.ReadFromJsonAsync<JsonElement>();
+                if (!d.GetProperty("removed").GetBoolean()) break;
+            }
+
+            // No key → workflow step records outbox and says so plainly;
+            // provider is never called.
+            int callsBefore = factory.Provider.Calls.Count;
+            JsonElement outboxRun = await ManualRunNotificationAsync(channel);
+            JsonElement outboxRecord = outboxRun.GetProperty("record");
+            Assert.Equal(channel,
+                outboxRecord.GetProperty("notificationChannel").GetString());
+            Assert.False(outboxRecord.GetProperty("notificationSent").GetBoolean());
+            Assert.True(outboxRecord.GetProperty("notificationOutbox").GetBoolean());
+            string outboxEffect = outboxRun.GetProperty("trace").EnumerateArray()
+                .First(s => s.GetProperty("type").GetString() == "notification")
+                .GetProperty("effectText").GetString()!;
+            Assert.Contains("chưa gửi thật", outboxEffect);
+            Assert.Contains("Kết nối & khoá", outboxEffect);
+            Assert.Equal(callsBefore, factory.Provider.Calls.Count);
+
+            // Save the vault key (as at Kết nối & khoá) → next run sends
+            // for real through the mocked provider.
+            using HttpRequestMessage save = await AuthedAsync(
+                HttpMethod.Put, $"/api/notify-channels/{channel}");
+            save.Content = channel == "telegram"
+                ? JsonContent.Create(new
+                    { secret = "123456789:AAE-p3-test-token-4242", targetId = "424242" })
+                : JsonContent.Create(new
+                    { secret = "zalo-oa-token-p3-12345678", targetId = "998877" });
+            Assert.Equal(HttpStatusCode.OK, (await _client.SendAsync(save)).StatusCode);
+
+            JsonElement sentRun = await ManualRunNotificationAsync(channel);
+            JsonElement sentRecord = sentRun.GetProperty("record");
+            Assert.True(sentRecord.GetProperty("notificationSent").GetBoolean());
+            Assert.False(sentRecord.GetProperty("notificationOutbox").GetBoolean());
+            string sentEffect = sentRun.GetProperty("trace").EnumerateArray()
+                .First(s => s.GetProperty("type").GetString() == "notification")
+                .GetProperty("effectText").GetString()!;
+            Assert.Contains("Đã gửi thật", sentEffect);
+            Assert.Contains(factory.Provider.Calls, c =>
+                (channel == "telegram"
+                    ? c.Host.Contains("telegram") && c.Body.Contains("424242")
+                    : c.Host == "openapi.zalo.me" &&
+                      c.AccessTokenHeader == "zalo-oa-token-p3-12345678") &&
+                c.Body.Contains("An Nguyen"));
+        }
+    }
+
+
+    [Fact]
+    public async Task CredentialsPage_ZaloTrioOnlySave_RenewsAndReplaces_GmailTestSendDefaultsToShopInbox()
+    {
+        await UpgradeToProAsync();
+        // Clean slate for zalo + email channel keys.
+        foreach (string channel in new[] { "zalo", "email" })
+            for (int i = 0; i < 5; i++)
+            {
+                using HttpRequestMessage del = await AuthedAsync(
+                    HttpMethod.Delete, $"/api/notify-channels/{channel}");
+                JsonElement d = await (await _client.SendAsync(del))
+                    .Content.ReadFromJsonAsync<JsonElement>();
+                if (!d.GetProperty("removed").GetBoolean()) break;
+            }
+
+        // Save Zalo at Kết nối & khoá with ONLY the refresh trio + user id:
+        // access token is renewed on save, trio persisted, secrets hidden.
+        using HttpRequestMessage create = await AuthedAsync(
+            HttpMethod.Post, "/api/studio/credentials");
+        create.Content = JsonContent.Create(new
+        {
+            name = "Zalo OA của shop",
+            type = "zalo-oa",
+            values = new
+            {
+                accessToken = "",
+                refreshToken = "zalo-refresh-tu-ket-noi-3333",
+                appId = "1234567890",
+                appSecret = "zalo-app-secret-5555",
+                targetId = "998877"
+            }
+        });
+        HttpResponseMessage createRes = await _client.SendAsync(create);
+        string createBody = await createRes.Content.ReadAsStringAsync();
+        Assert.Equal(HttpStatusCode.Created, createRes.StatusCode);
+        Assert.DoesNotContain("zalo-refresh-tu-ket-noi-3333", createBody);
+        Assert.Contains("••••9999", createBody); // renewed access token hint
+
+        using HttpRequestMessage status = await AuthedAsync(
+            HttpMethod.Get, "/api/notify-channels");
+        string statusBody = await (await _client.SendAsync(status))
+            .Content.ReadAsStringAsync();
+        Assert.Contains("••••8888", statusBody); // rotated refresh persisted
+
+        // Saving Zalo again replaces the one channel key (no pile-up).
+        using HttpRequestMessage create2 = await AuthedAsync(
+            HttpMethod.Post, "/api/studio/credentials");
+        create2.Content = JsonContent.Create(new
+        {
+            name = "Zalo OA mới",
+            type = "zalo-oa",
+            values = new
+            {
+                accessToken = "zalo-access-thay-the-2222",
+                refreshToken = "",
+                appId = "",
+                appSecret = "",
+                targetId = "112233"
+            }
+        });
+        Assert.Equal(HttpStatusCode.Created,
+            (await _client.SendAsync(create2)).StatusCode);
+        using HttpRequestMessage list = await AuthedAsync(
+            HttpMethod.Get, "/api/studio/credentials");
+        JsonElement items = (await (await _client.SendAsync(list))
+            .Content.ReadFromJsonAsync<JsonElement>()).GetProperty("items");
+        Assert.Single(items.EnumerateArray(),
+            i => i.GetProperty("type").GetString() == "zalo-oa");
+
+        // Gmail (SMTP) key created at Kết nối & khoá (fromAddress, no
+        // targetId): test-send without a recipient goes to the shop inbox.
+        using HttpRequestMessage createMail = await AuthedAsync(
+            HttpMethod.Post, "/api/studio/credentials");
+        createMail.Content = JsonContent.Create(new
+        {
+            name = "Gmail của shop",
+            type = "smtp",
+            values = new
+            {
+                host = "smtp.gmail.com", port = "587",
+                username = "shopcuaban@gmail.com",
+                password = "abcdefghijklmnop",
+                fromAddress = "shopcuaban@gmail.com", fromName = "Shop"
+            }
+        });
+        Assert.Equal(HttpStatusCode.Created,
+            (await _client.SendAsync(createMail)).StatusCode);
+        using HttpRequestMessage sendMail = await AuthedAsync(
+            HttpMethod.Post, "/api/notify-channels/email/send");
+        sendMail.Content = JsonContent.Create(
+            new { message = "Gửi thử Gmail mặc định" });
+        JsonElement mailResult = await (await _client.SendAsync(sendMail))
+            .Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal("sent", mailResult.GetProperty("status").GetString());
+        Assert.Contains(factory.Gmail.Sent, m =>
+            m.To == "shopcuaban@gmail.com" &&
+            m.Body.Contains("Gửi thử Gmail mặc định"));
     }
 
     [Fact]

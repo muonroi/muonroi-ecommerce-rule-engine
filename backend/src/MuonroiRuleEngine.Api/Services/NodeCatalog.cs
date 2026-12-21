@@ -356,25 +356,26 @@ public static class NodeCatalog
                 F("maxDiscount", "number", false, "Số tiền giảm tối đa cho một đơn (VNĐ).", 100000, "100000")
             ], Next),
         new("notification", "Gửi thông báo", "Hành động",
-            "Gửi thật qua Email (SMTP), Slack, Telegram hoặc Zalo OA khi đã có khoá kết nối " +
-            "(mục Kết nối & khoá / Kênh thông báo); chưa có khoá thì ghi vào hộp thư đi. " +
+            "Gửi thật qua Gmail (SMTP), Slack, Telegram hoặc Zalo OA khi đã có khoá kết nối " +
+            "ở mục Kết nối & khoá (nơi duy nhất lưu khoá); chưa có khoá thì ghi vào hộp thư đi " +
+            "và nói rõ chưa gửi thật. " +
             "Chèn dữ liệu bằng {tenTruong}.",
             [
                 F("channel", "string", false, "Kênh gửi thông báo.", "email", "email",
                     [
-                        O("email", "Email", "Email"),
+                        O("email", "Gmail (SMTP)", "Gmail (SMTP)"),
                         O("slack", "Slack", "Slack"),
-                        O("sms", "Tin nhắn SMS (hộp thư đi)", "SMS (outbox)"),
+                        O("telegram", "Telegram", "Telegram"),
                         O("zalo", "Zalo OA", "Zalo OA"),
-                        O("telegram", "Telegram", "Telegram")
+                        O("sms", "Tin nhắn SMS (hộp thư đi)", "SMS (outbox)")
                     ]),
                 F("smtpCredentialId", "string", false,
-                    "Khoá email SMTP sẽ dùng để gửi thật. Để trống để tự dùng khoá SMTP đầu tiên của shop; " +
-                    "shop chưa có khoá SMTP nào thì thông báo ghi vào hộp thư đi.",
+                    "Khoá Gmail (SMTP) sẽ dùng để gửi thật (tạo ở mục Kết nối & khoá). Để trống để tự dùng khoá Gmail (SMTP) đầu tiên của shop; " +
+                    "shop chưa có khoá nào thì thông báo ghi vào hộp thư đi và nói rõ chưa gửi thật.",
                     "", "", optionsSource: "smtpCredentials"),
                 F("slackCredentialId", "string", false,
-                    "Khoá Slack webhook sẽ dùng để gửi thật. Để trống để tự dùng khoá Slack đầu tiên của shop; " +
-                    "shop chưa có khoá Slack nào thì thông báo ghi vào hộp thư đi.",
+                    "Khoá Slack webhook sẽ dùng để gửi thật (tạo ở mục Kết nối & khoá). Để trống để tự dùng khoá Slack đầu tiên của shop; " +
+                    "shop chưa có khoá Slack nào thì thông báo ghi vào hộp thư đi và nói rõ chưa gửi thật.",
                     "", "", optionsSource: "slackCredentials"),
                 F("to", "string", false,
                     "Địa chỉ email người nhận. Thông báo nội bộ hãy điền email đội vận hành của shop; " +
@@ -621,11 +622,11 @@ public static class NodeCatalog
         ["continueOnError"] = ("Tiếp tục khi lỗi", "Continue on error", "Keep the workflow running when the API call fails."),
         ["code"] = ("Mã coupon", "Coupon code", "Coupon code customers enter at checkout."),
         ["maxDiscount"] = ("Giảm tối đa", "Max discount", "Maximum discount amount per order."),
-        ["channel"] = ("Kênh", "Channel", "Channel to send the notification on."),
+        ["channel"] = ("Kênh gửi", "Channel", "Channel to send the notification on."),
         ["credentialId"] = ("Khoá kết nối (header API)", "Credential (API header)",
             "Saved vault credential; the server attaches its header when calling. " +
             "The secret never appears in the workflow or run history."),
-        ["smtpCredentialId"] = ("Khoá email SMTP", "SMTP credential",
+        ["smtpCredentialId"] = ("Khoá Gmail (SMTP)", "Gmail (SMTP) credential",
             "SMTP credential used to send real email. Empty = first SMTP credential of the shop; " +
             "no SMTP credential = outbox."),
         ["slackCredentialId"] = ("Khoá Slack webhook", "Slack credential",

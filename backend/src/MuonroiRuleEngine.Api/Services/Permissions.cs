@@ -48,7 +48,7 @@ public static class Permissions
         (CampaignsManage, "Chạy campaign"),
         (UsersManage, "Quản lý người dùng"),
         (SettingsManage, "Cài đặt hệ thống"),
-        (CredentialsManage, "Quản lý khoá kết nối (API/SMTP/Slack)"),
+        (CredentialsManage, "Quản lý khoá kết nối (Gmail (SMTP)/Slack/Telegram/Zalo OA/API)"),
         (DashboardView, "Xem tổng quan"),
         (BillingManage, "Gói & thanh toán"),
         (TenantsManage, "Quản lý tenant (chỉ host)")

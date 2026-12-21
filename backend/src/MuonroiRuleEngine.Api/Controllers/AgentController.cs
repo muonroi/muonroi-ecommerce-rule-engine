@@ -122,8 +122,8 @@ public sealed class AgentController(
                 templates = "HTTP url/body/headers chèn {{tenFact}}; bí mật dùng khoá vault " +
                             "(config credentialId/smtpCredentialId/slackCredentialId = id khoá của shop, " +
                             "xem dropdown optionsSource) hoặc {{env:TEN_BIEN}}; không lưu bí mật vào " +
-                            "workflow/lịch sử. Notification chèn {tenFact} và gửi email/Slack thật khi " +
-                            "shop có khoá SMTP/Slack, chưa có thì ghi hộp thư đi. " +
+                            "workflow/lịch sử. Notification chèn {tenFact} và gửi thật qua Gmail (SMTP)/Slack/Telegram/Zalo OA khi " +
+                            "shop có khoá kênh tương ứng ở Kết nối & khoá, chưa có thì ghi hộp thư đi và nói rõ chưa gửi thật. " +
                             "Người dùng cuối không cần biết cú pháp này — agent viết giúp.",
                 httpOutputs = "Sau node http-request: httpStatus, httpBody, và http_<trường> nếu API trả JSON."
             },
@@ -143,7 +143,7 @@ public sealed class AgentController(
                 guards = "SSRF guard cho HTTP node, webhook tối đa 256 KB, secret bị che (••••••••) trong mọi " +
                          "phản hồi workflow/JSON/lịch sử và bản nhân bản không kế thừa secret; webhook nhận ký " +
                          "HMAC X-Muonroi-Signature + X-Muonroi-Timestamp (chống replay) hoặc header X-Webhook-Secret cũ; " +
-                         "thông báo gửi email/Slack thật khi shop có khoá vault tương ứng, chưa có thì ghi hộp thư đi."
+                         "thông báo gửi thật qua Gmail (SMTP)/Slack/Telegram/Zalo OA khi shop có khoá vault tương ứng ở Kết nối & khoá, chưa có thì ghi hộp thư đi."
             },
             nodes = NodeCatalog.All.Select(d => new
             {

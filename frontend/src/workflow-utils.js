@@ -35,7 +35,7 @@ export const NODE_DEFS = {
   discount:     {icon:'percent', label:'Mức giảm campaign', group:'Xử lý dữ liệu', desc:'% giảm và giỏ hàng giả định', generic:true},
   createCoupon: {icon:'ticket', label:'Tạo coupon', group:'Hành động', desc:'Tạo mã giảm giá thật trong hệ thống', generic:true},
   approval:     {icon:'checkCircle', label:'Cần duyệt', group:'Hành động', desc:'Tạo yêu cầu duyệt trong hộp thư đi', generic:true},
-  notification: {icon:'bell', label:'Gửi thông báo', group:'Hành động', desc:'Gửi email/Slack thật khi có khoá kết nối, chưa có thì ghi hộp thư đi', generic:true},
+  notification: {icon:'bell', label:'Gửi thông báo', group:'Hành động', desc:'Gửi thật qua Gmail (SMTP)/Slack/Telegram/Zalo OA khi có khoá ở Kết nối & khoá, chưa có thì ghi hộp thư đi', generic:true},
   generatePdf:  {icon:'file', label:'Tạo PDF', group:'Hành động', desc:'Xếp hàng tạo PDF vào hộp thư đi', generic:true},
   loop:         {icon:'repeat', label:'Lặp qua danh sách', group:'Luồng nâng cao', desc:'Lặp từng mục, gom kết quả', generic:true},
   merge:        {icon:'merge', label:'Gộp nhánh (chờ hội tụ)', group:'Luồng nâng cao', desc:'Chờ các nhánh xong rồi gộp dữ liệu', generic:true},
@@ -109,8 +109,8 @@ export const CONFIG_FIELDS = {
   approval: [F('message','Nội dung yêu cầu duyệt','string','Đơn cần duyệt')],
   createCoupon: [F('code','Mã coupon','string','STUDIO10'), F('percent','Giảm (%)','number',10),
     F('maxDiscount','Giảm tối đa (₫)','number',100000)],
-  notification: [F('channel','Kênh','string','email',['email','slack','sms','zalo']),
-    F('smtpCredentialId','Khoá email SMTP'), F('slackCredentialId','Khoá Slack webhook'),
+  notification: [F('channel','Kênh gửi','string','email',['email','slack','telegram','zalo','sms']),
+    F('smtpCredentialId','Khoá Gmail (SMTP)'), F('slackCredentialId','Khoá Slack webhook'),
     F('to','Email người nhận'), F('subject','Tiêu đề email','string','Thông báo từ Muonroi Studio'),
     F('message','Nội dung','string','Xin chào {name}!')],
   generatePdf: [F('templateId','Mẫu PDF đã lưu'),
@@ -299,9 +299,10 @@ export function sentenceFor(node) {
     case 'createCoupon': return `Tạo coupon ${c.code || 'STUDIO10'} giảm ${c.percent || 10}%`;
     case 'approval': return `Tạo yêu cầu duyệt: ${c.message || 'Cần duyệt'}`;
     case 'notification': {
-      const channelLabel = {email:'email', slack:'Slack', sms:'SMS', zalo:'Zalo'}[c.channel || 'email']
-        || c.channel;
-      const credId = c.channel === 'slack' ? c.slackCredentialId : c.smtpCredentialId;
+      const channelLabel = {email:'Gmail (SMTP)', slack:'Slack', sms:'SMS',
+        zalo:'Zalo OA', telegram:'Telegram'}[c.channel || 'email'] || c.channel;
+      const credId = c.channel === 'slack' ? c.slackCredentialId
+        : c.channel === 'email' ? c.smtpCredentialId : '';
       const cred = credId ? credentialOptions(c.channel === 'slack' ? 'slackCredentials' : 'smtpCredentials')
         .find(o => String(o.value) === String(credId)) : null;
       return `Gửi ${channelLabel}: “${c.message || ''}”${cred ? ` qua khoá “${cred.label}”` : ''}`;
@@ -474,7 +475,7 @@ export function pdfTemplateOptions() {
     documentType:t?.documentType || ''})).filter(t => t.value !== '');
 }
 /* Vault credential dropdowns (httpCredentials / smtpCredentials /
-   slackCredentials from /api/ui/options; signed-in users only, own tenant,
+   slackCredentials / telegramCredentials / zaloCredentials from /api/ui/options; signed-in users only, own tenant,
    label carries name + last4 — never the secret). */
 export function credentialOptions(source) {
   const list = S.uiOptions?.[source];

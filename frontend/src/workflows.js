@@ -2,7 +2,7 @@
    Split from the former wwwroot/studio.js; user-facing strings stay Vietnamese. */
 import { S } from './state.js';
 import { api, client, handleApiKeyError, currentTenantId } from './api.js';
-import { ensureNodesVisible, fitToView, refreshWorkflow } from './workflow-editor.js';
+import { ensureNodesVisible, fitToView, refreshUiOptions, refreshWorkflow } from './workflow-editor.js';
 import { icon } from './icons.js';
 import { switchTab } from './main.js';
 import { notifyPresence } from './embed.js';
@@ -47,11 +47,14 @@ export async function loadTemplate(key, name) {
   refreshWorkflow();
   fitToView();
 }
-export async function loadSavedWorkflows() {
+export async function loadSavedWorkflows(selectId) {
   try {
     const list = await client().workflows.list();
+    const keep = selectId ?? $('wfSaved').value;
     $('wfSaved').innerHTML = '<option value="">— chọn để mở —</option>' +
       list.map(w => `<option value="${w.id}">${esc(w.name)} · v${w.version} · ${w.status === 'published' ? 'đã xuất bản' : 'nháp'}</option>`).join('');
+    if (keep && list.some(w => String(w.id) === String(keep)))
+      $('wfSaved').value = String(keep);
   } catch { /* optional */ }
 }
 async function warnQuotaBeforeCreate(actionLabel) {
@@ -97,8 +100,10 @@ export async function saveWorkflow(status) {
     $('aiBanner').hidden = true;
     ensureNodesVisible(); // lưu không nhảy zoom, chỉ fit lại nếu canvas trống
     renderPublishInfo(saved, status);
-    loadSavedWorkflows();
-    loadMyWorkflows();
+    // Dropdown “đã lưu” + dropdown quy trình con (uiOptions) cập nhật ngay
+    // sau lưu/xuất bản, không chờ mở lại tab hay reload trang.
+    await Promise.all([loadSavedWorkflows(saved.id), loadMyWorkflows(),
+      refreshUiOptions(true)]);
   } catch (e) {
     if (e?.status === 409) {
       toast('Không lưu được: ' + e.message, 10000);
@@ -190,7 +195,7 @@ export async function loadMyWorkflows() {
           toast(`Đã nhân bản thành “${copy.name}” (bản nháp).` + (copy.secretCleared
             ? ' Bản sao không kế thừa khoá bí mật webhook — hãy mở bản sao, tạo khoá ngẫu nhiên mới rồi mới xuất bản.'
             : ''), copy.secretCleared ? 10000 : undefined);
-          loadMyWorkflows(); loadSavedWorkflows();
+          await Promise.all([loadMyWorkflows(), loadSavedWorkflows(), refreshUiOptions(true)]);
         } catch (e) { toast('Không nhân bản được: ' + e.message); }
       }));
     $('myWorkflows').querySelectorAll('[data-wf-rename]').forEach(b =>
@@ -201,7 +206,7 @@ export async function loadMyWorkflows() {
         try {
           await client().workflows.rename(b.dataset.wfRename, name.trim());
           toast('Đã đổi tên quy trình.');
-          loadMyWorkflows(); loadSavedWorkflows();
+          await Promise.all([loadMyWorkflows(), loadSavedWorkflows(), refreshUiOptions(true)]);
         } catch (e) { toast('Không đổi tên được: ' + e.message); }
       }));
     $('myWorkflows').querySelectorAll('[data-wf-del]').forEach(b =>
@@ -212,7 +217,7 @@ export async function loadMyWorkflows() {
         try {
           await client().workflows.delete(b.dataset.wfDel);
           toast('Đã xoá workflow.');
-          loadMyWorkflows(); loadSavedWorkflows();
+          await Promise.all([loadMyWorkflows(), loadSavedWorkflows(), refreshUiOptions(true)]);
         } catch (e) { toast('Không xoá được: ' + e.message); }
       }));
   } catch (e) { $('myWorkflows').textContent = e.message; }
