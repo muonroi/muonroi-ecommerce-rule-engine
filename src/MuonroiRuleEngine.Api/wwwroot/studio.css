@@ -75,7 +75,7 @@ input[type=checkbox]{width:20px;height:20px}
 .node .node-summary{font-size:12.5px;color:#405353;line-height:1.45;margin-top:5px}
 .node .node-effect{font-size:12.5px;font-weight:750;color:var(--brand-dark);margin-top:6px}
 .node .lock{font-size:11px;background:#eef2f2;border-radius:999px;padding:2px 7px;color:var(--muted);white-space:nowrap}
-.node .port{position:absolute;right:-13px;top:50%;transform:translateY(-50%);width:26px;height:26px;border-radius:50%;
+.node .port{position:absolute;right:-15px;top:50%;transform:translateY(-50%);width:30px;height:30px;border-radius:50%;
   border:2px solid var(--brand);background:#fff;color:var(--brand);cursor:pointer;font-size:12px;line-height:1;z-index:2}
 .node .del{border:0;background:transparent;color:var(--bad);font-size:16px;cursor:pointer;padding:2px 5px}
 .edge-label{font-size:12px;font-weight:800;fill:#405353}
@@ -141,3 +141,11 @@ th,td{border-bottom:1px solid #e3eaea;padding:9px 7px;text-align:left;vertical-a
 #canvas{will-change:transform}
 .palette-item,.field-item,.wizard-step,.control{cursor:grab}
 .palette-item:active,.field-item:active,.wizard-step:active,.control:active{cursor:grabbing}
+
+.node .port{z-index:6;touch-action:none;transition:transform .12s,background .12s,color .12s}
+.node .port:hover{background:var(--brand);color:#fff;transform:translateY(-50%) scale(1.18)}
+.node .port-in{position:absolute;left:-8px;top:50%;transform:translateY(-50%);width:14px;height:14px;
+  border-radius:50%;border:2px solid var(--brand);background:#fff;z-index:6;pointer-events:none}
+.node.connect-target{border-style:dashed}
+.node.drop-hover{border-color:var(--ok);box-shadow:0 0 0 4px rgba(19,115,51,.30)}
+.temp-edge{fill:none;stroke:var(--brand);stroke-width:3;stroke-dasharray:7 5;pointer-events:none}

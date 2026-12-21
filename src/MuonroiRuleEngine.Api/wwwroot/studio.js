@@ -273,7 +273,8 @@ function renderCanvas() {
       </div>
       <div class="node-summary">${esc(sentenceFor(n))}</div>
       ${eff ? `<div class="node-effect">${esc(eff.effectText)}</div>` : ''}
-      <button class="port" data-port="${n.id}" aria-label="Nối từ bước ${esc(n.label)}" title="Bấm rồi bấm bước đích để nối">●</button>
+      <span class="port-in" aria-hidden="true"></span>
+      <button class="port" data-port="${n.id}" aria-label="Nối từ bước ${esc(n.label)}" title="Kéo từ đây tới bước đích để nối (hoặc bấm rồi bấm bước đích)">●</button>
     </div>`;
   }).join('');
   renderEdges();
@@ -296,11 +297,9 @@ function renderCanvas() {
   wrap.querySelectorAll('[data-del-node]').forEach(b =>
     b.addEventListener('click', e => { e.stopPropagation(); deleteNode(b.dataset.delNode); }));
   wrap.querySelectorAll('[data-port]').forEach(b =>
-    b.addEventListener('click', e => {
-      e.stopPropagation();
-      connectFrom = b.dataset.port;
-      toast('Đang nối: hãy bấm vào bước đích.');
-      renderCanvas();
+    b.addEventListener('pointerdown', e => {
+      e.stopPropagation(); e.preventDefault();
+      startConnectDrag(e, b.dataset.port);
     }));
 }
 
@@ -338,6 +337,54 @@ function finishConnect(targetId) {
   toast(kind === 'true' ? 'Đã nối nhánh Đúng.' : kind === 'false' ? 'Đã nối nhánh Sai.' : 'Đã nối hai bước.');
 }
 
+function startConnectDrag(e, fromId) {
+  const from = nodeById(fromId);
+  if (!from) return;
+  connectFrom = fromId;
+  document.querySelectorAll('.node').forEach(n => {
+    n.classList.toggle('connecting', n.dataset.node === fromId);
+    n.classList.toggle('connect-target', n.dataset.node !== fromId);
+  });
+  const svg = $('edges');
+  const NS = 'http://www.w3.org/2000/svg';
+  const temp = document.createElementNS(NS, 'path');
+  temp.setAttribute('class', 'temp-edge');
+  svg.appendChild(temp);
+  const startX = e.clientX, startY = e.clientY;
+  let moved = false, raf = 0, last = e;
+  const draw = () => {
+    raf = 0;
+    const rect = $('canvas').getBoundingClientRect();
+    const tx = (last.clientX - rect.left) / zoom, ty = (last.clientY - rect.top) / zoom;
+    const [x1, y1] = nodeCenterRight(from);
+    const mid = Math.max(50, Math.abs(tx - x1) / 2);
+    temp.setAttribute('d', `M ${x1} ${y1} C ${x1 + mid} ${y1}, ${tx - mid} ${ty}, ${tx} ${ty}`);
+    document.querySelectorAll('.node.connect-target').forEach(n => n.classList.remove('drop-hover'));
+    const hover = document.elementFromPoint(last.clientX, last.clientY)?.closest?.('.node');
+    if (hover && hover.dataset.node !== fromId) hover.classList.add('drop-hover');
+  };
+  const move = ev => {
+    last = ev;
+    if (Math.abs(ev.clientX - startX) + Math.abs(ev.clientY - startY) > 5) moved = true;
+    if (!raf) raf = requestAnimationFrame(draw);
+  };
+  const cleanup = () => {
+    document.removeEventListener('pointermove', move);
+    document.removeEventListener('pointerup', up);
+    if (raf) cancelAnimationFrame(raf);
+    temp.remove();
+    document.querySelectorAll('.node').forEach(n => n.classList.remove('connect-target', 'drop-hover'));
+  };
+  const up = ev => {
+    cleanup();
+    if (!moved) { toast('Đang nối: hãy bấm vào bước đích.'); return; }
+    const target = document.elementFromPoint(ev.clientX, ev.clientY)?.closest?.('.node');
+    if (target && target.dataset.node !== fromId) finishConnect(target.dataset.node);
+    else { connectFrom = null; renderCanvas(); toast('Chưa nối được: hãy thả chuột ngay trên bước đích.'); }
+  };
+  document.addEventListener('pointermove', move, {passive: true});
+  document.addEventListener('pointerup', up);
+}
 function edgePathD(a, b) {
   const [x1, y1] = nodeCenterRight(a), [x2, y2] = nodeCenterLeft(b);
   const mid = Math.max(50, Math.abs(x2 - x1) / 2);
@@ -1383,6 +1430,9 @@ async function init() {
     });
   }, {passive: true});
   document.addEventListener('pointerup', () => { panning = null; });
+  document.addEventListener('keydown', e => {
+    if (e.key === 'Escape' && connectFrom) { connectFrom = null; renderCanvas(); toast('Đã huỷ nối.'); }
+  });
   wrap.addEventListener('dragover', e => e.preventDefault());
   wrap.addEventListener('drop', e => {
     e.preventDefault();
