@@ -94,7 +94,8 @@ public sealed class UiActivationTokenService
 
     /// <summary>Mint a 30-minute activation token (see class remarks for the
     /// soft-downgrade rule). Audited via IMLog without the token itself.</summary>
-    public ActivationResult Issue(string tenantId = "default", string subject = "ui")
+    public ActivationResult Issue(string tenantId = "default", string subject = "ui",
+        string role = Permissions.RoleUser, string[]? permissions = null, string? edition = null)
     {
         bool licensed = Licensed;
         string tier = licensed ? _license.TrustedTier.ToString() : LicenseTier.Free.ToString();
@@ -112,6 +113,9 @@ public sealed class UiActivationTokenService
             sub = subject,
             iss = Issuer,
             tenant = tenantId,
+            role,
+            permissions = permissions ?? Permissions.For(role, isHostAdmin: false),
+            edition = edition ?? tier,
             tier,
             features,
             scope,

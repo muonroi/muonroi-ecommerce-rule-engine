@@ -167,6 +167,15 @@ using (IServiceScope scope = app.Services.CreateScope())
 {
     AppDbContext db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
     await SeedData.SeedAsync(db);
+    // Tenant edition follows the verified license tier (Enterprise on the
+    // public demo); billing/subscription lifecycle comes later.
+    if (preVerifiedLicense.IsValid && preVerifiedLicense.TrustedTier != LicenseTier.Free)
+    {
+        string edition = preVerifiedLicense.TrustedTier.ToString();
+        foreach (Shop shop in db.Shops.Where(s => s.Edition != edition))
+            shop.Edition = edition;
+        await db.SaveChangesAsync();
+    }
     var startupLog = scope.ServiceProvider.GetRequiredService<IMLog<Program>>();
     startupLog.Info(
         "Muonroi Rule Engine started: version {Version}, environment {Environment}, " +
@@ -228,15 +237,39 @@ if (!string.IsNullOrWhiteSpace(apiKey) || requireUserForMutations)
              context.Request.Method is "POST" or "PUT" or "DELETE");
         bool apiKeyOk = !string.IsNullOrWhiteSpace(apiKey) &&
             string.Equals(context.Request.Headers["X-Api-Key"], apiKey, StringComparison.Ordinal);
-        if (isAdminMutation && !apiKeyOk && userAuth.Resolve(context) is null)
+        if (isAdminMutation && !apiKeyOk)
         {
-            context.Response.StatusCode = StatusCodes.Status401Unauthorized;
-            await context.Response.WriteAsJsonAsync(new
+            UserAuthService.SessionUser? sessionUser = userAuth.Resolve(context);
+            if (sessionUser is null)
             {
-                error = "Bạn cần đăng nhập (hoặc gửi khoá ApiKey) để thực hiện thao tác này. " +
-                        "Hãy đăng nhập ở Muonroi Studio — có sẵn tài khoản demo để thử ngay."
-            });
-            return;
+                context.Response.StatusCode = StatusCodes.Status401Unauthorized;
+                await context.Response.WriteAsJsonAsync(new
+                {
+                    error = "Bạn cần đăng nhập (hoặc gửi khoá ApiKey) để thực hiện thao tác này. " +
+                            "Hãy đăng nhập ở Muonroi Studio — có sẵn tài khoản demo để thử ngay."
+                });
+                return;
+            }
+            // Role/permission check per Studio feature (Admin: all;
+            // User: workflows/pdf only — campaigns/users/settings are Admin).
+            string requiredPermission =
+                path.Equals("/api/studio/campaigns/run", StringComparison.OrdinalIgnoreCase)
+                    ? Permissions.CampaignsManage
+                : path.Equals("/api/studio/pdf-templates", StringComparison.OrdinalIgnoreCase)
+                    ? Permissions.PdfManage
+                : path.Equals("/api/studio/logs", StringComparison.OrdinalIgnoreCase)
+                    ? Permissions.SettingsManage
+                    : Permissions.WorkflowsManage;
+            if (!sessionUser.Has(requiredPermission))
+            {
+                context.Response.StatusCode = StatusCodes.Status403Forbidden;
+                await context.Response.WriteAsJsonAsync(new
+                {
+                    error = $"Tài khoản của bạn chưa có quyền {requiredPermission}. " +
+                            "Hãy nhờ quản trị shop (Admin) thực hiện hoặc cấp quyền."
+                });
+                return;
+            }
         }
         await next();
     });

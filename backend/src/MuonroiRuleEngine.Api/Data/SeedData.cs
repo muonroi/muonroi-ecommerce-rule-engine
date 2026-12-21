@@ -31,6 +31,8 @@ public static class SeedData
         bool postgres = db.Database.ProviderName?.Contains("Npgsql", StringComparison.OrdinalIgnoreCase) == true;
         string id = postgres ? "\"Id\" SERIAL PRIMARY KEY" : "\"Id\" INTEGER PRIMARY KEY AUTOINCREMENT";
         string dt = postgres ? "TIMESTAMP" : "TEXT";
+        string boolean = postgres ? "BOOLEAN" : "INTEGER";
+        string falseValue = postgres ? "FALSE" : "0";
         // Interpolated fragments are internal constants (provider-specific DDL), never user input.
 #pragma warning disable EF1002
         await db.Database.ExecuteSqlRawAsync($"""
@@ -49,11 +51,13 @@ public static class SeedData
                 "Subject" TEXT NOT NULL, "Body" TEXT NOT NULL, "CreatedAt" {dt} NOT NULL);
             CREATE TABLE IF NOT EXISTS "Users" (
                 {id}, "Email" TEXT NOT NULL, "DisplayName" TEXT NOT NULL,
-                "PasswordHash" TEXT NOT NULL, "TenantId" TEXT NOT NULL, "CreatedAt" {dt} NOT NULL);
+                "PasswordHash" TEXT NOT NULL, "TenantId" TEXT NOT NULL, "CreatedAt" {dt} NOT NULL,
+                "Role" TEXT NOT NULL DEFAULT 'User', "IsHostAdmin" {boolean} NOT NULL DEFAULT {falseValue});
             CREATE UNIQUE INDEX IF NOT EXISTS "IX_Users_Email" ON "Users" ("Email");
             """, ct);
 #pragma warning restore EF1002
         await EnsurePhase3SchemaAsync(db, postgres, id, dt, ct);
+        await EnsureAuthSchemaAsync(db, postgres, dt, ct);
     }
 
     /// <summary>Phase 3 additive schema: webhook/schedule columns on Workflows +
@@ -128,6 +132,47 @@ public static class SeedData
 #pragma warning restore EF1002
     }
 
+    /// <summary>Additive auth/SaaS columns on existing DBs (Users role/host,
+    /// Shops edition/subscription). Idempotent on SQLite + Postgres.</summary>
+    private static async Task EnsureAuthSchemaAsync(
+        AppDbContext db, bool postgres, string dt, CancellationToken ct)
+    {
+        (string Table, string Name, string Type)[] columns =
+        [
+            ("Users", "Role", "TEXT NOT NULL DEFAULT 'User'"),
+            ("Users", "IsHostAdmin",
+                postgres ? "BOOLEAN NOT NULL DEFAULT FALSE" : "INTEGER NOT NULL DEFAULT 0"),
+            ("Shops", "Edition", "TEXT NOT NULL DEFAULT 'Free'"),
+            ("Shops", "SubscriptionStatus", "TEXT NOT NULL DEFAULT 'active'"),
+            ("Shops", "SubscriptionEndsAt", $"{dt} NULL")
+        ];
+#pragma warning disable EF1002
+        if (postgres)
+        {
+            foreach ((string table, string name, string type) in columns)
+                await db.Database.ExecuteSqlRawAsync(
+                    $"ALTER TABLE \"{table}\" ADD COLUMN IF NOT EXISTS \"{name}\" {type}", ct);
+        }
+        else
+        {
+            foreach (string table in columns.Select(c => c.Table).Distinct())
+            {
+                var existing = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                await using var cmd = db.Database.GetDbConnection().CreateCommand();
+                cmd.CommandText = $"PRAGMA table_info(\"{table}\")";
+                if (cmd.Connection!.State != System.Data.ConnectionState.Open)
+                    await cmd.Connection.OpenAsync(ct);
+                await using var reader = await cmd.ExecuteReaderAsync(ct);
+                while (await reader.ReadAsync(ct)) existing.Add(reader.GetString(1));
+                foreach ((string t, string name, string type) in columns.Where(c => c.Table == table))
+                    if (!existing.Contains(name))
+                        await db.Database.ExecuteSqlRawAsync(
+                            $"ALTER TABLE \"{t}\" ADD COLUMN \"{name}\" {type}", ct);
+            }
+        }
+#pragma warning restore EF1002
+    }
+
     private static async Task SeedStudioDefaultsAsync(AppDbContext db, CancellationToken ct)
     {
         if (!await db.Workflows.AnyAsync(ct))
@@ -176,17 +221,41 @@ public static class SeedData
     /// demo-grade credential: change/disable outside the public demo.</summary>
     public const string DemoEmail = "demo@muonroi.com";
     public const string DemoPassword = "Demo@12345";
+    public const string HostAdminEmail = "host@muonroi.com";
+    public const string HostAdminPassword = "Host@12345";
 
     private static async Task SeedDemoUserAsync(AppDbContext db, CancellationToken ct)
     {
-        if (await db.Users.AnyAsync(u => u.Email == DemoEmail, ct)) return;
-        db.Users.Add(new AppUser
+        // Demo user = Admin of the demo tenant so every Studio feature is tryable.
+        AppUser? demo = await db.Users.FirstOrDefaultAsync(u => u.Email == DemoEmail, ct);
+        if (demo is null)
         {
-            Email = DemoEmail,
-            DisplayName = "Tài khoản demo",
-            PasswordHash = Services.PasswordHasher.Hash(DemoPassword),
-            TenantId = "default"
-        });
+            db.Users.Add(new AppUser
+            {
+                Email = DemoEmail,
+                DisplayName = "Tài khoản demo",
+                PasswordHash = Services.PasswordHasher.Hash(DemoPassword),
+                TenantId = "default",
+                Role = Services.Permissions.RoleAdmin
+            });
+        }
+        else if (demo.Role != Services.Permissions.RoleAdmin)
+        {
+            demo.Role = Services.Permissions.RoleAdmin;
+        }
+        // Host admin = platform side, manages tenants (pseudo-tenant "host").
+        if (!await db.Users.AnyAsync(u => u.Email == HostAdminEmail, ct))
+        {
+            db.Users.Add(new AppUser
+            {
+                Email = HostAdminEmail,
+                DisplayName = "Quản trị hệ thống (host)",
+                PasswordHash = Services.PasswordHasher.Hash(HostAdminPassword),
+                TenantId = "host",
+                Role = Services.Permissions.RoleAdmin,
+                IsHostAdmin = true
+            });
+        }
         await db.SaveChangesAsync(ct);
     }
 

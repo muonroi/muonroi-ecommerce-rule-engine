@@ -1,5 +1,7 @@
 using System.Text;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.EntityFrameworkCore;
+using MuonroiRuleEngine.Api.Data;
 using MuonroiRuleEngine.Api.Services;
 
 namespace MuonroiRuleEngine.Api.Controllers;
@@ -17,7 +19,8 @@ namespace MuonroiRuleEngine.Api.Controllers;
 public sealed class UiContractController(
     UiContractService contract,
     UiActivationTokenService activation,
-    UserAuthService auth) : ControllerBase
+    UserAuthService auth,
+    AppDbContext db) : ControllerBase
 {
     /// <summary>Shared node/graph/error contract, generated from NodeCatalog.
     /// ETag + Cache-Control: private, max-age=60; If-None-Match -> 304.</summary>
@@ -43,7 +46,7 @@ public sealed class UiContractController(
     /// callers get 401. Free/invalid license still gets a limited ui-oss
     /// token (soft downgrade) once signed in.</summary>
     [HttpPost("activation-token")]
-    public IActionResult ActivationToken()
+    public async Task<IActionResult> ActivationToken(CancellationToken ct)
     {
         UserAuthService.SessionUser? user = auth.Resolve(HttpContext);
         if (user is null)
@@ -52,11 +55,16 @@ public sealed class UiContractController(
                 error = "Bạn cần đăng nhập trước khi kích hoạt giao diện. " +
                         "Hãy đăng nhập ở Muonroi Studio (có sẵn tài khoản demo để thử ngay)."
             });
-        UiActivationTokenService.ActivationResult result =
-            activation.Issue(user.TenantId, user.Email);
+        string? edition = await db.Shops
+            .Where(s => s.TenantId == user.TenantId)
+            .Select(s => s.Edition).FirstOrDefaultAsync(ct);
+        UiActivationTokenService.ActivationResult result = activation.Issue(
+            user.TenantId, user.Email, user.Role, user.PermissionsList, edition);
         return Ok(new
         {
             tenant = user.TenantId,
+            role = user.Role,
+            permissions = user.PermissionsList,
             token = result.Token,
             tokenType = "Bearer",
             expiresAt = result.ExpiresAt,

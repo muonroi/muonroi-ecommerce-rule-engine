@@ -7,6 +7,8 @@ import { $, toast } from './util.js';
 
 export const DEMO_EMAIL = 'demo@muonroi.com';
 export const DEMO_PASSWORD = 'Demo@12345';
+export const HOST_EMAIL = 'host@muonroi.com';
+export const HOST_PASSWORD = 'Host@12345';
 
 const esc = (v) => String(v ?? '').replace(/[&<>"']/g,
   (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -22,7 +24,8 @@ function renderAuthState() {
   if (currentUser) {
     area.innerHTML =
       `<span class="badge" title="Shop (tenant): ${esc(currentUser.tenantId || 'default')}">` +
-      `Xin chào, ${esc(currentUser.displayName || currentUser.email)}</span>` +
+      `Xin chào, ${esc(currentUser.displayName || currentUser.email)}` +
+      ` · ${currentUser.isHostAdmin ? 'Host admin' : esc(currentUser.role || 'User')}</span>` +
       `<button id="logoutBtn" class="btn small secondary" type="button">Đăng xuất</button>`;
     $('logoutBtn').addEventListener('click', logout);
   } else {
@@ -82,14 +85,16 @@ export async function initAuth() {
     mode = mode === 'login' ? 'register' : 'login';
     renderMode();
   });
-  $('authDemo').addEventListener('click', async () => {
+  const quickLogin = async (email, password) => {
     mode = 'login';
-    $('authEmail').value = DEMO_EMAIL;
-    $('authPassword').value = DEMO_PASSWORD;
+    $('authEmail').value = email;
+    $('authPassword').value = password;
     $('authError').textContent = '';
-    try { await submitAuth(DEMO_EMAIL, DEMO_PASSWORD); }
+    try { await submitAuth(email, password); }
     catch (e) { $('authError').textContent = e.message; }
-  });
+  };
+  $('authDemo').addEventListener('click', () => quickLogin(DEMO_EMAIL, DEMO_PASSWORD));
+  $('authHost')?.addEventListener('click', () => quickLogin(HOST_EMAIL, HOST_PASSWORD));
   $('authForm').addEventListener('submit', async (event) => {
     event.preventDefault();
     $('authError').textContent = '';

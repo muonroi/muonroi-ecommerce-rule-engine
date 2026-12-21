@@ -12,7 +12,7 @@
     "check": "node scripts/check.mjs"
   },
   "dependencies": {
-    "@muonroi/ui-engine-client": "^0.3.0",
+    "@muonroi/ui-engine-client": "^0.3.1",
     "@muonroi/ui-engine-contract": "^0.2.0"
   }
 }

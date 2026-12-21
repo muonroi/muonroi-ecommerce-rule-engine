@@ -12,6 +12,12 @@ public sealed class Shop
     public decimal HighValueThreshold { get; set; } = 1000m;
     public decimal MaxDiscountRate { get; set; } = 0.40m;
     public int ReviewRiskScoreThreshold { get; set; } = 60;
+    /// <summary>SaaS edition for this tenant (seeded from the verified
+    /// license tier, e.g. Enterprise; billing/subscription comes later).</summary>
+    public string Edition { get; set; } = "Free";
+    /// <summary>active | trialing | past-due | cancelled (placeholder until billing).</summary>
+    public string SubscriptionStatus { get; set; } = "active";
+    public DateTime? SubscriptionEndsAt { get; set; }
 }
 
 /// <summary>
@@ -182,6 +188,11 @@ public sealed class AppUser
     public string DisplayName { get; set; } = string.Empty;
     public string PasswordHash { get; set; } = string.Empty;
     public string TenantId { get; set; } = "default";
+    /// <summary>Admin | User within the tenant (see Permissions).</summary>
+    public string Role { get; set; } = "User";
+    /// <summary>Host-side platform admin (manages tenants), ASP.NET Zero style.
+    /// Host admins use the pseudo-tenant "host".</summary>
+    public bool IsHostAdmin { get; set; }
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
 }
 

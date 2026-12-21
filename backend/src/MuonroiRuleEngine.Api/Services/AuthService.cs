@@ -79,7 +79,12 @@ public sealed class UserAuthService
         }
     }
 
-    public sealed record SessionUser(int Id, string Email, string DisplayName, string TenantId);
+    public sealed record SessionUser(int Id, string Email, string DisplayName, string TenantId,
+        string Role = Permissions.RoleUser, bool IsHostAdmin = false)
+    {
+        public string[] PermissionsList => Permissions.For(Role, IsHostAdmin);
+        public bool Has(string permission) => PermissionsList.Contains(permission);
+    }
     public sealed record IssuedSession(string Token, DateTimeOffset ExpiresAt);
 
     public IssuedSession Issue(AppUser user)
@@ -94,6 +99,9 @@ public sealed class UserAuthService
             email = user.Email,
             name = user.DisplayName,
             tenant = user.TenantId,
+            role = user.Role,
+            hostAdmin = user.IsHostAdmin,
+            permissions = Permissions.For(user.Role, user.IsHostAdmin),
             iss = UiActivationTokenService.Issuer,
             scope = SessionScope,
             iat = now.ToUnixTimeSeconds(),
@@ -146,7 +154,9 @@ public sealed class UserAuthService
             return new SessionUser(id,
                 root.GetProperty("email").GetString() ?? "",
                 root.TryGetProperty("name", out JsonElement name) ? name.GetString() ?? "" : "",
-                root.TryGetProperty("tenant", out JsonElement tenant) ? tenant.GetString() ?? "default" : "default");
+                root.TryGetProperty("tenant", out JsonElement tenant) ? tenant.GetString() ?? "default" : "default",
+                root.TryGetProperty("role", out JsonElement role) ? role.GetString() ?? Permissions.RoleUser : Permissions.RoleUser,
+                root.TryGetProperty("hostAdmin", out JsonElement host) && host.ValueKind == JsonValueKind.True);
         }
         catch (Exception ex) when (ex is FormatException or JsonException or KeyNotFoundException)
         {

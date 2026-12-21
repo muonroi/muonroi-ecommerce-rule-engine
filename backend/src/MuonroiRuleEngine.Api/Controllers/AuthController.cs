@@ -42,7 +42,9 @@ public sealed class AuthController(AppDbContext db, UserAuthService auth) : Cont
             user = new
             {
                 id = user.Id, email = user.Email,
-                displayName = user.DisplayName, tenantId = user.TenantId
+                displayName = user.DisplayName, tenantId = user.TenantId,
+                role = user.Role, isHostAdmin = user.IsHostAdmin,
+                permissions = Permissions.For(user.Role, user.IsHostAdmin)
             }
         });
     }
@@ -103,7 +105,9 @@ public sealed class AuthController(AppDbContext db, UserAuthService auth) : Cont
             user = new
             {
                 id = user.Id, email = user.Email,
-                displayName = user.DisplayName, tenantId = user.TenantId
+                displayName = user.DisplayName, tenantId = user.TenantId,
+                role = user.Role, isHostAdmin = user.IsHostAdmin,
+                permissions = Permissions.For(user.Role, user.IsHostAdmin)
             }
         });
     }

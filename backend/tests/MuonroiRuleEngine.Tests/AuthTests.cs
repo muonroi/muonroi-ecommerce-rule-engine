@@ -3,6 +3,7 @@ using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json;
+using Microsoft.AspNetCore.Hosting;
 using Xunit;
 
 namespace MuonroiRuleEngine.Tests;
@@ -115,5 +116,125 @@ public sealed class AuthTests(ApiFactory factory) : IClassFixture<ApiFactory>
 
         HttpResponseMessage logout = await _client.PostAsync("/api/auth/logout", null);
         Assert.Equal(HttpStatusCode.OK, logout.StatusCode);
+    }
+}
+
+/// <summary>Factory with ApiKey set so the login-or-ApiKey mutation gate is on.</summary>
+public sealed class AuthzFactory : Microsoft.AspNetCore.Mvc.Testing.WebApplicationFactory<Program>
+{
+    private readonly string _dbPath = Path.Combine(Path.GetTempPath(), $"muonroi-authz-{Guid.NewGuid():N}.db");
+    protected override void ConfigureWebHost(Microsoft.AspNetCore.Hosting.IWebHostBuilder builder)
+    {
+        builder.UseSetting("ConnectionStrings:AppDb", $"Data Source={_dbPath}");
+        builder.UseSetting("Schedule:Enabled", "false");
+        builder.UseSetting("ApiKey", "test-api-key");
+        builder.UseEnvironment("Development");
+    }
+    protected override void Dispose(bool disposing)
+    {
+        base.Dispose(disposing);
+        try { File.Delete(_dbPath); } catch { /* best effort */ }
+    }
+}
+
+/// <summary>Host/tenant + role/permission model (ASP.NET Zero pattern).</summary>
+public sealed class RolePermissionTests(AuthzFactory factory) : IClassFixture<AuthzFactory>
+{
+    // No cookie jar: each call must present its Bearer explicitly.
+    private readonly HttpClient _client = factory.CreateClient(
+        new Microsoft.AspNetCore.Mvc.Testing.WebApplicationFactoryClientOptions
+        { HandleCookies = false });
+
+    private async Task<string> LoginAsync(string email, string password)
+    {
+        HttpResponseMessage res = await _client.PostAsJsonAsync("/api/auth/login",
+            new { email, password });
+        Assert.Equal(HttpStatusCode.OK, res.StatusCode);
+        return (await res.Content.ReadFromJsonAsync<JsonElement>())
+            .GetProperty("token").GetString()!;
+    }
+
+    private async Task<HttpResponseMessage> GetAsync(string path, string? token)
+    {
+        using var req = new HttpRequestMessage(HttpMethod.Get, path);
+        if (token is not null)
+            req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        return await _client.SendAsync(req);
+    }
+
+    [Fact]
+    public async Task DemoIsTenantAdmin_HostAdminListsTenants_Others403()
+    {
+        string demo = await LoginAsync("demo@muonroi.com", "Demo@12345");
+        JsonElement me = await (await GetAsync("/api/auth/me", demo))
+            .Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal("Admin", me.GetProperty("user").GetProperty("role").GetString());
+        Assert.Contains("campaigns.manage",
+            me.GetProperty("user").GetProperty("permissions").EnumerateArray()
+                .Select(p => p.GetString()));
+
+        // Tenant admin cannot list tenants; host admin can (with edition).
+        Assert.Equal(HttpStatusCode.Forbidden,
+            (await GetAsync("/api/admin/tenants", demo)).StatusCode);
+        string host = await LoginAsync("host@muonroi.com", "Host@12345");
+        HttpResponseMessage tenantsRes = await GetAsync("/api/admin/tenants", host);
+        Assert.Equal(HttpStatusCode.OK, tenantsRes.StatusCode);
+        JsonElement tenants = await tenantsRes.Content.ReadFromJsonAsync<JsonElement>();
+        JsonElement def = tenants.EnumerateArray()
+            .First(t => t.GetProperty("tenantId").GetString() == "default");
+        Assert.True(def.TryGetProperty("edition", out _));
+        Assert.True(def.GetProperty("userCount").GetInt32() >= 1);
+
+        // Tenant admin lists own users; anonymous gets 401.
+        Assert.Equal(HttpStatusCode.OK, (await GetAsync("/api/admin/users", demo)).StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized,
+            (await GetAsync("/api/admin/users", null)).StatusCode);
+    }
+
+    [Fact]
+    public async Task PlainUser_LimitedPermissions_CampaignRun403_Users403_DashboardOk()
+    {
+        string email = $"plain-{Guid.NewGuid():N}@example.com";
+        HttpResponseMessage reg = await _client.PostAsJsonAsync("/api/auth/register",
+            new { email, password = "MatKhau123" });
+        JsonElement regBody = await reg.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal("User", regBody.GetProperty("user").GetProperty("role").GetString());
+        string token = regBody.GetProperty("token").GetString()!;
+
+        Assert.Equal(HttpStatusCode.Forbidden,
+            (await GetAsync("/api/admin/users", token)).StatusCode);
+
+        using var campaign = new HttpRequestMessage(HttpMethod.Post, "/api/studio/campaigns/run");
+        campaign.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        campaign.Content = JsonContent.Create(new { });
+        Assert.Equal(HttpStatusCode.Forbidden, (await _client.SendAsync(campaign)).StatusCode);
+
+        // Anonymous mutation is 401 (gate on via ApiKey), dashboard works for User.
+        HttpResponseMessage anon = await _client.PostAsJsonAsync("/api/studio/campaigns/run", new { });
+        Assert.Equal(HttpStatusCode.Unauthorized, anon.StatusCode);
+        HttpResponseMessage dash = await GetAsync("/api/admin/dashboard", token);
+        Assert.Equal(HttpStatusCode.OK, dash.StatusCode);
+        JsonElement dashBody = await dash.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal("default", dashBody.GetProperty("tenantId").GetString());
+        Assert.True(dashBody.GetProperty("counts").TryGetProperty("workflows", out _));
+        Assert.True(dashBody.TryGetProperty("licenseTier", out _));
+    }
+
+    [Fact]
+    public async Task ActivationToken_CarriesRolePermissionsEdition()
+    {
+        string demo = await LoginAsync("demo@muonroi.com", "Demo@12345");
+        using var req = new HttpRequestMessage(HttpMethod.Post, "/api/ui/activation-token");
+        req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", demo);
+        JsonElement body = await (await _client.SendAsync(req))
+            .Content.ReadFromJsonAsync<JsonElement>();
+        string payload = body.GetProperty("token").GetString()!.Split('.')[1]
+            .Replace('-', '+').Replace('_', '/');
+        payload = payload.PadRight(payload.Length + (4 - payload.Length % 4) % 4, '=');
+        JsonElement claims = JsonDocument.Parse(Convert.FromBase64String(payload)).RootElement;
+        Assert.Equal("Admin", claims.GetProperty("role").GetString());
+        Assert.Contains("users.manage", claims.GetProperty("permissions")
+            .EnumerateArray().Select(p => p.GetString()));
+        Assert.True(claims.TryGetProperty("edition", out _));
     }
 }
