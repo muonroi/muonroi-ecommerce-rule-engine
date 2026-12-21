@@ -50,7 +50,7 @@
 <section class="entry-cards" aria-label="Bắt đầu nhanh với Studio">
   <a class="entry-card" href="/studio.html"><span class="icon"><span data-icon="puzzle" data-icon-size="28"></span></span>
     <strong>Tạo quy tắc cho dữ liệu</strong>
-    <span>Ví dụ: chặn sản phẩm giá âm bằng kéo thả, không cần lập trình.</span></a>
+    <span>Ví dụ: kiểm tra giá sản phẩm, cộng phí đóng gói bằng kéo thả, không cần lập trình.</span></a>
   <a class="entry-card" href="/studio.html"><span class="icon"><span data-icon="gift" data-icon-size="28"></span></span>
     <strong>Chạy campaign</strong>
     <span>Ví dụ: tặng coupon cho khách VIP, xem chi phí ước tính trước.</span></a>
@@ -78,12 +78,12 @@
         <select id="tier"><option>standard</option><option>silver</option><option>gold</option><option>vip</option></select></div>
     </div>
     <div class="row">
-      <div><label>Tên khách</label><input id="customerName" value="An Nguyen"/></div>
+      <div><label>Tên khách</label><input id="customerName" value="An Nguyễn"/></div>
       <div><label>Mã khách</label><input id="customerId" value="c1"/></div>
     </div>
     <div class="row">
-      <div><label>Sản phẩm</label><input id="itemName" value="Laptop"/></div>
-      <div><label>SKU</label><input id="sku" value="SKU1"/></div>
+      <div><label>Sản phẩm</label><input id="itemName" value="Áo khoác dạ nữ"/></div>
+      <div><label>SKU</label><input id="sku" value="AO-KHOAC-DA"/></div>
     </div>
     <div class="row">
       <div><label>Đơn giá (₫)</label><input id="unitPrice" type="number" step="1000" value="600000"/></div>
@@ -91,7 +91,7 @@
         <div class="row"><input id="quantity" type="number" value="1"/><input id="stock" type="number" value="5"/></div></div>
     </div>
     <div class="row">
-      <div><label>Danh mục</label><input id="category" value="electronics"/></div>
+      <div><label>Danh mục</label><input id="category" value="fashion"/></div>
       <div><label>Coupon (tuỳ chọn — để trống = không áp)</label><input id="couponCode" value="WELCOME10" placeholder="Để trống = không áp coupon"/></div>
     </div>
     <div class="row">
@@ -152,10 +152,10 @@ const fmtDateTime = v => new Intl.DateTimeFormat('vi-VN',{timeZone:'Asia/Ho_Chi_
 const decisionVi = d => ({approve:'Duyệt tự động',review:'Cần duyệt tay',reject:'Từ chối'}[d] || d);
 
 const scenarios = {
-  vip:     {tenantId:'default',tier:'vip',customerName:'An Nguyen',customerId:'c1',itemName:'Laptop Pro 14',sku:'SKU1',unitPrice:600000,quantity:1,stock:5,category:'electronics',couponCode:'WELCOME10',region:'VN-HCM',country:'VN',loyaltyYears:6,ordersLastHour:0,failedPayments24h:0,couponUses24h:0,isFirstOrder:false,isCampaignPeriod:false},
-  stock:   {tenantId:'default',tier:'standard',customerName:'Binh Tran',customerId:'c2',itemName:'Điện thoại',sku:'SKU9',unitPrice:300000,quantity:2,stock:1,category:'electronics',couponCode:'',region:'VN-HN',country:'VN',loyaltyYears:0,ordersLastHour:0,failedPayments24h:0,couponUses24h:0,isFirstOrder:false,isCampaignPeriod:false},
-  risk:    {tenantId:'default',tier:'standard',customerName:'Risky Buyer',customerId:'c3',itemName:'Đồng hồ',sku:'SKU2',unitPrice:800000,quantity:1,stock:3,category:'fashion',couponCode:'SALE20',region:'INTL',country:'US',loyaltyYears:0,ordersLastHour:12,failedPayments24h:4,couponUses24h:9,isFirstOrder:false,isCampaignPeriod:false},
-  fashion: {tenantId:'fashion-shop',tier:'gold',customerName:'Chi Le',customerId:'c4',itemName:'Váy mùa hè',sku:'DRS1',unitPrice:180000,quantity:2,stock:10,category:'fashion',couponCode:'FASHION15',region:'VN-HCM',country:'VN',loyaltyYears:3,ordersLastHour:0,failedPayments24h:0,couponUses24h:0,isFirstOrder:true,isCampaignPeriod:true}
+  vip:     {tenantId:'default',tier:'vip',customerName:'An Nguyễn',customerId:'c1',itemName:'Áo khoác dạ nữ',sku:'AO-KHOAC-DA',unitPrice:600000,quantity:1,stock:5,category:'fashion',couponCode:'WELCOME10',region:'VN-HCM',country:'VN',loyaltyYears:6,ordersLastHour:0,failedPayments24h:0,couponUses24h:0,isFirstOrder:false,isCampaignPeriod:false},
+  stock:   {tenantId:'default',tier:'standard',customerName:'Bình Trần',customerId:'c2',itemName:'Túi xách da nữ',sku:'TUI-DA-NU',unitPrice:250000,quantity:2,stock:1,category:'fashion',couponCode:'',region:'VN-HN',country:'VN',loyaltyYears:0,ordersLastHour:0,failedPayments24h:0,couponUses24h:0,isFirstOrder:false,isCampaignPeriod:false},
+  risk:    {tenantId:'default',tier:'standard',customerName:'Khách rủi ro',customerId:'c3',itemName:'Áo khoác dạ nữ',sku:'AO-KHOAC-DA',unitPrice:800000,quantity:1,stock:3,category:'fashion',couponCode:'SALE20',region:'INTL',country:'US',loyaltyYears:0,ordersLastHour:12,failedPayments24h:4,couponUses24h:9,isFirstOrder:false,isCampaignPeriod:false},
+  fashion: {tenantId:'fashion-shop',tier:'gold',customerName:'Chi Lê',customerId:'c4',itemName:'Váy mùa hè',sku:'VAY-MUA-HE',unitPrice:180000,quantity:2,stock:10,category:'fashion',couponCode:'FASHION15',region:'VN-HCM',country:'VN',loyaltyYears:3,ordersLastHour:0,failedPayments24h:0,couponUses24h:0,isFirstOrder:true,isCampaignPeriod:true}
 };
 document.querySelectorAll('[data-scenario]').forEach(b => b.onclick = () => {
   const s = scenarios[b.dataset.scenario];

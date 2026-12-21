@@ -1,10 +1,10 @@
 # Bộ test case theo role — Muonroi demo (chuẩn ISTQB)
 
-> **Phiên bản bộ test:** 2.4 — chuẩn hoá theo cấu trúc tester chuyên nghiệp (ISTQB):
+> **Phiên bản bộ test:** 2.6 — chuẩn hoá theo cấu trúc tester chuyên nghiệp (ISTQB):
 > mỗi test case có ID, role/persona, module, loại test, priority + severity,
 > tiền điều kiện, dữ liệu test cụ thể, bước đánh số, kết quả kỳ vọng theo từng bước,
 > tiêu chí PASS/FAIL đo được, hậu điều kiện/dọn dữ liệu và truy vết yêu cầu/feedback.
-> **Phạm vi:** demo https://demo.muonroi.com — 67 case (49 case gốc: SHOP/TECH/BUY 12, OPS 13; regression P2: SHOP-13, OPS-14, TECH-13, PRICE-01..05, SYNC-01..10).
+> **Phạm vi:** demo https://demo.muonroi.com — 80 case (49 case gốc: SHOP/TECH/BUY 12, OPS 13; regression P2: SHOP-13, OPS-14, TECH-13, PRICE-01..05, SYNC-01..10; regression P3-A: TRUST-01..08; regression P3-B: PROMO-01..05).
 > **Mục đích:** chấm điểm công bằng giữa các vòng "blind" (người test không biết kết quả
 > vòng trước, không được gợi ý) và làm cổng chất lượng (blocker gate) trước khi mời
 > người dùng thật/khách hàng tiềm năng vào demo.
@@ -209,7 +209,9 @@ Nếu thêm/bớt case, ghi rõ phiên bản bộ test và tính lại điểm v
 |---|---|---|---|---|
 | REQ-ONB-01/02 | Hiểu sản phẩm, vào dùng thử không thẻ | SHOP-01, SHOP-03 | Blind R1 | P0 |
 | REQ-PRICING-01/TCO | Giá VND minh bạch, tổng chi phí thật | SHOP-02, BUY-01, BUY-06 | Blind R1/R2 | P0/P1 |
-| REQ-WF-01/02/03 | Tạo khuyến mãi không code, nhãn tiếng Việt, biên ngưỡng | SHOP-04, SHOP-05, SHOP-06, TECH-06 | Blind R1/R2 | P0/P1 |
+| REQ-WF-01/02/03 | Tạo khuyến mãi không code, nhãn tiếng Việt, biên ngưỡng | SHOP-04, SHOP-05, SHOP-06, TECH-06, PROMO-01, PROMO-03 | Blind R1/R2 | P0/P1 |
+| REQ-PROMO-WIZARD | Wizard khuyến mãi: chạy thử 600.000đ/400.000đ, cảnh báo giảm chồng từng khoản, coupon tuỳ chọn opt-in, lưu quy trình 3 bước dùng được | PROMO-01..04 | P3 nhánh B | P0 |
+| REQ-SEED-CLEAN | Seed guest/demo sạch: một shop thời trang, không QA/XSS của phiên khác, công cụ test chỉ trong Nâng cao | PROMO-05 | P3 nhánh B | P1 |
 | REQ-PDF-01/MULTI/INVOICE | PDF tiếng Việt, nhiều trang, chứng từ kế toán | SHOP-07, OPS-12, BUY-09 | Blind R1/R2 | P0/P1 |
 | REQ-NOTIFY-01 / REQ-OPS-ALERT | Thông báo đủ điều kiện, cảnh báo lỗi | SHOP-08, OPS-03 | Blind R2 | P1 |
 | REQ-HISTORY-01/FILTER | Lịch sử tên–giá trị, lọc trạng thái/thời gian | SHOP-09, OPS-04 | Blind R1/R2 | P1 |
@@ -1785,7 +1787,7 @@ bởi TECH/BUY (vd secret: OPS-01 dùng, TECH-03 soi, BUY-10 quản trị).
 
 | Trường | Giá trị |
 |---|---|
-| Phiên bản bộ test | 2.4 |
+| Phiên bản bộ test | 2.6 |
 | Vòng blind | R__ (người test không xem kết quả vòng trước: Có/Không) |
 | Build/môi trường demo | URL, thời điểm deploy/build, /health |
 | Thời gian chạy | Bắt đầu — kết thúc (giờ Việt Nam) |
@@ -1851,6 +1853,7 @@ case chung; case nào đổi FAIL→PASS (retest) và PASS→FAIL (regression).
 | 2.3 | Thêm 5 case regression blind R3 pricing minh bạch (PRICE-01 coupon trống không tự áp; PRICE-02 nhập coupon mới áp + sai mã báo rõ; PRICE-03 "Vì sao ra số này?" đủ dòng tiền, giảm chồng nhau cộng khớp; PRICE-04 quy tắc không áp kèm lý do 400.000đ < 500.000đ + thuế 8% rõ cơ sở; PRICE-05 duyệt tay ≥500.000đ giải thích cả hai phía ngưỡng). Báo riêng ngoài tập case chung khi so điểm. |
 | 2.4 | Thêm 10 case regression blind R3 nhóm đồng bộ trạng thái (SYNC-01..10: điều hướng trực tiếp trang Gói, header đổi gói, route /nang-cao, tìm kiếm nhật ký, audit hành động chính/quota, gating Pro khớp bảng giá, xác nhận đăng xuất dùng thử, presence/dropdown stale, nhãn giờ Việt Nam, nhất quán sau hạ gói). Tính điểm regression riêng, không đổi mẫu số tập chung. | Tổng 67 case.
 | 2.5 | Thêm 8 case regression P3 nhánh A (TRUST-01..08: route /nang-cao, audit khoá API/nâng-hạ gói/quota, chống bấm đúp, mẫu không ăn quota + cảnh báo sắp hết, xác nhận hạ gói, gating Free + khoá cũ tạm ngưng, hết flash mời đăng nhập, phạm vi tìm log). Tính điểm regression riêng. | Tổng 75 case.
+| 2.6 | Thêm 5 case regression P3 nhánh B (PROMO-01..05: wizard khuyến mãi chạy thử 600.000đ/400.000đ, cảnh báo giảm chồng từng khoản, giảm cố định/khách thường, coupon opt-in, seed thời trang sạch không QA/XSS). Tính điểm regression riêng. | Tổng 80 case.
 
 ## 10. Regression blind vòng 3 — đồng bộ trạng thái (SYNC)
 
@@ -2138,3 +2141,89 @@ log. Tính điểm regression riêng như SYNC (major = 3, minor = 1). Test tự
 - **Kết quả kỳ vọng:** 1. Phạm vi ghi rõ: nội dung/mức/nguồn/mã shop/mã truy vết/mã lượt chạy. 2. Ra đúng dòng của shop. 3. Không kéo về mọi dòng vì trường ẩn. 4. Ra dòng có mã truy vết đó.
 - **PASS/FAIL:** PASS khi cả bốn đúng. FAIL nếu mã shop không tìm được hoặc từ khoá trường ẩn khớp hàng loạt.
 - **Hậu điều kiện:** Xoá ô tìm kiếm.
+
+## 12. Regression P3 nhánh B — wizard khuyến mãi + dữ liệu mẫu sạch (PROMO)
+
+> Thêm ở vòng P3 (nhánh B): wizard "Tạo khuyến mãi" cho chủ shop không biết code
+> và dọn seed guest/demo về một shop thời trang nhất quán. Truy vết gốc:
+> SHOP-04 (giảm 10% đơn từ 500.000đ), SHOP-05 (giảm cố định), SHOP-06 (biên
+> ngưỡng), PRICE-01..05 (coupon opt-in, giải thích đủ dòng tiền, giảm chồng).
+> Lưu ý diễn giải SHOP-04: "giảm 60.000đ" là khoản của chính khuyến mãi;
+> tổng khách trả còn gồm các khoản giảm chồng đang có (hạng khách, bảng
+> quyết định, thân thiết) + thuế 8% + vận chuyển — wizard phải liệt kê đủ,
+> không được hứa "còn 540.000đ" như tổng cuối khi khách mẫu là VIP.
+
+### PROMO-01 — Tạo khuyến mãi giảm 10% đơn từ 500.000đ bằng wizard, chạy thử 600.000đ/400.000đ
+
+| Trường | Giá trị |
+|---|---|
+| **ID / Role / Module** | PROMO-01 / SHOP / Wizard khuyến mãi |
+| **Loại / Priority / Severity** | functional / P0 / blocker |
+| **Truy vết** | SHOP-04 · SHOP-06 · REQ-WF-01/03 · P3-B |
+
+- **Tiền điều kiện:** Đã vào workspace dùng thử (SHOP-03) hoặc chưa đăng nhập (chạy thử không cần đăng nhập); chưa được gợi ý thao tác.
+- **Dữ liệu test:** Giảm 10%, đơn tối thiểu 500.000đ, không mã coupon, mọi hạng khách, khách mẫu VIP.
+- **Bước thực hiện:** 1. Từ màn hình chính bấm "Tạo khuyến mãi" (thẻ lớn hoặc nút trong Quy trình). 2. Chọn giảm %, nhập 10 và đơn tối thiểu 500000. 3. Đọc kết quả chạy thử hai đơn mẫu. 4. Bấm "Xuất bản khuyến mãi". 5. Mở quy trình đã lưu trên canvas.
+- **Kết quả kỳ vọng:** 1. Tìm thấy điểm vào trong ≤2 nhấp, nhãn tiếng Việt, không JSON/code. 2. Form chỉ hỏi mức giảm + đơn tối thiểu (+ tuỳ chọn mã/hạng). 3. Đơn 600.000đ: khuyến mãi giảm đúng 60.000đ; đơn 400.000đ: không giảm, lý do "chưa đạt đơn tối thiểu 500.000đ" bằng tiếng Việt. 4. Lưu thành công, có xác nhận + hướng dẫn dùng. 5. Canvas hiện quy trình 3 bước (Giỏ hàng → Khuyến mãi → Tổng kết), không phải flow mẫu 14 bước; chạy thử trên canvas cho cùng số tiền.
+- **PASS/FAIL:** PASS khi đủ 5 ý và số tiền đúng. FAIL nếu phải sửa flow mẫu/kéo thả mới tạo được, kết quả sai, hoặc không có chạy thử hai đơn mẫu.
+- **Hậu điều kiện:** Giữ khuyến mãi đã xuất bản cho PROMO-02/03; ghi tên + phiên bản vào báo cáo.
+
+### PROMO-02 — Cảnh báo giảm chồng liệt kê từng khoản đang có
+
+| Trường | Giá trị |
+|---|---|
+| **ID / Role / Module** | PROMO-02 / SHOP / Wizard khuyến mãi |
+| **Loại / Priority / Severity** | functional / P0 / blocker |
+| **Truy vết** | PRICE-03 · SHOP-04 · P3-B |
+
+- **Tiền điều kiện:** PROMO-01, khách mẫu VIP (gắn bó 6 năm).
+- **Dữ liệu test:** Như PROMO-01.
+- **Bước thực hiện:** 1. Đọc hộp cảnh báo ở đơn mẫu 600.000đ. 2. Mở "Vì sao ra số này? Xem từng dòng tiền". 3. Đối chiếu tổng.
+- **Kết quả kỳ vọng:** 1. Cảnh báo "giảm chồng" liệt kê từng khoản: giảm theo hạng VIP −90.000đ, bảng quyết định −30.000đ, giảm thân thiết −30.000đ (tổng chồng 150.000đ) ngoài 60.000đ của khuyến mãi. 2. Bảng dòng tiền đủ: tạm tính, từng khoản giảm, tổng giảm 210.000đ, tiền hàng sau giảm 390.000đ, vận chuyển, thuế 8% = 31.200đ, tổng cộng 421.200đ; kèm tổng nếu không có khuyến mãi (486.000đ). 3. Các dòng cộng khớp tổng, không khoản nào "mất tích".
+- **PASS/FAIL:** PASS khi liệt kê đủ từng khoản chồng + số khớp. FAIL nếu chỉ cảnh báo chung chung, thiếu khoản, hoặc tổng không khớp.
+- **Hậu điều kiện:** Không đổi dữ liệu.
+
+### PROMO-03 — Giảm cố định và khách thường không bị cảnh báo chồng oan
+
+| Trường | Giá trị |
+|---|---|
+| **ID / Role / Module** | PROMO-03 / SHOP / Wizard khuyến mãi |
+| **Loại / Priority / Severity** | functional / P1 / major |
+| **Truy vết** | SHOP-05 · REQ-WF-02 · P3-B |
+
+- **Tiền điều kiện:** Wizard đang mở.
+- **Dữ liệu test:** Giảm cố định 50.000đ, đơn tối thiểu 0, khách mẫu Thường.
+- **Bước thực hiện:** 1. Chọn "Giảm số tiền cố định", nhập 50000, đơn tối thiểu 0, khách mẫu Thường. 2. Đọc hai đơn mẫu.
+- **Kết quả kỳ vọng:** Cả hai đơn 600.000đ và 400.000đ đều giảm đúng 50.000đ; tiền định dạng Việt (50.000đ); không hộp cảnh báo giảm chồng (khách thường không có ưu đãi nào khác); thuế/tổng vẫn giải thích đủ.
+- **PASS/FAIL:** PASS khi đúng số + đúng định dạng + không cảnh báo oan. FAIL nếu giảm vượt đơn thành âm, định dạng "50000.00", hoặc cảnh báo chồng khi không có khoản chồng.
+- **Hậu điều kiện:** Không lưu (đóng wizard) hoặc ghi rõ trạng thái để lại.
+
+### PROMO-04 — Mã coupon tuỳ chọn: chỉ áp khi khách nhập mã, trống thì không áp
+
+| Trường | Giá trị |
+|---|---|
+| **ID / Role / Module** | PROMO-04 / SHOP / Wizard khuyến mãi + coupon |
+| **Loại / Priority / Severity** | functional / P0 / blocker |
+| **Truy vết** | PRICE-01 · PRICE-02 · P3-B |
+
+- **Tiền điều kiện:** Workspace dùng thử; wizard đang mở.
+- **Dữ liệu test:** Giảm 10%, đơn tối thiểu 500.000đ, mã coupon tự chọn (vd KM10 + hậu tố riêng để không trùng), khách mẫu VIP.
+- **Bước thực hiện:** 1. Nhập mã, đọc chạy thử. 2. Xuất bản. 3. Tính giá thử đơn 600.000đ khách thường có nhập mã. 4. Tính giá lại với ô mã để trống.
+- **Kết quả kỳ vọng:** 1. Chạy thử ghi rõ khoản giảm chỉ khi khách nhập mã, để trống là không áp; đơn 400.000đ không áp vì chưa đạt tối thiểu. 2. Xuất bản thành công, mã hoạt động. 3. Coupon giảm 60.000đ, nhãn "bạn đã nhập". 4. Coupon không áp (trạng thái không áp + lý do), tổng cao hơn đúng phần coupon + thuế tương ứng; hệ thống không tự điền mã.
+- **PASS/FAIL:** PASS khi cả 4 đúng. FAIL nếu mã tự áp khi trống, mã xuất bản không dùng được, hoặc chạy thử hứa giảm vô điều kiện.
+- **Hậu điều kiện:** Ghi mã đã tạo; không dùng lại mã của phiên khác.
+
+### PROMO-05 — Dữ liệu mẫu sạch: một shop thời trang, không QA/XSS, không công cụ test ở màn thường
+
+| Trường | Giá trị |
+|---|---|
+| **ID / Role / Module** | PROMO-05 / SHOP / Dữ liệu mẫu + Dữ liệu của tôi |
+| **Loại / Priority / Severity** | functional / P1 / major |
+| **Truy vết** | SHOP-03 · P3-B (dọn seed guest) |
+
+- **Tiền điều kiện:** Phiên dùng thử mới tinh (guest) và/hoặc shop demo chung.
+- **Dữ liệu test:** Danh sách sản phẩm/khách mẫu mặc định.
+- **Bước thực hiện:** 1. Vào Dữ liệu của tôi → Sản phẩm. 2. Xem khách hàng mẫu. 3. Quét màn hình chính + tab Dữ liệu tìm nút/công cụ kiểm thử.
+- **Kết quả kỳ vọng:** 1. Chỉ sản phẩm thời trang nhất quán (Áo khoác dạ nữ 600.000đ, Váy mùa hè 180.000đ, Túi xách da nữ 250.000đ); không laptop/chuột/điện tử, không sản phẩm QA/XSS/payload của phiên khác. 2. Tên khách tiếng Việt có dấu. 3. Không nút "thử tạo sản phẩm giá âm" ở màn thường — công cụ đó chỉ nằm trong mục "Nâng cao: công cụ kiểm thử quy tắc dữ liệu" đóng sẵn; trang chính không còn chip/nhắc "chặn sản phẩm giá âm".
+- **PASS/FAIL:** PASS khi đủ 3 ý. FAIL nếu còn dữ liệu QA/XSS, sản phẩm điện tử lẫn trong shop thời trang, hoặc nút test nằm ngoài Nâng cao.
+- **Hậu điều kiện:** Không sửa dữ liệu mẫu; ghi ảnh chụp danh sách sản phẩm làm bằng chứng.

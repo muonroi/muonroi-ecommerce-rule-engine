@@ -10,6 +10,43 @@ public static class SeedData
 {
     public static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
 
+    /// <summary>One consistent fashion-shop sample catalog, shared by the
+    /// public demo seed and every guest workspace seed (P3 nhánh B): no
+    /// laptop/mouse leftovers, no QA/XSS test products. Prices on VND
+    /// scale; the 600.000đ coat crosses the manual-review threshold.</summary>
+    public static readonly (string Name, string Sku, int Price, int Stock)[]
+        FashionSampleProducts =
+        [
+            ("Áo khoác dạ nữ", "AO-KHOAC-DA", 600_000, 5),
+            ("Váy mùa hè", "VAY-MUA-HE", 180_000, 10),
+            ("Túi xách da nữ", "TUI-DA-NU", 250_000, 20)
+        ];
+
+    /// <summary>Markers of QA/security-test payloads that must never sit in
+    /// the public demo seed a shop owner sees first.</summary>
+    private static readonly string[] QaPayloadMarkers =
+        ["<script", "onerror", "javascript:", "xss", "qa-", "\"qa"];
+
+    /// <summary>
+    /// The shared public demo tenants (default / fashion-shop) accumulate
+    /// records from earlier QA sessions (XSS payload products and the
+    /// like). Sweep those payload records at startup so a fresh visitor
+    /// sees the clean fashion seed; guest workspaces are isolated per
+    /// session and real shops are never touched. Idempotent.
+    /// </summary>
+    internal static async Task CleanupQaPayloadRecordsAsync(
+        AppDbContext db, CancellationToken ct)
+    {
+        var candidates = await db.DynamicRecords
+            .Where(r => r.TenantId == "default" || r.TenantId == "fashion-shop")
+            .ToListAsync(ct);
+        var payloads = candidates.Where(r => QaPayloadMarkers.Any(m =>
+            r.DataJson.Contains(m, StringComparison.OrdinalIgnoreCase))).ToList();
+        if (payloads.Count == 0) return;
+        db.DynamicRecords.RemoveRange(payloads);
+        await db.SaveChangesAsync(ct);
+    }
+
     public static async Task SeedAsync(AppDbContext db, CancellationToken ct = default)
     {
         await db.Database.EnsureCreatedAsync(ct);
@@ -19,6 +56,7 @@ public static class SeedData
             await SeedShopsAsync(db, ct);
         }
         await SeedStudioDefaultsAsync(db, ct);
+        await CleanupQaPayloadRecordsAsync(db, ct);
         await SeedHitPolicyTablesAsync(db, ct);
         await NormalizeVndAsync(db, ct);
         await SeedDemoUserAsync(db, ct);
@@ -359,18 +397,18 @@ public static class SeedData
                 TenantId = "default", Entity = entity,
                 DataJson = JsonSerializer.Serialize(data, JsonOptions)
             });
-            // Sample data on VND scale: the 600.000đ laptop order crosses
-            // the 500.000đ manual-review threshold on the first try.
-            Add("products", new { name = "Laptop Pro 14", sku = "SKU1", price = 600000, currency = "VND", stock = 5, category = "electronics" });
-            Add("products", new { name = "Váy mùa hè", sku = "DRS1", price = 180000, currency = "VND", stock = 10, category = "fashion" });
-            Add("products", new { name = "Chuột không dây", sku = "SKU7", price = 250000, currency = "VND", stock = 100, category = "electronics" });
-            Add("customers", new { name = "An Nguyen", email = "an@example.com", tier = "vip", totalSpent = 5200000, currency = "VND", lastOrderDays = 3 });
-            Add("customers", new { name = "Binh Tran", email = "binh@example.com", tier = "standard", totalSpent = 240000, currency = "VND", lastOrderDays = 45 });
-            Add("customers", new { name = "Chi Le", email = "chi@example.com", tier = "gold", totalSpent = 1800000, currency = "VND", lastOrderDays = 10 });
-            Add("customers", new { name = "Dung Pham", email = "dung@example.com", tier = "vip", totalSpent = 9100000, currency = "VND", lastOrderDays = 90 });
-            Add("customers", new { name = "Em Hoang", email = "em@example.com", tier = "silver", totalSpent = 640000, currency = "VND", lastOrderDays = 20 });
-            Add("orders", new { customerName = "An Nguyen", total = 600000, currency = "VND", quantity = 1, status = "new" });
-            Add("orders", new { customerName = "Chi Le", total = 360000, currency = "VND", quantity = 2, status = "paid" });
+            // Sample data on VND scale, one consistent fashion shop: the
+            // 600.000đ coat order crosses the 500.000đ manual-review
+            // threshold on the first try.
+            foreach ((string name, string sku, int price, int stock) in FashionSampleProducts)
+                Add("products", new { name, sku, price, currency = "VND", stock, category = "fashion" });
+            Add("customers", new { name = "An Nguyễn", email = "an@example.com", tier = "vip", totalSpent = 5200000, currency = "VND", lastOrderDays = 3 });
+            Add("customers", new { name = "Bình Trần", email = "binh@example.com", tier = "standard", totalSpent = 240000, currency = "VND", lastOrderDays = 45 });
+            Add("customers", new { name = "Chi Lê", email = "chi@example.com", tier = "gold", totalSpent = 1800000, currency = "VND", lastOrderDays = 10 });
+            Add("customers", new { name = "Dũng Phạm", email = "dung@example.com", tier = "vip", totalSpent = 9100000, currency = "VND", lastOrderDays = 90 });
+            Add("customers", new { name = "Em Hoàng", email = "em@example.com", tier = "silver", totalSpent = 640000, currency = "VND", lastOrderDays = 20 });
+            Add("orders", new { customerName = "An Nguyễn", total = 600000, currency = "VND", quantity = 1, status = "new" });
+            Add("orders", new { customerName = "Chi Lê", total = 360000, currency = "VND", quantity = 2, status = "paid" });
             Add("promotions", new { code = "WELCOME10", discountPercent = 10, maxDiscount = 50000, currency = "VND", active = true });
         }
         await db.SaveChangesAsync(ct);

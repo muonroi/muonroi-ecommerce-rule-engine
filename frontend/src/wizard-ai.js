@@ -55,7 +55,7 @@ export function renderWizardStep() {
       ['blank','Canvas trống','Chỉ có bước bắt đầu bạn đã chọn — tự kéo thả phần còn lại.'],
       ['automation','Mẫu automation webhook','Webhook → điều kiện → gọi API → thông báo.'],
       ['schedule','Mẫu theo lịch','Mỗi ngày 9 giờ sáng nhắc việc.'],
-      ['crud','Mẫu quy tắc dữ liệu','Chặn giá âm, cộng phí đồ điện tử.'],
+      ['crud','Mẫu quy tắc dữ liệu','Kiểm tra giá sản phẩm, cộng phí đóng gói hàng thời trang.'],
       ['campaign','Mẫu campaign','Tặng coupon cho khách VIP.']
     ];
     $('wizardBody').innerHTML = `<div class="choice-grid">

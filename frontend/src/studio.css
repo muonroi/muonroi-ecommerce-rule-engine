@@ -411,3 +411,34 @@ html.app-dark #toast{background:#e6f2f2;color:#10201f}
 .price-breakdown .hint{margin-top:2px}
 .price-not-applied td{color:var(--muted,#64748b)}
 .decision-note{background:var(--soft);border-radius:9px;padding:10px 12px;line-height:1.5}
+
+/* Promotion wizard (P3 nhánh B): simple form, sample orders, stacking warning */
+.promo-modal{max-width:860px;max-height:92vh;overflow:auto}
+.promo-mode{display:flex;gap:18px;flex-wrap:wrap}
+.promo-mode label{display:flex;gap:7px;align-items:center;font-weight:600;cursor:pointer}
+.promo-grid{display:grid;grid-template-columns:1fr 1fr;gap:4px 16px}
+@media(max-width:700px){.promo-grid{grid-template-columns:1fr}}
+.promo-summary{font-size:15px}
+.promo-sample{border:1px solid var(--border);border-radius:12px;padding:12px 14px;margin:12px 0}
+.promo-sample h3{margin-top:0}
+.promo-headline{line-height:1.55}
+.promo-warning{background:#fff3cd;border:1px solid #e6c65c;color:#5c4300;border-radius:10px;
+  padding:11px 13px;margin:10px 0;line-height:1.55}
+.promo-warning ul{margin:6px 0;padding-left:20px}
+.promo-error{background:#fde8e8;border:1px solid #e5a3a3;color:#7a1f1f;border-radius:10px;
+  padding:11px 13px;margin:10px 0;line-height:1.55}
+.promo-error ul{margin:6px 0;padding-left:20px}
+.promo-success{background:#e6f4ea;border:1px solid #8fceaa;color:#14532d;border-radius:10px;
+  padding:11px 13px;margin:10px 0;line-height:1.55}
+.promo-details summary{cursor:pointer;font-weight:700;color:var(--brand-dark)}
+.promo-table{width:100%;border-collapse:collapse;margin-top:8px}
+.promo-table td{padding:7px 6px;border-bottom:1px solid var(--border);vertical-align:top}
+.promo-amount{text-align:right;font-weight:700;white-space:nowrap}
+.promo-note{color:var(--muted);font-size:12.5px;line-height:1.45;margin-top:2px}
+.promo-line-off{opacity:.72}
+.promo-actions{margin-top:14px;justify-content:space-between}
+.promo-actions-right{display:flex;gap:8px;flex-wrap:wrap}
+html.app-dark .promo-warning{background:#2a2410;border-color:#6b5a1e;color:#f0d98c}
+html.app-dark .promo-error{background:#331616;border-color:#7a2e2e;color:#f3b8b8}
+html.app-dark .promo-success{background:#123324;border-color:#1f5c3d;color:#b7e4c7}
+html.app-dark .promo-sample{border-color:var(--border)}

@@ -140,13 +140,13 @@ public sealed class StudioIntegrationTests(ApiFactory factory) : IClassFixture<A
         Assert.Equal(HttpStatusCode.BadRequest, bad.StatusCode);
         Assert.Contains("Giá sản phẩm phải lớn hơn 0", await bad.Content.ReadAsStringAsync());
 
-        // Electronics price gets +5% processing fee from the set-field step.
+        // Fashion price gets +5% packing fee from the set-field step.
         HttpResponseMessage ok = await _client.PostAsJsonAsync(
             "/api/dynamic/products?tenantId=fashion-shop",
-            new { name = "Phone", sku = "PH1", price = 100, stock = 3, category = "electronics" });
+            new { name = "Áo thun nữ", sku = "AO-THUN", price = 100000, stock = 3, category = "fashion" });
         Assert.Equal(HttpStatusCode.Created, ok.StatusCode);
         JsonElement body = await ok.Content.ReadFromJsonAsync<JsonElement>();
-        Assert.Equal(105m, body.GetProperty("record").GetProperty("data").GetProperty("price").GetDecimal());
+        Assert.Equal(105000m, body.GetProperty("record").GetProperty("data").GetProperty("price").GetDecimal());
         Assert.True(body.GetProperty("trace").GetArrayLength() >= 4);
     }
 

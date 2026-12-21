@@ -21,6 +21,7 @@ import { initDataExchange, loadNotifyChannels } from './data-exchange.js';
 import { loadRuleDepth } from './rule-depth.js';
 import { initRealtime, setPresenceContext } from './realtime.js';
 import { icon } from './icons.js';
+import { closePromoWizard, initPromoWizard, openPromoWizard } from './promo-wizard.js';
 
 /* ───────────────────────── Navigation / demo / init ───────────────────────── */
 export function switchTab(name) {
@@ -55,12 +56,7 @@ export async function startChoice(choice) {
   document.querySelector('.studio-grid')?.scrollIntoView({behavior:'smooth', block:'start'});
 }
 export async function runDemo(demo) {
-  if (demo === 'negative-price') {
-    switchTab('workflow');
-    await loadTemplate('crud', 'Chặn sản phẩm giá âm');
-    toast('Đang chạy thử với sản phẩm giá −5…');
-    setTimeout(() => $('genericRun')?.click(), 350);
-  } else if (demo === 'vip-campaign') {
+  if (demo === 'vip-campaign') {
     switchTab('workflow');
     await loadTemplate('campaign', 'Campaign khách VIP');
     setTimeout(() => $('campaignSimBtn')?.click(), 350);
@@ -158,6 +154,7 @@ function initFocusMode() {
     if (e.key !== 'Escape') return;
     if (document.querySelector('.confirm-backdrop')) { e.stopPropagation(); return; }
     if (!$('authModal').hidden) { e.stopPropagation(); closeAuthModal(); }
+    else if (!$('promoModal').hidden) { e.stopPropagation(); closePromoWizard(); }
     else if (!$('wizardModal').hidden) { e.stopPropagation(); closeWizard(); }
     else if (!$('aiModal').hidden) { e.stopPropagation(); $('aiModal').hidden = true; }
     else if (studioFocus && !document.fullscreenElement) setStudioFocus(false);
@@ -290,6 +287,10 @@ export async function init() {
     clearInterval(S.logAutoTimer);
     if (e.target.checked) S.logAutoTimer = setInterval(loadLogs, 5000);
   });
+  initPromoWizard();
+  $('heroPromo').addEventListener('click', openPromoWizard);
+  $('demoPromo').addEventListener('click', openPromoWizard);
+  $('wfPromoWizard').addEventListener('click', openPromoWizard);
   $('heroCreate').addEventListener('click', openWizard);
   $('wfCreateNew').addEventListener('click', openWizard);
   $('heroAi').addEventListener('click', openAiModal);

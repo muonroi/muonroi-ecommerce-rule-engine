@@ -292,6 +292,7 @@ builder.Services.AddPdf(builder.Configuration);
 builder.Services.AddScoped<PricingService>();
 builder.Services.AddScoped<PdfDocumentService>();
 builder.Services.AddScoped<WorkflowSimulationService>();
+builder.Services.AddScoped<PromotionWizardService>();
 builder.Services.AddScoped<DynamicWorkflowEngine>();
 builder.Services.AddScoped<StudioPdfRenderer>();
 // Phase 3 automation: HTTP node (SSRF-guarded, redirects re-validated per hop),
