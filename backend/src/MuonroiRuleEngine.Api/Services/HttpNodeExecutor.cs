@@ -58,7 +58,12 @@ public sealed partial class HttpNodeExecutor
 
     public sealed record NodeConfig(
         string Method, string Url, string? Headers, string? Body,
-        int TimeoutSeconds, int Retry, bool ContinueOnError);
+        int TimeoutSeconds, int Retry, bool ContinueOnError,
+        // Vault credential header (name, value) applied after configured
+        // headers so the credential wins on a name clash. The value is a
+        // secret: it is only ever written into the outgoing request, never
+        // logged, returned, or stored in run history.
+        (string Name, string Value)? CredentialHeader = null);
 
     public async Task<Result> ExecuteAsync(
         NodeConfig config, IReadOnlyDictionary<string, object?> facts, CancellationToken ct)
@@ -111,6 +116,16 @@ public sealed partial class HttpNodeExecutor
             {
                 using var request = new HttpRequestMessage(new HttpMethod(currentMethod), currentUrl);
                 ApplyHeaders(request, config.Headers, facts);
+                if (config.CredentialHeader is { } credentialHeader)
+                {
+                    request.Headers.Remove(credentialHeader.Name);
+                    try
+                    {
+                        request.Headers.TryAddWithoutValidation(
+                            credentialHeader.Name, credentialHeader.Value);
+                    }
+                    catch { /* invalid credential header: skip rather than crash */ }
+                }
                 if (body is not null)
                 {
                     request.Content = new StringContent(body, Encoding.UTF8, "application/json");

@@ -6,27 +6,38 @@ using MuonroiRuleEngine.Api.Data;
 
 namespace MuonroiRuleEngine.Api.Services;
 
-/// <summary>PBKDF2-HMAC-SHA256 password hashing (210k iterations, per-user salt).
-/// Stored format: pbkdf2-sha256$iterations$base64(salt)$base64(hash).</summary>
+/// <summary>
+/// Password hashing via the Muonroi building-block hasher
+/// (Muonroi.Auth BCryptPasswordHasher, BCrypt work factor from the package).
+/// New hashes are BCrypt ($2a$/$2b$…). Legacy PBKDF2 hashes from before the
+/// adoption (pbkdf2-sha256$iterations$salt$hash) still verify, and login
+/// transparently re-hashes them to BCrypt — existing demo/host accounts keep
+/// working. See docs/BUILDING-BLOCK-ADOPTION.md.
+/// </summary>
 public static class PasswordHasher
 {
-    private const int Iterations = 210_000;
-    private const int SaltBytes = 16;
-    private const int HashBytes = 32;
+    private static readonly Muonroi.Auth.Helpers.BCryptPasswordHasher BCryptHasher = new();
 
-    public static string Hash(string password)
-    {
-        byte[] salt = RandomNumberGenerator.GetBytes(SaltBytes);
-        byte[] hash = Rfc2898DeriveBytes.Pbkdf2(
-            password, salt, Iterations, HashAlgorithmName.SHA256, HashBytes);
-        return $"pbkdf2-sha256${Iterations}${Convert.ToBase64String(salt)}${Convert.ToBase64String(hash)}";
-    }
+    public static string Hash(string password) =>
+        BCryptHasher.HashPassword(password, out _);
+
+    /// <summary>True when the stored hash uses the legacy PBKDF2 format and
+    /// should be upgraded after a successful login.</summary>
+    public static bool IsLegacy(string? stored) =>
+        stored is not null && stored.StartsWith("pbkdf2-sha256$", StringComparison.Ordinal);
 
     public static bool Verify(string password, string? stored)
     {
         if (string.IsNullOrWhiteSpace(stored)) return false;
+        if (IsLegacy(stored)) return VerifyLegacyPbkdf2(password, stored);
+        try { return BCryptHasher.VerifyPassword(password, stored); }
+        catch { return false; } // malformed stored hash
+    }
+
+    private static bool VerifyLegacyPbkdf2(string password, string stored)
+    {
         string[] parts = stored.Split('$');
-        if (parts.Length != 4 || parts[0] != "pbkdf2-sha256" ||
+        if (parts.Length != 4 ||
             !int.TryParse(parts[1], out int iterations) || iterations <= 0)
             return false;
         try

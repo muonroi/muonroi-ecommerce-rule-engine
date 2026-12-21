@@ -17,6 +17,7 @@ public static class Permissions
     public const string CampaignsManage = "campaigns.manage";
     public const string UsersManage = "users.manage";
     public const string SettingsManage = "settings.manage";
+    public const string CredentialsManage = "credentials.manage";
     public const string TenantsManage = "tenants.manage";
     public const string DashboardView = "dashboard.view";
 
@@ -35,6 +36,7 @@ public static class Permissions
         (CampaignsManage, "Chạy campaign"),
         (UsersManage, "Quản lý người dùng"),
         (SettingsManage, "Cài đặt hệ thống"),
+        (CredentialsManage, "Quản lý khoá kết nối (API/SMTP/Slack)"),
         (DashboardView, "Xem tổng quan"),
         (TenantsManage, "Quản lý tenant (chỉ host)")
     ];
@@ -45,7 +47,7 @@ public static class Permissions
     private static readonly string[] TenantAdminPermissions =
     [
         WorkflowsManage, PdfManage, CampaignsManage, UsersManage,
-        SettingsManage, DashboardView
+        SettingsManage, CredentialsManage, DashboardView
     ];
 
     private static readonly string[] TenantUserPermissions =

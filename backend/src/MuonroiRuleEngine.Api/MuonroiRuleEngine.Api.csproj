@@ -26,6 +26,16 @@
     <PackageReference Include="Muonroi.RuleEngine.DecisionTable.Web" Version="3.0.0" />
     <PackageReference Include="Muonroi.RuleEngine.SourceGenerators" Version="3.0.0"
                       OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
+    <!-- Building-block packages adopted instead of hand-rolling (see
+         docs/BUILDING-BLOCK-ADOPTION.md): Integration connectors send real
+         SMTP email / Slack webhook messages and define the credential-store
+         contract the vault implements; Secrets resolves named secrets from
+         configuration (vault key, {{env:}}); Auth provides the BCrypt
+         password hasher; Tenancy.Core provides the ambient TenantContext. -->
+    <PackageReference Include="Muonroi.Integration.Connectors" Version="3.0.0" />
+    <PackageReference Include="Muonroi.Secrets" Version="3.0.0" />
+    <PackageReference Include="Muonroi.Auth" Version="3.0.0" />
+    <PackageReference Include="Muonroi.Tenancy.Core" Version="3.0.0" />
   </ItemGroup>
   <!-- Muonroi.RuleEngine.DecisionTable.Web 3.0.0 declares a static web asset
        (css/decision-table-editor.css) that is missing from the nupkg; without

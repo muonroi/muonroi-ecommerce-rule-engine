@@ -117,6 +117,7 @@ Put a reverse proxy (Caddy/Nginx) + HTTPS in front when going public.
 | `AgentApiKey` | empty = falls back to `ApiKey` | Key for the Agent API (`/api/agent/*`); both empty → Agent API returns 503 |
 | `AI_API_KEY` | empty = in-app AI off | Enables the Studio AI builder; see `AI_BASE_URL` / `AI_MODEL` in README |
 | `UiActivation__SigningKey` | empty = per-process key | HS256 signing key (≥32 chars) for UI activation tokens; required in production |
+| `Vault__Key` | empty = dev fallback key + warning | Base64 of 32 random bytes (`openssl rand -base64 32`); AES-256-GCM key for the credentials vault. Required before storing real SMTP/Slack/API secrets; rotating it makes existing credentials unreadable (re-create them) |
 | `Logging__LogLevel__Default` | Information | `Warning` on Render free to keep logs light |
 | `MUONROI_LICENSE_JSON` | empty = Free | Full contents of `license.json` pasted in (or base64); never commit it to the repo |
 | `MUONROI_LICENSE_PUBLIC_KEY` | empty | Full contents of `public.pem` (PEM text or base64) |

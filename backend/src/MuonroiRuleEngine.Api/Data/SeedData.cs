@@ -59,6 +59,7 @@ public static class SeedData
         await EnsurePhase3SchemaAsync(db, postgres, id, dt, ct);
         await EnsureAuthSchemaAsync(db, postgres, dt, ct);
         await EnsureRoadmapSchemaAsync(db, postgres, id, dt, ct);
+        await EnsureVaultSchemaAsync(db, id, dt, ct);
     }
 
     /// <summary>Roadmap additive schema: admin write ops (suspend flags,
@@ -81,6 +82,26 @@ public static class SeedData
                 "FileName" TEXT NOT NULL, "TemplateName" TEXT NOT NULL,
                 "DocumentType" TEXT NOT NULL, "Bytes" {blob} NOT NULL,
                 "CreatedAt" {dt} NOT NULL);
+            """, ct);
+#pragma warning restore EF1002
+    }
+
+    /// <summary>Credentials vault additive schema (per-tenant encrypted
+    /// credentials). Idempotent CREATE IF NOT EXISTS for live Postgres.</summary>
+    private static async Task EnsureVaultSchemaAsync(
+        AppDbContext db, string id, string dt, CancellationToken ct)
+    {
+#pragma warning disable EF1002
+        await db.Database.ExecuteSqlRawAsync($"""
+            CREATE TABLE IF NOT EXISTS "TenantCredentials" (
+                {id}, "TenantId" TEXT NOT NULL, "Name" TEXT NOT NULL,
+                "Type" TEXT NOT NULL, "EncryptedValues" TEXT NOT NULL,
+                "Last4" TEXT NOT NULL, "CreatedByEmail" TEXT NOT NULL,
+                "CreatedAt" {dt} NOT NULL);
+            CREATE UNIQUE INDEX IF NOT EXISTS "IX_TenantCredentials_TenantId_Name"
+                ON "TenantCredentials" ("TenantId", "Name");
+            CREATE INDEX IF NOT EXISTS "IX_TenantCredentials_TenantId_Type"
+                ON "TenantCredentials" ("TenantId", "Type");
             """, ct);
 #pragma warning restore EF1002
     }

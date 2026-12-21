@@ -34,7 +34,7 @@ export const NODE_DEFS = {
   discount:     {icon:'percent', label:'Mức giảm campaign', group:'Xử lý dữ liệu', desc:'% giảm và giỏ hàng giả định', generic:true},
   createCoupon: {icon:'ticket', label:'Tạo coupon', group:'Hành động', desc:'Tạo mã giảm giá thật trong hệ thống', generic:true},
   approval:     {icon:'checkCircle', label:'Cần duyệt', group:'Hành động', desc:'Tạo yêu cầu duyệt trong hộp thư đi', generic:true},
-  notification: {icon:'bell', label:'Gửi thông báo', group:'Hành động', desc:'Ghi vào hộp thư đi (demo không gửi thật)', generic:true},
+  notification: {icon:'bell', label:'Gửi thông báo', group:'Hành động', desc:'Gửi email/Slack thật khi có khoá kết nối, chưa có thì ghi hộp thư đi', generic:true},
   generatePdf:  {icon:'file', label:'Tạo PDF', group:'Hành động', desc:'Xếp hàng tạo PDF vào hộp thư đi', generic:true},
   end:          {icon:'flag', label:'Kết thúc', group:'Bắt đầu', desc:'Điểm kết thúc quy trình', generic:true}
 };
@@ -82,7 +82,8 @@ export const CONFIG_FIELDS = {
       ['discount-pricing','shipping-pricing','tax-pricing']),
     F('inputMapping','Ánh xạ dữ liệu đầu vào (mỗi dòng: đầu-vào=dữ-liệu, vd subtotal=total)')],
   discount: [F('percent','Giảm (%)','number',15), F('assumedBasket','Giỏ hàng giả định để ước tính','number',200)],
-  'http-request': [F('method','Cách gọi','string','GET',['GET','POST','PUT','DELETE'],true),
+  'http-request': [F('credentialId','Khoá kết nối (header API)'),
+    F('method','Cách gọi','string','GET',['GET','POST','PUT','DELETE'],true),
     F('url','Địa chỉ API (URL)','string','https://example.com/',[],true),
     F('headers','Header (mỗi dòng một cái)'), F('body','Nội dung gửi đi (JSON)'),
     F('timeoutSeconds','Chờ tối đa (giây)','number',15), F('retry','Thử lại khi lỗi (lần)','number',1),
@@ -90,7 +91,9 @@ export const CONFIG_FIELDS = {
   approval: [F('message','Nội dung yêu cầu duyệt','string','Đơn cần duyệt')],
   createCoupon: [F('code','Mã coupon','string','STUDIO10'), F('percent','Giảm (%)','number',10),
     F('maxDiscount','Giảm tối đa','number',100)],
-  notification: [F('channel','Kênh','string','email',['email','sms','zalo']),
+  notification: [F('channel','Kênh','string','email',['email','slack','sms','zalo']),
+    F('smtpCredentialId','Khoá email SMTP'), F('slackCredentialId','Khoá Slack webhook'),
+    F('to','Email người nhận'), F('subject','Tiêu đề email','string','Thông báo từ Muonroi Studio'),
     F('message','Nội dung','string','Xin chào {name}!')],
   generatePdf: [F('templateId','Mẫu PDF đã lưu'),
     F('documentType','Loại PDF','string','invoice',['invoice','quotation','decision-report'])],
@@ -190,12 +193,14 @@ export function defaultConfig(type) {
     shipping:{mode:'threshold', freeShippingThreshold:300, flatFee:0},
     tax:{taxRatePercent:null}, risk:{reviewThreshold:null}, tier:{tierOverride:''},
     discount:{percent:15, assumedBasket:200}, createCoupon:{code:'STUDIO10', percent:10, maxDiscount:100},
-    approval:{message:'Đơn cần duyệt'}, notification:{channel:'email', message:'Xin chào {name}!'},
+    approval:{message:'Đơn cần duyệt'},
+    notification:{channel:'email', smtpCredentialId:'', slackCredentialId:'', to:'',
+      subject:'Thông báo từ Muonroi Studio', message:'Xin chào {name}!'},
     generatePdf:{templateId:'', documentType:'invoice'}, pdfOutput:{templateId:'', documentType:'invoice'},
     'webhook-trigger':{secret:''},
     'schedule-trigger':{scheduleKind:'daily', time:'09:00', everyMinutes:30, weekday:1,
       cron:'0 9 * * *', timezone:'Asia/Bangkok'},
-    'http-request':{method:'GET', url:'https://example.com/', headers:'', body:'',
+    'http-request':{credentialId:'', method:'GET', url:'https://example.com/', headers:'', body:'',
       timeoutSeconds:15, retry:1, continueOnError:true}
   }[type] || {};
   const config = {...builtIn};
@@ -237,10 +242,21 @@ export function sentenceFor(node) {
     case 'discount': return `Giảm ${c.percent || 0}% (giỏ giả định ${money(c.assumedBasket || 200)})`;
     case 'createCoupon': return `Tạo coupon ${c.code || 'STUDIO10'} giảm ${c.percent || 10}%`;
     case 'approval': return `Tạo yêu cầu duyệt: ${c.message || 'Cần duyệt'}`;
-    case 'notification': return `Gửi ${c.channel || 'email'}: “${c.message || ''}” (hộp thư đi)`;
+    case 'notification': {
+      const channelLabel = {email:'email', slack:'Slack', sms:'SMS', zalo:'Zalo'}[c.channel || 'email']
+        || c.channel;
+      const credId = c.channel === 'slack' ? c.slackCredentialId : c.smtpCredentialId;
+      const cred = credId ? credentialOptions(c.channel === 'slack' ? 'slackCredentials' : 'smtpCredentials')
+        .find(o => String(o.value) === String(credId)) : null;
+      return `Gửi ${channelLabel}: “${c.message || ''}”${cred ? ` qua khoá “${cred.label}”` : ''}`;
+    }
     case 'webhook-trigger': return 'Khi hệ thống khác gửi dữ liệu tới địa chỉ webhook';
     case 'schedule-trigger': return `Tự chạy ${scheduleDescribe(c)} (giờ Việt Nam)`;
-    case 'http-request': return `Gọi API ${c.method || 'GET'} ${c.url || '(chưa nhập địa chỉ)'}`;
+    case 'http-request': {
+      const cred = c.credentialId ? credentialOptions('httpCredentials')
+        .find(o => String(o.value) === String(c.credentialId)) : null;
+      return `Gọi API ${c.method || 'GET'} ${c.url || '(chưa nhập địa chỉ)'}${cred ? ` kèm khoá “${cred.label}”` : ''}`;
+    }
     case 'end': return 'Kết thúc';
     default: return node.label;
   }
@@ -398,6 +414,15 @@ export function pdfTemplateOptions() {
   if (!Array.isArray(list)) return [];
   return list.map(t => ({value:optValue(t), label:optLabel(t),
     documentType:t?.documentType || ''})).filter(t => t.value !== '');
+}
+/* Vault credential dropdowns (httpCredentials / smtpCredentials /
+   slackCredentials from /api/ui/options; signed-in users only, own tenant,
+   label carries name + last4 — never the secret). */
+export function credentialOptions(source) {
+  const list = S.uiOptions?.[source];
+  if (!Array.isArray(list)) return [];
+  return list.map(t => ({value:optValue(t), label:optLabel(t)}))
+    .filter(t => t.value !== '');
 }
 export function editionOptions() {
   const list = S.uiOptions?.editions;

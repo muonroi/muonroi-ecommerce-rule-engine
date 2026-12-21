@@ -107,6 +107,12 @@ public sealed class AuthController(AppDbContext db, UserAuthService auth) : Cont
                     error = "Shop (tenant) của bạn đang bị tạm ngưng. Hãy liên hệ quản trị hệ thống."
                 });
         }
+        // Transparent upgrade: legacy PBKDF2 hash -> Muonroi BCrypt hash.
+        if (PasswordHasher.IsLegacy(user.PasswordHash))
+        {
+            user.PasswordHash = PasswordHasher.Hash(request.Password ?? "");
+            await db.SaveChangesAsync(ct);
+        }
         return SessionResult(user);
     }
 

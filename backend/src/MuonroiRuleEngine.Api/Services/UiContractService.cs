@@ -143,6 +143,17 @@ public sealed class UiContractService
             },
             new
             {
+                code = "notification-outputs",
+                message = I18n(
+                    "Sau node notification: notificationChannel, notificationSent (đã gửi thật qua " +
+                    "SMTP/Slack hay chưa) và notificationOutbox (có ghi hộp thư đi hay không). " +
+                    "Khoá kết nối chọn từ vault; bí mật không bao giờ vào facts/lịch sử.",
+                    "After a notification node: notificationChannel, notificationSent (real SMTP/Slack " +
+                    "send succeeded) and notificationOutbox. Credentials come from the vault; " +
+                    "secrets never enter facts/history.")
+            },
+            new
+            {
                 code = "pdf-outputs",
                 message = I18n(
                     "Sau node generatePdf chạy thật: pdfFileId, pdfDownloadUrl (liên kết tải file) và pdfBytes. " +
@@ -253,7 +264,10 @@ public sealed class UiContractService
         "decision-table-outputs: After a decisionTable node: each table output column " +
             "becomes a fact of the same name, plus decisionTableMatched and decisionTableRow.",
         "pdf-outputs: After a real generatePdf run: pdfFileId, pdfDownloadUrl and pdfBytes. " +
-            "Dry runs only report the expected size and store nothing."
+            "Dry runs only report the expected size and store nothing.",
+        "notification-outputs: After a notification node: notificationChannel, notificationSent " +
+            "(real SMTP/Slack send succeeded) and notificationOutbox. Credentials come from the " +
+            "vault; secrets never enter facts/history."
     ];
 
     private static readonly string[] ValidationRuleStrings =

@@ -119,9 +119,12 @@ public sealed class AgentController(
             {
                 naming = "Tên fact chỉ gồm chữ/số/gạch dưới (vd total, customerName). " +
                          "Webhook JSON cấp 1 thành facts; lồng nhau thành chuỗi JSON.",
-                templates = "HTTP url/body/headers chèn {{tenFact}}; bí mật dùng {{env:TEN_BIEN}} " +
-                            "(đọc từ biến môi trường máy chủ, không lưu vào workflow/lịch sử). " +
-                            "Notification chèn {tenFact}. Người dùng cuối không cần biết cú pháp này — agent viết giúp.",
+                templates = "HTTP url/body/headers chèn {{tenFact}}; bí mật dùng khoá vault " +
+                            "(config credentialId/smtpCredentialId/slackCredentialId = id khoá của shop, " +
+                            "xem dropdown optionsSource) hoặc {{env:TEN_BIEN}}; không lưu bí mật vào " +
+                            "workflow/lịch sử. Notification chèn {tenFact} và gửi email/Slack thật khi " +
+                            "shop có khoá SMTP/Slack, chưa có thì ghi hộp thư đi. " +
+                            "Người dùng cuối không cần biết cú pháp này — agent viết giúp.",
                 httpOutputs = "Sau node http-request: httpStatus, httpBody, và http_<trường> nếu API trả JSON."
             },
             validationRules = new[]
@@ -137,8 +140,8 @@ public sealed class AgentController(
             {
                 draftByDefault = "publish:false (mặc định) tạo bản nháp; người dùng duyệt trong Studio rồi xuất bản. " +
                                  "Chỉ gửi publish:true khi người dùng đã đồng ý rõ ràng.",
-                guards = "SSRF guard cho HTTP node, webhook tối đa 256 KB, secret bị che trong lịch sử, " +
-                         "thông báo ghi hộp thư đi (không gửi email/SMS thật)."
+                guards = "SSRF guard cho HTTP node, webhook tối đa 256 KB, secret bị che trong lịch sử; " +
+                         "thông báo gửi email/Slack thật khi shop có khoá vault tương ứng, chưa có thì ghi hộp thư đi."
             },
             nodes = NodeCatalog.All.Select(d => new
             {

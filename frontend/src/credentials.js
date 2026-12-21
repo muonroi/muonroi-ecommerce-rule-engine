@@ -1,0 +1,246 @@
+/* Muonroi Studio — Kết nối & khoá (credentials vault).
+   Quản trị shop lưu khoá API (header HTTP) / email SMTP / Slack webhook;
+   máy chủ mã hoá khi lưu và chỉ trả tên + loại + 4 ký tự cuối. Form tạo
+   khoá đổi theo loại, ô bí mật có nút hiện/ẩn, mỗi khoá có nút Kiểm tra
+   (SMTP kết nối thật, Slack gửi tin nhắn thử thật) và Xoá. Sau khi
+   tạo/xoá, dropdown khoá trong panel bước workflow được tải lại.
+   Chuỗi hiển thị tiếng Việt, icon SVG (icons.js), không emoji. */
+import { api, authToken, loadUiOptions } from './api.js';
+import { icon } from './icons.js';
+import { $, esc, toast } from './util.js';
+
+const TYPE_META = {
+  'http-header': {label: 'Khoá API (header HTTP)', icon: 'key',
+    usedFor: 'Bước “Gọi API bên ngoài (HTTP)” sẽ tự gắn header này khi gọi API.'},
+  'smtp': {label: 'Email SMTP', icon: 'mail',
+    usedFor: 'Bước “Gửi thông báo” (kênh Email) và campaign sẽ gửi email thật qua máy chủ này.'},
+  'slack-webhook': {label: 'Slack webhook', icon: 'send',
+    usedFor: 'Bước “Gửi thông báo” (kênh Slack) sẽ gửi tin nhắn thật vào kênh Slack.'}
+};
+
+let items = [];
+let vaultKeyConfigured = true;
+let formType = 'http-header';
+let testResults = {}; // id -> {ok, message}
+
+function errorText(e, fallback) {
+  if (e?.status === 403)
+    return 'Tài khoản của bạn chưa có quyền quản lý khoá kết nối (credentials.manage). ' +
+      'Hãy nhờ quản trị shop cấp quyền, hoặc đăng nhập bằng tài khoản quản trị (demo).';
+  if (e?.status === 401) return 'Phiên đăng nhập đã hết hạn. Hãy đăng nhập lại rồi thử tiếp.';
+  return e?.data?.error || e?.message || fallback || 'Máy chủ chưa phản hồi. Hãy thử lại sau ít phút.';
+}
+
+function secretField(id, label, placeholder, hint) {
+  return `<div class="field"><label for="${id}">${esc(label)}</label>
+    <div class="secret-row">
+      <input id="${id}" type="password" autocomplete="off" placeholder="${esc(placeholder)}"/>
+      <button class="btn small secondary" type="button" data-toggle-secret="${id}"
+        aria-label="Hiện hoặc ẩn giá trị">${icon('eye', 15)} Hiện/ẩn</button>
+    </div>
+    ${hint ? `<div class="hint">${esc(hint)}</div>` : ''}</div>`;
+}
+
+function formFieldsHtml() {
+  if (formType === 'http-header') return `
+    <div class="field"><label for="credHeaderName">Tên header</label>
+      <input id="credHeaderName" value="Authorization" autocomplete="off"/>
+      <div class="hint">Thường là Authorization (Bearer token) hoặc X-Api-Key, tuỳ API bạn gọi.</div></div>
+    ${secretField('credHeaderValue', 'Giá trị khoá', 'vd Bearer abc123… hoặc khoá API của bạn',
+      'Gõ cả tiền tố nếu API yêu cầu, ví dụ “Bearer ” + token. Giá trị này không hiện lại sau khi lưu.')}`;
+  if (formType === 'smtp') return `
+    <div class="field"><label for="credSmtpHost">Máy chủ SMTP</label>
+      <input id="credSmtpHost" placeholder="vd smtp.gmail.com" autocomplete="off"/></div>
+    <div class="field"><label for="credSmtpPort">Cổng</label>
+      <input id="credSmtpPort" type="number" value="587" min="1" max="65535"/>
+      <div class="hint">Thường là 587 (STARTTLS). Gmail/Outlook dùng 587 với mật khẩu ứng dụng.</div></div>
+    <div class="field"><label for="credSmtpUser">Tài khoản đăng nhập SMTP</label>
+      <input id="credSmtpUser" placeholder="vd shop@congty.vn" autocomplete="off"/></div>
+    ${secretField('credSmtpPass', 'Mật khẩu SMTP', 'Mật khẩu hoặc mật khẩu ứng dụng',
+      'Với Gmail hãy dùng “mật khẩu ứng dụng” 16 ký tự, không dùng mật khẩu đăng nhập chính.')}
+    <div class="field"><label for="credSmtpFrom">Email gửi đi (From)</label>
+      <input id="credSmtpFrom" type="email" placeholder="vd shop@congty.vn" autocomplete="off"/>
+      <div class="hint">Người nhận sẽ thấy email đến từ địa chỉ này.</div></div>
+    <div class="field"><label for="credSmtpFromName">Tên người gửi (tuỳ chọn)</label>
+      <input id="credSmtpFromName" placeholder="vd Muonroi Store" autocomplete="off"/></div>`;
+  return `
+    ${secretField('credSlackUrl', 'Địa chỉ Slack webhook',
+      'https://hooks.slack.com/services/…',
+      'Lấy trong Slack: Apps → Incoming Webhooks → chọn kênh → sao chép Webhook URL. ' +
+      'Ai có địa chỉ này đều gửi được vào kênh, nên hãy giữ như mật khẩu.')}`;
+}
+
+function listHtml() {
+  if (!items.length)
+    return `<p class="muted">Shop chưa có khoá kết nối nào. Tạo khoá đầu tiên bằng form bên dưới —
+      sau đó bước Gọi API / Gửi thông báo trong quy trình sẽ chọn được khoá này,
+      và campaign gửi email thật khi đã có khoá SMTP.</p>`;
+  const rows = items.map(c => {
+    const meta = TYPE_META[c.type] || {label: c.typeLabel || c.type, icon: 'key', usedFor: ''};
+    const test = testResults[c.id];
+    return `<tr>
+      <td><strong>${icon(meta.icon, 15)} ${esc(c.name)}</strong>
+        <br/><span class="muted">••••${esc(c.last4 || '')}</span></td>
+      <td>${esc(meta.label)}<br/><span class="muted">${esc(meta.usedFor)}</span></td>
+      <td>${c.createdAt ? esc(new Date(c.createdAt).toLocaleString('vi-VN')) : '—'}
+        <br/><span class="muted">${esc(c.createdByEmail || '')}</span></td>
+      <td><div class="admin-actions">
+        <button class="btn small secondary" type="button" data-cred-test="${c.id}">
+          ${icon('send', 14)} Kiểm tra</button>
+        <button class="btn small secondary" type="button" data-cred-delete="${c.id}"
+          data-cred-name="${esc(c.name)}">${icon('trash', 14)} Xoá</button>
+      </div>
+      ${test ? `<div class="hint" role="status">${test.ok ? icon('checkCircle', 14) : icon('alert', 14)}
+        ${esc(test.message)}</div>` : ''}</td></tr>`;
+  }).join('');
+  return `<div class="table-wrap"><table class="admin-table">
+    <tr><th>Tên khoá</th><th>Loại &amp; dùng ở đâu</th><th>Ngày tạo</th><th>Thao tác</th></tr>
+    ${rows}</table></div>`;
+}
+
+function render() {
+  const body = $('credentialsBody');
+  if (!body) return;
+  body.innerHTML = `
+    ${vaultKeyConfigured ? '' : `<div class="temp-password" role="alert">
+      <strong>${icon('alert', 16)} Máy chủ chưa đặt khoá mã hoá Vault__Key</strong>
+      <p>Khoá kết nối đang được mã hoá bằng khoá phát triển mặc định. Quản trị máy chủ nên đặt
+      biến môi trường <code>Vault__Key</code> (base64 của 32 byte ngẫu nhiên) trước khi lưu khoá thật.</p>
+    </div>`}
+    <h3>Khoá kết nối của shop</h3>
+    ${listHtml()}
+    <form id="credCreateForm" class="admin-form" autocomplete="off">
+      <h4>${icon('plus', 15)} Tạo khoá kết nối mới</h4>
+      <div class="admin-form-grid">
+        <div class="field"><label for="credType">Loại khoá</label>
+          <select id="credType">${Object.entries(TYPE_META).map(([value, meta]) =>
+            `<option value="${value}" ${formType === value ? 'selected' : ''}>${esc(meta.label)}</option>`).join('')}
+          </select>
+          <div class="hint">${esc(TYPE_META[formType].usedFor)}</div></div>
+        <div class="field"><label for="credName">Tên gợi nhớ</label>
+          <input id="credName" required maxlength="80"
+            placeholder="vd ${formType === 'smtp' ? 'Email shop (Gmail)' : formType === 'slack-webhook' ? 'Slack đội vận hành' : 'Khoá CRM'}"/>
+          <div class="hint">Tên này hiện trong dropdown chọn khoá của bước workflow.</div></div>
+        ${formFieldsHtml()}
+      </div>
+      <button class="btn primary" type="submit">${icon('lock', 15)} Lưu khoá (mã hoá)</button>
+      <span class="muted">Sau khi lưu chỉ hiện 4 ký tự cuối; muốn đổi giá trị hãy xoá và tạo lại.</span>
+    </form>`;
+  wire();
+}
+
+function wire() {
+  const body = $('credentialsBody');
+  body.querySelector('#credType')?.addEventListener('change', e => {
+    formType = e.target.value;
+    render();
+    $('credName')?.focus();
+  });
+  body.querySelectorAll('[data-toggle-secret]').forEach(btn =>
+    btn.addEventListener('click', () => {
+      const input = $(btn.dataset.toggleSecret);
+      if (input) input.type = input.type === 'password' ? 'text' : 'password';
+    }));
+  body.querySelector('#credCreateForm')?.addEventListener('submit', createCredential);
+  body.querySelectorAll('[data-cred-test]').forEach(btn =>
+    btn.addEventListener('click', () => testCredential(Number(btn.dataset.credTest), btn)));
+  body.querySelectorAll('[data-cred-delete]').forEach(btn =>
+    btn.addEventListener('click', () =>
+      deleteCredential(Number(btn.dataset.credDelete), btn.dataset.credName)));
+}
+
+function collectValues() {
+  const val = id => $(id)?.value.trim() || '';
+  if (formType === 'http-header')
+    return {headerName: val('credHeaderName') || 'Authorization', headerValue: val('credHeaderValue')};
+  if (formType === 'smtp')
+    return {host: val('credSmtpHost'), port: val('credSmtpPort') || '587',
+      username: val('credSmtpUser'), password: $('credSmtpPass')?.value || '',
+      fromAddress: val('credSmtpFrom'), fromName: val('credSmtpFromName')};
+  return {webhookUrl: val('credSlackUrl')};
+}
+
+async function refreshOptions() {
+  // Dropdown khoá trong panel bước workflow đọc từ /api/ui/options.
+  await loadUiOptions(undefined, {force: true});
+}
+
+async function createCredential(e) {
+  e.preventDefault();
+  const name = $('credName')?.value.trim();
+  if (!name) { toast('Hãy đặt tên gợi nhớ cho khoá kết nối.'); return; }
+  try {
+    const created = await api('/api/studio/credentials', {method: 'POST',
+      body: JSON.stringify({name, type: formType, values: collectValues()})});
+    toast(`Đã lưu khoá “${created.name}” (••••${created.last4}). ` +
+      'Bấm Kiểm tra để chắc chắn kết nối được, rồi chọn khoá này trong bước workflow.');
+    await loadCredentials();
+    await refreshOptions();
+  } catch (err) {
+    toast(errorText(err, 'Chưa lưu được khoá kết nối.'), 7000);
+  }
+}
+
+async function testCredential(id, btn) {
+  if (btn) btn.disabled = true;
+  testResults[id] = {ok: true, message: 'Đang kiểm tra kết nối…'};
+  render();
+  try {
+    const result = await api(`/api/studio/credentials/${id}/test`, {method: 'POST', body: '{}'});
+    testResults[id] = {ok: !!result.ok, message: result.message || ''};
+    toast(result.message || (result.ok ? 'Kết nối thành công.' : 'Kết nối thất bại.'), 7000);
+  } catch (err) {
+    testResults[id] = {ok: false, message: errorText(err, 'Chưa kiểm tra được kết nối.')};
+    toast(testResults[id].message, 7000);
+  }
+  render();
+}
+
+async function deleteCredential(id, name) {
+  if (!confirm(`Xoá khoá kết nối “${name}”? Bước workflow đang chọn khoá này sẽ báo lỗi khi chạy, ` +
+      'và thông báo/campaign sẽ quay về ghi hộp thư đi. Hành động này không hoàn tác được.')) return;
+  try {
+    await api(`/api/studio/credentials/${id}`, {method: 'DELETE'});
+    delete testResults[id];
+    toast(`Đã xoá khoá “${name}”.`);
+    await loadCredentials();
+    await refreshOptions();
+  } catch (err) {
+    toast(errorText(err, 'Chưa xoá được khoá kết nối.'), 7000);
+  }
+}
+
+export async function loadCredentials() {
+  const body = $('credentialsBody');
+  if (!body) return;
+  if (!authToken()) {
+    body.innerHTML = `<div class="locked-panel">
+      <strong>Đăng nhập để quản lý khoá kết nối</strong>
+      <p class="muted">Khoá API/SMTP/Slack thuộc về shop của bạn và chỉ quản trị shop xem được
+        (chỉ tên + 4 ký tự cuối). Thử ngay bằng tài khoản demo (quản trị shop demo).</p>
+      <button class="btn primary" data-cred-login-demo type="button">Đăng nhập bằng tài khoản demo</button>
+    </div>`;
+    body.querySelector('[data-cred-login-demo]')?.addEventListener('click', () => {
+      document.querySelector('#loginBtn')?.click();
+      setTimeout(() => $('authDemo')?.click(), 50);
+    });
+    return;
+  }
+  body.innerHTML = '<p class="muted">Đang tải khoá kết nối của shop…</p>';
+  try {
+    const result = await api('/api/studio/credentials');
+    items = result.items || [];
+    vaultKeyConfigured = result.vaultKeyConfigured !== false;
+    render();
+  } catch (e) {
+    body.innerHTML = `<div class="locked-panel"><strong>Chưa tải được khoá kết nối.</strong>
+      <p class="muted">${esc(errorText(e))}</p></div>`;
+  }
+}
+
+export function initCredentials() {
+  $('credentialsRefresh')?.addEventListener('click', loadCredentials);
+  window.addEventListener('muonroi-auth', () => {
+    if (document.querySelector('#tab-credentials.active')) loadCredentials();
+  });
+}

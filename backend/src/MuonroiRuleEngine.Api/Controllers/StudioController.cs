@@ -149,6 +149,7 @@ public sealed class StudioController(
         var (matched, percent, assumedBasket, couponCode) = await CampaignAudienceAsync(input, ct);
         int outboxBefore = await db.Outbox.CountAsync(o => o.TenantId == input.TenantId, ct);
         var traces = new List<WorkflowStepTrace>();
+        int sentReal = 0;
         foreach (Dictionary<string, object?> customer in matched.Take(100))
         {
             var record = new Dictionary<string, object?>(customer, StringComparer.OrdinalIgnoreCase);
@@ -159,6 +160,8 @@ public sealed class StudioController(
                     Operation = "Campaign", DryRun = false
                 }, ct);
             if (traces.Count == 0) traces = run.Trace;
+            if (run.Record.TryGetValue("notificationSent", out object? sent) && sent is true)
+                sentReal++;
         }
         int outboxCreated = await db.Outbox.CountAsync(o => o.TenantId == input.TenantId, ct) - outboxBefore;
         // Phase 3: campaign runs land in the per-step history too.
@@ -166,8 +169,9 @@ public sealed class StudioController(
         campaignResult.Record["matchedCount"] = matched.Count;
         campaignResult.Record["couponCode"] = couponCode;
         campaignResult.Record["outboxCreated"] = outboxCreated;
+        campaignResult.Record["sentReal"] = sentReal;
         log.Audit("studio.campaign.run", "Campaign", input.TenantId, isSuccess: true,
-            extraData: new { matched = matched.Count, coupon = couponCode, outboxCreated });
+            extraData: new { matched = matched.Count, coupon = couponCode, outboxCreated, sentReal });
         WorkflowRun campaignRun = await runService.RecordCompletedAsync(
             null, input.TenantId, "Campaign", "campaign", campaignResult,
             new Dictionary<string, object?> { ["matchedCount"] = matched.Count }, ct);
@@ -178,9 +182,14 @@ public sealed class StudioController(
             discountPercent = percent,
             estimatedCost = decimal.Round(matched.Count * assumedBasket * percent / 100m, 2),
             outboxCreated,
+            sentReal,
             runId = campaignRun.Id,
             trace = traces,
-            note = "Đã tạo coupon và ghi thông báo vào outbox. Hệ thống demo không gửi email/SMS thật."
+            note = sentReal > 0
+                ? $"Đã tạo coupon và gửi thật {sentReal} thông báo (email/Slack qua khoá kết nối của shop); " +
+                  "bản ghi còn lại nằm ở hộp thư đi."
+                : "Đã tạo coupon và ghi thông báo vào hộp thư đi. Shop chưa có khoá email SMTP/Slack " +
+                  "nên chưa gửi thật — thêm khoá ở mục Kết nối & khoá để campaign gửi email thật."
         });
     }
 

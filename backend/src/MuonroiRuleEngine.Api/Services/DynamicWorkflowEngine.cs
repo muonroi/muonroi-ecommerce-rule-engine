@@ -53,10 +53,15 @@ public static class DynamicSchemas
 /// validation can reject, set-field transforms the record, and side-effect
 /// steps write to the outbox / promotion store. In dry-run mode nothing is
 /// persisted and effects are reported as "sẽ ..." (will happen).
-/// Notification/campaign sending is outbox-only by design (no real email/SMS).
+/// Notifications send for real when the tenant has a vault credential
+/// (SMTP email / Slack webhook via Muonroi Integration connectors);
+/// without one they fall back to the outbox with an explicit effect text.
+/// Credential secrets are decrypted in-memory at send time only and never
+/// written to the record, trace, outbox or logs.
 /// </summary>
 public sealed class DynamicWorkflowEngine(AppDbContext db, HttpNodeExecutor? httpExecutor = null,
-    IDecisionTableExecutor? tableExecutor = null, StudioPdfRenderer? pdfRenderer = null)
+    IDecisionTableExecutor? tableExecutor = null, StudioPdfRenderer? pdfRenderer = null,
+    CredentialVaultService? vault = null, INotificationSender? notificationSender = null)
 {
     public static readonly string[] GenericTypes =
     [
@@ -130,6 +135,32 @@ public sealed class DynamicWorkflowEngine(AppDbContext db, HttpNodeExecutor? htt
                     break;
                 case "http-request":
                 {
+                    // Vault credential (optional): resolve name for the
+                    // effect text; the secret header is attached server-side
+                    // at send time and never enters the record/trace.
+                    string credentialIdText = (GetString(current, "credentialId") ?? "").Trim();
+                    TenantCredential? httpCredential = null;
+                    Dictionary<string, string>? httpCredentialValues = null;
+                    string? credentialError = null;
+                    if (credentialIdText.Length > 0)
+                    {
+                        if (vault is null || !int.TryParse(credentialIdText, out int credentialId))
+                        {
+                            credentialError = "Khoá kết nối đã chọn không còn tồn tại. " +
+                                "Hãy mở bước gọi API và chọn lại khoá trong mục Kết nối & khoá.";
+                        }
+                        else
+                        {
+                            var resolved = await vault.ResolveAsync(ctx.TenantId, credentialId,
+                                CredentialVaultService.TypeHttpHeader, ct);
+                            if (resolved is null)
+                                credentialError = "Không dùng được khoá kết nối đã chọn (khoá đã bị xoá, " +
+                                    "thuộc shop khác, hoặc không giải mã được). Hãy chọn lại khoá " +
+                                    "trong bước gọi API, hoặc tạo khoá mới ở mục Kết nối & khoá.";
+                            else
+                                (httpCredential, httpCredentialValues) = resolved.Value;
+                        }
+                    }
                     var httpConfig = new HttpNodeExecutor.NodeConfig(
                         GetString(current, "method") ?? "GET",
                         GetString(current, "url") ?? "",
@@ -137,12 +168,36 @@ public sealed class DynamicWorkflowEngine(AppDbContext db, HttpNodeExecutor? htt
                         GetString(current, "body"),
                         (int)(GetDecimal(current, "timeoutSeconds") ?? 15),
                         (int)(GetDecimal(current, "retry") ?? 0),
-                        GetBool(current, "continueOnError"));
+                        GetBool(current, "continueOnError"),
+                        httpCredentialValues is null ? null
+                            : (httpCredentialValues.GetValueOrDefault("headerName") ?? "Authorization",
+                               httpCredentialValues.GetValueOrDefault("headerValue") ?? ""));
+                    string credentialNote = httpCredential is null ? ""
+                        : $" kèm khoá kết nối “{httpCredential.Name}” (••••{httpCredential.Last4})";
                     if (ctx.DryRun)
                     {
-                        effect = $"Sẽ gọi API {httpConfig.Method} " +
-                                 $"{HttpNodeExecutor.Substitute(httpConfig.Url, record, maskEnv: true)} " +
-                                 "(chạy thử nên chưa gọi thật; bấm “Chạy thật ngay” để gọi).";
+                        effect = credentialError is not null
+                            ? $"Sẽ gọi API {httpConfig.Method} " +
+                              $"{HttpNodeExecutor.Substitute(httpConfig.Url, record, maskEnv: true)} " +
+                              $"nhưng {credentialError}"
+                            : $"Sẽ gọi API {httpConfig.Method} " +
+                              $"{HttpNodeExecutor.Substitute(httpConfig.Url, record, maskEnv: true)}" +
+                              $"{credentialNote} (chạy thử nên chưa gọi thật; bấm “Chạy thật ngay” để gọi).";
+                        if (credentialError is not null)
+                        {
+                            ok = false; status = "error"; stepError = credentialError;
+                            result.HasErrors = true;
+                        }
+                        break;
+                    }
+                    if (credentialError is not null)
+                    {
+                        effect = credentialError;
+                        ok = false; status = "error"; stepError = credentialError;
+                        result.HasErrors = true;
+                        if (httpConfig.ContinueOnError)
+                            effect += " Quy trình vẫn chạy tiếp vì bạn bật “tiếp tục khi lỗi”.";
+                        else { result.Failed = true; result.ErrorMessage = credentialError; stopRun = true; }
                         break;
                     }
                     if (httpExecutor is null)
@@ -159,13 +214,13 @@ public sealed class DynamicWorkflowEngine(AppDbContext db, HttpNodeExecutor? htt
                     HttpNodeExecutor.FlattenJsonResponse(http.Body, record);
                     if (http.Success)
                     {
-                        effect = $"Đã gọi API {httpConfig.Method} {http.DisplayUrl} → HTTP {http.StatusCode}" +
+                        effect = $"Đã gọi API {httpConfig.Method} {http.DisplayUrl}{credentialNote} → HTTP {http.StatusCode}" +
                                  (http.Attempts > 1 ? $" (sau {http.Attempts} lần thử)" : "") + ".";
                         result.Actions.Add(effect);
                     }
                     else
                     {
-                        effect = $"Gọi API {httpConfig.Method} {http.DisplayUrl} thất bại: {http.Error}";
+                        effect = $"Gọi API {httpConfig.Method} {http.DisplayUrl}{credentialNote} thất bại: {http.Error}";
                         ok = false; status = "error"; stepError = http.Error;
                         result.HasErrors = true;
                         if (httpConfig.ContinueOnError)
@@ -272,17 +327,14 @@ public sealed class DynamicWorkflowEngine(AppDbContext db, HttpNodeExecutor? htt
                 }
                 case "notification":
                 {
-                    string channel = GetString(current, "channel") ?? "email";
-                    string template = GetString(current, "message") ?? "Thông báo từ {name}";
-                    string body = RenderTemplate(template, record);
-                    string recipient = record.TryGetValue("email", out object? em) && em is not null
-                        ? em.ToString()! : (record.TryGetValue("name", out object? nm) ? nm?.ToString() ?? "" : "");
-                    string toPart = string.IsNullOrWhiteSpace(recipient) ? "" : $" tới {recipient}";
-                    effect = ctx.DryRun
-                        ? $"Sẽ gửi {channel}{toPart}: {body} (outbox, không gửi thật)."
-                        : $"Đã ghi outbox {channel}{toPart}: {body} (không gửi thật).";
-                    if (!ctx.DryRun)
-                        await AddOutboxAsync(ctx, "notification", recipient, $"[{channel}] Thông báo", body, ct);
+                    (effect, ok, stepError) = await RunNotificationAsync(current, record, ctx, ct);
+                    if (!ok)
+                    {
+                        status = "error";
+                        result.HasErrors = true;
+                        // A failed send does not stop the workflow; the step
+                        // is marked error so history shows it clearly.
+                    }
                     result.Actions.Add(effect);
                     break;
                 }
@@ -408,6 +460,144 @@ public sealed class DynamicWorkflowEngine(AppDbContext db, HttpNodeExecutor? htt
             string msg = $"Bảng quyết định '{tableRecord.Name}' chạy lỗi: {ex.Message}";
             return (msg, false, msg);
         }
+    }
+
+    /// <summary>
+    /// Notification step: real email (SMTP) / Slack send when the tenant has
+    /// a vault credential — the one selected on the node, else the first of
+    /// that type (this is what makes campaigns send real email once SMTP is
+    /// configured). Without a credential the message goes to the outbox with
+    /// an explicit "chưa gửi thật" effect. Dry-run never sends. A send
+    /// failure marks the step error but does not stop the workflow.
+    /// Facts written: notificationChannel, notificationSent (real send ok),
+    /// notificationOutbox (fell back to outbox).
+    /// </summary>
+    private async Task<(string Effect, bool Ok, string? Error)> RunNotificationAsync(
+        WorkflowNode node, Dictionary<string, object?> record, Context ctx, CancellationToken ct)
+    {
+        string channel = (GetString(node, "channel") ?? "email").Trim().ToLowerInvariant();
+        string body = RenderTemplate(GetString(node, "message") ?? "Thông báo từ {name}", record);
+        string subject = RenderTemplate(
+            GetString(node, "subject") ?? "Thông báo từ Muonroi Studio", record);
+        string recipient = RenderTemplate(GetString(node, "to") ?? "", record).Trim();
+        if (recipient.Length == 0)
+            recipient = record.TryGetValue("email", out object? em) && em is not null
+                ? em.ToString()! : (record.TryGetValue("name", out object? nm) ? nm?.ToString() ?? "" : "");
+        string channelLabel = channel switch
+        {
+            "email" => "email", "slack" => "Slack", "sms" => "SMS", "zalo" => "Zalo",
+            _ => channel
+        };
+        record["notificationChannel"] = channel;
+        record["notificationSent"] = false;
+        record["notificationOutbox"] = false;
+
+        if (channel is not ("email" or "slack"))
+        {
+            string toPart = string.IsNullOrWhiteSpace(recipient) ? "" : $" tới {recipient}";
+            if (!ctx.DryRun)
+            {
+                await AddOutboxAsync(ctx, "notification", recipient, $"[{channel}] Thông báo", body, ct);
+                record["notificationOutbox"] = true;
+            }
+            return (ctx.DryRun
+                ? $"Sẽ ghi hộp thư đi {channelLabel}{toPart}: {body} (kênh này chưa gửi thật)."
+                : $"Đã ghi hộp thư đi {channelLabel}{toPart}: {body} (kênh này chưa gửi thật).",
+                true, null);
+        }
+
+        string credentialType = channel == "email"
+            ? CredentialVaultService.TypeSmtp : CredentialVaultService.TypeSlackWebhook;
+        string selectedId = (GetString(node,
+            channel == "email" ? "smtpCredentialId" : "slackCredentialId") ?? "").Trim();
+        TenantCredential? credential = null;
+        Dictionary<string, string>? values = null;
+        string? credentialProblem = null;
+        if (vault is not null)
+        {
+            if (selectedId.Length > 0)
+            {
+                if (int.TryParse(selectedId, out int id))
+                {
+                    var resolved = await vault.ResolveAsync(ctx.TenantId, id, credentialType, ct);
+                    if (resolved is not null) (credential, values) = resolved.Value;
+                }
+                if (credential is null)
+                    credentialProblem = "khoá kết nối đã chọn không dùng được (đã xoá, thuộc shop khác " +
+                                        "hoặc không giải mã được)";
+            }
+            else
+            {
+                credential = await vault.FirstOfTypeAsync(ctx.TenantId, credentialType, ct);
+                if (credential is not null)
+                {
+                    values = vault.TryGetValues(credential);
+                    if (values is null)
+                    {
+                        credentialProblem = $"khoá “{credential.Name}” không giải mã được " +
+                                            "(Vault__Key của máy chủ có thể đã thay đổi)";
+                        credential = null;
+                    }
+                }
+            }
+        }
+
+        if (credential is null || values is null || notificationSender is null)
+        {
+            string reason = credentialProblem is not null
+                ? $"vì {credentialProblem}"
+                : channel == "email"
+                    ? "vì shop chưa có khoá email SMTP (thêm ở mục Kết nối & khoá để gửi thật)"
+                    : "vì shop chưa có khoá Slack webhook (thêm ở mục Kết nối & khoá để gửi thật)";
+            string toPart = channel == "email" && !string.IsNullOrWhiteSpace(recipient)
+                ? $" tới {recipient}" : "";
+            if (!ctx.DryRun)
+            {
+                await AddOutboxAsync(ctx, "notification", recipient, $"[{channel}] Thông báo", body, ct);
+                record["notificationOutbox"] = true;
+            }
+            return (ctx.DryRun
+                ? $"Sẽ ghi hộp thư đi {channelLabel}{toPart}: {body} (chưa gửi thật {reason})."
+                : $"Đã ghi hộp thư đi {channelLabel}{toPart}: {body} (chưa gửi thật {reason}).",
+                credentialProblem is null, credentialProblem);
+        }
+
+        if (channel == "email" && !recipient.Contains('@'))
+        {
+            string msg = "Chưa gửi được email vì chưa có địa chỉ người nhận hợp lệ " +
+                         "(trường email của dữ liệu đang trống).";
+            if (!ctx.DryRun)
+            {
+                await AddOutboxAsync(ctx, "notification", recipient, "[email] Thông báo", body, ct);
+                record["notificationOutbox"] = true;
+            }
+            return (msg + " Nội dung đã ghi vào hộp thư đi.", false, msg);
+        }
+
+        string via = $"qua khoá “{credential.Name}” (••••{credential.Last4})";
+        if (ctx.DryRun)
+            return (channel == "email"
+                ? $"Sẽ gửi email thật {via} tới {recipient}: {subject} — {body} (chạy thử nên chưa gửi)."
+                : $"Sẽ gửi Slack thật {via}: {body} (chạy thử nên chưa gửi).", true, null);
+
+        NotificationSendResult sent = channel == "email"
+            ? await notificationSender.SendEmailAsync(
+                ctx.TenantId, credential, values, recipient, subject, body, ct)
+            : await notificationSender.SendSlackAsync(
+                ctx.TenantId, credential, values, body, ct);
+        if (sent.Success)
+        {
+            record["notificationSent"] = true;
+            await AddOutboxAsync(ctx, "notification", recipient,
+                channel == "email" ? $"[email đã gửi thật] {subject}" : "[Slack đã gửi thật]",
+                body, ct);
+            return (channel == "email"
+                ? $"Đã gửi email thật {via} tới {recipient}: {subject} — {body}"
+                : $"Đã gửi Slack thật {via}: {body}", true, null);
+        }
+        await AddOutboxAsync(ctx, "notification", recipient, $"[{channel}] Thông báo (gửi lỗi)", body, ct);
+        record["notificationOutbox"] = true;
+        return (sent.Error ?? "Gửi thông báo thất bại.", false, sent.Error);
     }
 
     /// <summary>Parse "column=fact" lines (newline or ';' separated).</summary>

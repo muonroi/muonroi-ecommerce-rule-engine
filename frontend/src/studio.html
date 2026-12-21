@@ -97,6 +97,7 @@
   <button class="tab" data-tab="runs"><span data-icon="history" data-icon-size="16"></span> Lịch sử chạy</button>
   <button class="tab" data-tab="logs"><span data-icon="list" data-icon-size="16"></span> Nhật ký hệ thống</button>
   <button class="tab" data-tab="outbox"><span data-icon="inbox" data-icon-size="16"></span> Hộp thư đi</button>
+  <button class="tab" data-tab="credentials"><span data-icon="key" data-icon-size="16"></span> Kết nối &amp; khoá</button>
   <button class="tab" data-tab="admin"><span data-icon="users" data-icon-size="16"></span> Quản trị</button>
 </nav>
 
@@ -340,9 +341,26 @@
     <div class="card">
       <h2>Hộp thư đi (Outbox)</h2>
       <p class="muted">Thông báo, yêu cầu duyệt và campaign được ghi tại đây.
-        Bản demo <b>không gửi email/SMS thật</b> — đây là nơi kiểm chứng quy tắc đã chạy.</p>
+        Khi shop đã có khoá email SMTP/Slack ở mục <b>Kết nối &amp; khoá</b>, thông báo
+        <b>gửi thật</b> và bản ghi tại đây ghi rõ “đã gửi thật”; chưa có khoá thì chỉ ghi hộp thư đi.</p>
       <button class="btn secondary" id="outboxRefresh">Tải lại</button>
       <div id="outboxList" style="margin-top:12px"><p class="muted">Đang tải…</p></div>
+    </div>
+  </section>
+
+  <!-- ═══════════ CREDENTIALS TAB ═══════════ -->
+  <section id="tab-credentials" class="tab-panel">
+    <div class="card">
+      <div class="dash-toolbar">
+        <h2>Kết nối &amp; khoá (credentials)</h2>
+        <button class="btn secondary small" id="credentialsRefresh" type="button">Tải lại</button>
+      </div>
+      <p class="muted">Lưu khoá kết nối của shop tại đây để quy trình dùng thật: <b>khoá API (header HTTP)</b>
+        cho bước Gọi API, <b>email SMTP</b> để bước thông báo/campaign gửi email thật, và
+        <b>Slack webhook</b> để gửi tin nhắn Slack thật. Khoá được mã hoá khi lưu trên máy chủ,
+        chỉ hiện 4 ký tự cuối để bạn nhận diện — không ai xem lại được giá trị đầy đủ,
+        kể cả quản trị. Muốn đổi khoá: xoá khoá cũ rồi tạo khoá mới.</p>
+      <div id="credentialsBody"><p class="muted">Đang kiểm tra đăng nhập…</p></div>
     </div>
   </section>
 

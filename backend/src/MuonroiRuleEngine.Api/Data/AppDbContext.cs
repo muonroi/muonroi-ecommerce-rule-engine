@@ -236,6 +236,24 @@ public sealed class GeneratedPdfFile
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
 }
 
+/// <summary>Per-tenant vault credential (http-header | smtp | slack-webhook).
+/// Secret values are AES-256-GCM encrypted JSON (see VaultCrypto); only
+/// name/type/last4 metadata is ever returned by the API.</summary>
+public sealed class TenantCredential
+{
+    public int Id { get; set; }
+    public string TenantId { get; set; } = "default";
+    public string Name { get; set; } = string.Empty;
+    /// <summary>http-header | smtp | slack-webhook</summary>
+    public string Type { get; set; } = "http-header";
+    /// <summary>base64(nonce || tag || ciphertext) of the JSON value dictionary.</summary>
+    public string EncryptedValues { get; set; } = string.Empty;
+    /// <summary>Last 4 characters of the primary secret, for display only.</summary>
+    public string Last4 { get; set; } = string.Empty;
+    public string CreatedByEmail { get; set; } = string.Empty;
+    public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+}
+
 public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(options)
 {
     public DbSet<Shop> Shops => Set<Shop>();
@@ -251,6 +269,7 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
     public DbSet<AppUser> Users => Set<AppUser>();
     public DbSet<AuditLog> AuditLogs => Set<AuditLog>();
     public DbSet<GeneratedPdfFile> GeneratedPdfFiles => Set<GeneratedPdfFile>();
+    public DbSet<TenantCredential> TenantCredentials => Set<TenantCredential>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -272,5 +291,7 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
         modelBuilder.Entity<AppUser>().HasIndex(u => u.Email).IsUnique();
         modelBuilder.Entity<AuditLog>().HasIndex(a => new { a.TenantId, a.CreatedAt });
         modelBuilder.Entity<GeneratedPdfFile>().HasIndex(f => new { f.TenantId, f.CreatedAt });
+        modelBuilder.Entity<TenantCredential>().HasIndex(c => new { c.TenantId, c.Name }).IsUnique();
+        modelBuilder.Entity<TenantCredential>().HasIndex(c => new { c.TenantId, c.Type });
     }
 }

@@ -16,6 +16,7 @@ const TAB_TITLES = {
   runs: 'Lịch sử chạy',
   logs: 'Nhật ký hệ thống',
   outbox: 'Hộp thư đi',
+  credentials: 'Kết nối & khoá',
   admin: 'Quản trị'
 };
 
@@ -41,6 +42,8 @@ function navItems() {
     {id: 'logs', label: 'Nhật ký hệ thống', icon: 'list'},
     {id: 'outbox', label: 'Hộp thư đi', icon: 'inbox'}
   ];
+  if (hasPermission('credentials.manage') || currentUser?.isHostAdmin)
+    items.push({id: 'credentials', label: 'Kết nối & khoá', icon: 'key'});
   if (hasPermission('users.manage') || currentUser?.isHostAdmin)
     items.push({id: 'admin', label: currentUser?.isHostAdmin ? 'Quản trị hệ thống' : 'Người dùng & shop', icon: 'users'});
   items.push({id: 'components', label: 'Nhúng thử component', icon: 'sparkles'});

@@ -83,10 +83,12 @@ public sealed class UiContractController(
     }
 
     /// <summary>Dynamic dropdown options for config fields with an
-    /// optionsSource in the contract (decisionTables / pdfTemplates), plus
-    /// editions and the permission catalog. Public read, names only: tenant
-    /// rows win over the "default" tenant fallback, deduped by table id /
-    /// template name (latest template version).</summary>
+    /// optionsSource in the contract (decisionTables / pdfTemplates /
+    /// httpCredentials / smtpCredentials / slackCredentials), plus editions
+    /// and the permission catalog. Tables/templates are public read, names
+    /// only; credential options (name + last4) are included only for a
+    /// signed-in user and scoped to that user's tenant (host admin: the
+    /// requested tenant), never for anonymous callers.</summary>
     [HttpGet("options")]
     public async Task<IActionResult> Options(
         [FromQuery] string tenantId = "default", CancellationToken ct = default)
@@ -138,10 +140,32 @@ public sealed class UiContractController(
                 documentType = t.DocumentType
             }).ToList();
 
+        // Vault credential dropdowns: signed-in users only, own tenant
+        // (host admin may target the requested tenant). Anonymous = empty.
+        var credentialOptions = new List<(string Value, string Label, string Type)>();
+        UserAuthService.SessionUser? session = auth.Resolve(HttpContext);
+        if (session is not null)
+        {
+            string credentialTenant = session.IsHostAdmin ? tenantId : session.TenantId;
+            var credentials = await db.TenantCredentials.AsNoTracking()
+                .Where(c => c.TenantId == credentialTenant)
+                .OrderBy(c => c.Name).ToListAsync(ct);
+            credentialOptions = credentials
+                .Select(c => (c.Id.ToString(), $"{c.Name} (••••{c.Last4})", c.Type))
+                .ToList();
+        }
+        object[] OfType(string type) => credentialOptions
+            .Where(o => o.Type == type)
+            .Select(o => (object)new { value = o.Value, label = o.Label, type = o.Type })
+            .ToArray();
+
         return Ok(new
         {
             decisionTables,
             pdfTemplates,
+            httpCredentials = OfType(CredentialVaultService.TypeHttpHeader),
+            smtpCredentials = OfType(CredentialVaultService.TypeSmtp),
+            slackCredentials = OfType(CredentialVaultService.TypeSlackWebhook),
             editions = Permissions.Editions,
             permissions = Permissions.Catalog.Select(c => new
             {

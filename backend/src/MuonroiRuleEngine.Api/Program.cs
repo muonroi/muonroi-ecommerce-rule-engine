@@ -158,6 +158,20 @@ builder.Services.AddScoped<AiWorkflowBuilder>();
 builder.Services.AddSingleton<UiContractService>();
 builder.Services.AddSingleton<UiActivationTokenService>();
 builder.Services.AddSingleton<UserAuthService>();
+// Credentials vault + real email/Slack (docs/CREDENTIALS-VAULT.md):
+// Muonroi.Secrets resolves named secrets from configuration (Vault:Key,
+// {{env:}} fallbacks); Muonroi.Integration.Connectors provides the SMTP /
+// Slack connectors behind INotificationSender; the vault implements
+// Muonroi's IConnectorCredentialStore contract.
+builder.Services.AddSingleton<Muonroi.Secrets.Secrets.ISecretProvider,
+    Muonroi.Secrets.Secrets.ConfigurationSecretProvider>();
+builder.Services.AddSingleton<VaultCrypto>();
+builder.Services.AddScoped<CredentialVaultService>();
+builder.Services.AddScoped<Muonroi.Integration.Abstractions.IConnectorCredentialStore>(
+    sp => sp.GetRequiredService<CredentialVaultService>());
+Muonroi.Integration.Connectors.Registration.ConnectorRegistration
+    .AddMBuiltInConnectors(builder.Services);
+builder.Services.AddSingleton<INotificationSender, MuonroiConnectorNotificationSender>();
 builder.Services.AddHostedService<WorkflowSchedulerService>();
 
 WebApplication app = builder.Build();
@@ -181,6 +195,25 @@ using (IServiceScope scope = app.Services.CreateScope())
 
 app.UseForwardedHeaders();
 app.UseMiddleware<CorrelationMiddleware>();
+// Ambient tenant context (Muonroi.Tenancy.Core): publish the signed-in
+// user's tenant into TenantContext.CurrentTenantId so building-block
+// packages that read the ambient tenant (connector persistence, tenancy
+// query filters) compose with this app. The package's own
+// TenantResolutionMiddleware is not used: it 401s requests without a
+// tenant claim, which would break the demo's public endpoints; the session
+// tenant is authoritative here and request tenantId params stay explicit.
+// See docs/BUILDING-BLOCK-ADOPTION.md.
+{
+    UserAuthService tenantAuth = app.Services.GetRequiredService<UserAuthService>();
+    app.Use(async (context, next) =>
+    {
+        UserAuthService.SessionUser? session = tenantAuth.Resolve(context);
+        Muonroi.Tenancy.Core.TenantContext.CurrentTenantId =
+            session is { IsHostAdmin: false } ? session.TenantId : null;
+        try { await next(); }
+        finally { Muonroi.Tenancy.Core.TenantContext.CurrentTenantId = null; }
+    });
+}
 app.UseCors();
 app.UseSwagger();
 app.UseSwaggerUI();

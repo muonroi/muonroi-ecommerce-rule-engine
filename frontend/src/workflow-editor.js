@@ -15,8 +15,8 @@ import { factsFromRows, genericResultHtml, renderSimPanel, scheduleSimulate } fr
 import { $, esc, toast } from './util.js';
 import {
   LOCKED_TYPES, NODE_DEFS, OPERATORS, WEEKDAYS_VI, availableFactsForNode,
-  cronFromChoices, decisionTables, defaultConfig, fieldOptionList, mergedContract,
-  pdfTemplateOptions,
+  credentialOptions, cronFromChoices, decisionTables, defaultConfig, fieldOptionList,
+  mergedContract, pdfTemplateOptions,
   nextRunPreview, nodeById, sentenceFor, snapshot, topoOrder,
   validateClient, visibleTypes
 } from './workflow-utils.js';
@@ -316,12 +316,46 @@ function panelProps(node) {
       props.fieldOptions = {tierOverride: opt([['','Giữ nguyên hạng thật'],
         ['standard','Standard'],['silver','Silver'],['gold','Gold'],['vip','VIP']])};
       break;
-    case 'notification':
-      props.fieldOptions = {channel: opt([['email','Email'],['sms','SMS'],['zalo','Zalo']])};
-      props.factFields = ['message'];
-      props.factFormats = {message: '{fact}'};
-      props.infoText = 'Bấm chip để chèn dữ liệu vào nội dung. Demo ghi vào hộp thư đi, không gửi thật.';
+    case 'notification': {
+      const channel = c.channel || 'email';
+      const smtpOptions = [{value:'', label:'Tự dùng khoá SMTP đầu tiên của shop'},
+        ...credentialOptions('smtpCredentials')];
+      const slackOptions = [{value:'', label:'Tự dùng khoá Slack đầu tiên của shop'},
+        ...credentialOptions('slackCredentials')];
+      if (c.smtpCredentialId && !smtpOptions.some(o => String(o.value) === String(c.smtpCredentialId)))
+        smtpOptions.push({value:c.smtpCredentialId, label:'Khoá đã chọn (kiểm tra lại ở Kết nối & khoá)'});
+      if (c.slackCredentialId && !slackOptions.some(o => String(o.value) === String(c.slackCredentialId)))
+        slackOptions.push({value:c.slackCredentialId, label:'Khoá đã chọn (kiểm tra lại ở Kết nối & khoá)'});
+      props.fieldOptions = {
+        channel: opt([['email','Email (gửi thật qua SMTP)'],['slack','Slack (gửi thật)'],
+          ['sms','SMS (hộp thư đi)'],['zalo','Zalo (hộp thư đi)']]),
+        smtpCredentialId: smtpOptions,
+        slackCredentialId: slackOptions};
+      props.fieldVisibility = {
+        smtpCredentialId: channel === 'email',
+        slackCredentialId: channel === 'slack',
+        to: channel === 'email',
+        subject: channel === 'email'};
+      props.factFields = ['message', 'to', 'subject'];
+      props.factFormats = {message: '{fact}', to: '{fact}', subject: '{fact}'};
+      const hasSmtp = credentialOptions('smtpCredentials').length > 0;
+      const hasSlack = credentialOptions('slackCredentials').length > 0;
+      props.infoText = channel === 'email'
+        ? (hasSmtp
+          ? 'Email sẽ gửi THẬT qua khoá SMTP của shop khi quy trình chạy thật (chạy thử chỉ xem trước). ' +
+            'Để trống người nhận để lấy từ trường email của dữ liệu. Bấm chip để chèn dữ liệu vào nội dung.'
+          : 'Shop chưa có khoá email SMTP nên thông báo chỉ ghi vào hộp thư đi. ' +
+            'Thêm khoá ở tab “Kết nối & khoá” để gửi email thật. Bấm chip để chèn dữ liệu vào nội dung.')
+        : channel === 'slack'
+        ? (hasSlack
+          ? 'Tin nhắn sẽ gửi THẬT vào kênh Slack qua khoá webhook của shop khi quy trình chạy thật. ' +
+            'Bấm chip để chèn dữ liệu vào nội dung.'
+          : 'Shop chưa có khoá Slack webhook nên thông báo chỉ ghi vào hộp thư đi. ' +
+            'Thêm khoá ở tab “Kết nối & khoá” để gửi Slack thật. Bấm chip để chèn dữ liệu vào nội dung.')
+        : 'Kênh này chưa gửi thật — nội dung ghi vào hộp thư đi để kiểm chứng. ' +
+          'Muốn gửi thật hãy chọn Email (SMTP) hoặc Slack. Bấm chip để chèn dữ liệu.';
       break;
+    }
     case 'approval':
       props.factFields = ['message'];
       props.factFormats = {message: '{fact}'};
@@ -398,19 +432,28 @@ function panelProps(node) {
         'Bấm Xuất bản để kích hoạt lịch. Lưu ý: bản demo miễn phí chỉ chạy lịch khi máy chủ đang thức — ' +
         'muốn chạy đều 24/7 cần gói máy chủ trả phí hoặc dịch vụ ping bên ngoài.';
       break;
-    case 'http-request':
-      props.fieldOptions = {method: opt([['GET','GET — lấy dữ liệu'],['POST','POST — gửi dữ liệu'],
-        ['PUT','PUT — cập nhật'],['DELETE','DELETE — xoá']])};
+    case 'http-request': {
+      const httpOptions = [{value:'', label:'Không dùng khoá (API công khai)'},
+        ...credentialOptions('httpCredentials')];
+      if (c.credentialId && !httpOptions.some(o => String(o.value) === String(c.credentialId)))
+        httpOptions.push({value:c.credentialId, label:'Khoá đã chọn (kiểm tra lại ở Kết nối & khoá)'});
+      props.fieldOptions = {
+        credentialId: httpOptions,
+        method: opt([['GET','GET — lấy dữ liệu'],['POST','POST — gửi dữ liệu'],
+          ['PUT','PUT — cập nhật'],['DELETE','DELETE — xoá']])};
       props.fieldVisibility = {body: c.method === 'POST' || c.method === 'PUT'};
       props.factFields = ['url', 'headers', 'body'];
       props.factFormats = {url: '{{fact}}', headers: '{{fact}}', body: '{{fact}}'};
       props.extraChips = [{label: 'Chèn khoá từ biến môi trường', insert: '{{env:API_KEY}}'}];
       props.infoText = 'Địa chỉ công khai http/https; địa chỉ nội bộ (localhost, mạng riêng) bị chặn để bảo vệ hệ thống. ' +
-        'Bấm chip để chèn dữ liệu, không cần gõ cú pháp. Khoá bí mật nên để trong biến môi trường máy chủ ' +
-        'rồi chèn bằng chip env — không lưu khoá thật vào workflow. Thử lại tối đa 3 lần, chỉ khi lỗi mạng ' +
+        'Khoá API: chọn khoá đã lưu ở tab “Kết nối & khoá” — máy chủ tự gắn header khi gọi, ' +
+        'khoá không hiện trong quy trình hay lịch sử chạy. Chưa có khoá nào thì tạo ở tab đó trước. ' +
+        'Cách cũ vẫn dùng được: chèn {{env:TEN_BIEN}} từ biến môi trường máy chủ bằng chip env. ' +
+        'Bấm chip để chèn dữ liệu, không cần gõ cú pháp. Thử lại tối đa 3 lần, chỉ khi lỗi mạng ' +
         'hoặc máy chủ bên kia trả lỗi 5xx. Kết quả gọi API nằm ở dữ liệu httpStatus (mã trả về) và httpBody ' +
         '(nội dung) cho bước sau dùng.';
       break;
+    }
   }
   return props;
 }

@@ -242,9 +242,13 @@ public static class NodeCatalog
             ], Next),
         new("http-request", "Gọi API bên ngoài (HTTP)", "Tích hợp",
             "Gọi REST API thật. Địa chỉ, header và nội dung gửi đi chèn dữ liệu bằng {{tenTruong}}; " +
-            "khoá bí mật dùng {{env:TEN_BIEN}}. Kết quả vào httpStatus, httpBody và http_<trường>. " +
-            "Địa chỉ nội bộ bị chặn để bảo vệ hệ thống.",
+            "khoá bí mật chọn từ mục Kết nối & khoá (vault) hoặc dùng {{env:TEN_BIEN}}. " +
+            "Kết quả vào httpStatus, httpBody và http_<trường>. Địa chỉ nội bộ bị chặn để bảo vệ hệ thống.",
             [
+                F("credentialId", "string", false,
+                    "Khoá kết nối (header API) đã lưu trong mục Kết nối & khoá; máy chủ tự gắn header " +
+                    "khi gọi, khoá không hiện trong quy trình hay lịch sử chạy. Để trống nếu API không cần khoá.",
+                    "", "", optionsSource: "httpCredentials"),
                 F("method", "string", true, "Cách gọi API: lấy dữ liệu, gửi mới, cập nhật hay xoá.", "GET", "POST",
                     [
                         O("GET", "Lấy dữ liệu (GET)", "Fetch data (GET)"),
@@ -282,14 +286,32 @@ public static class NodeCatalog
                 F("maxDiscount", "number", false, "Số tiền giảm tối đa cho một đơn.", 100, "100")
             ], Next),
         new("notification", "Gửi thông báo", "Hành động",
-            "Ghi thông báo vào hộp thư đi (bản demo không gửi email/SMS thật). Chèn dữ liệu bằng {tenTruong}.",
+            "Gửi email thật qua SMTP hoặc tin nhắn Slack thật khi đã có khoá kết nối trong mục " +
+            "Kết nối & khoá; chưa có khoá thì ghi vào hộp thư đi. Chèn dữ liệu bằng {tenTruong}.",
             [
                 F("channel", "string", false, "Kênh gửi thông báo.", "email", "email",
                     [
                         O("email", "Email", "Email"),
-                        O("sms", "Tin nhắn SMS", "SMS"),
-                        O("zalo", "Zalo", "Zalo")
+                        O("slack", "Slack", "Slack"),
+                        O("sms", "Tin nhắn SMS (hộp thư đi)", "SMS (outbox)"),
+                        O("zalo", "Zalo (hộp thư đi)", "Zalo (outbox)")
                     ]),
+                F("smtpCredentialId", "string", false,
+                    "Khoá email SMTP sẽ dùng để gửi thật. Để trống để tự dùng khoá SMTP đầu tiên của shop; " +
+                    "shop chưa có khoá SMTP nào thì thông báo ghi vào hộp thư đi.",
+                    "", "", optionsSource: "smtpCredentials"),
+                F("slackCredentialId", "string", false,
+                    "Khoá Slack webhook sẽ dùng để gửi thật. Để trống để tự dùng khoá Slack đầu tiên của shop; " +
+                    "shop chưa có khoá Slack nào thì thông báo ghi vào hộp thư đi.",
+                    "", "", optionsSource: "slackCredentials"),
+                F("to", "string", false,
+                    "Địa chỉ email người nhận. Để trống để lấy từ trường email của dữ liệu. " +
+                    "Chèn dữ liệu bằng {tenTruong}.",
+                    "", "{email}", expression: SingleBraceFact),
+                F("subject", "string", false,
+                    "Tiêu đề email. Chèn dữ liệu bằng {tenTruong}.",
+                    "Thông báo từ Muonroi Studio", "Đơn mới từ {name}",
+                    expression: SingleBraceFact),
                 F("message", "string", false,
                     "Nội dung thông báo. Chèn dữ liệu bằng {tenTruong}, ví dụ {name} và {total}.",
                     "Xin chào {name}!", "Đơn mới từ {name}: {total}",
@@ -386,10 +408,10 @@ public static class NodeCatalog
         ["decisionTable"] = ("Decision table", "Looks up a real decision table (discount, shipping, tax...) with the current data; table outputs are written back for later steps."),
         ["setField"] = ("Set / transform field", "Sets a field with a safe formula (numbers, field names, arithmetic and parentheses) or a quoted string."),
         ["discount"] = ("Campaign discount", "Campaign discount percentage and an assumed basket to estimate cost."),
-        ["http-request"] = ("Call external API (HTTP)", "Calls a real REST API. URL, headers and body insert data with {{field}}; secrets via {{env:NAME}}. Results land in httpStatus, httpBody and http_<field>. Internal addresses are blocked."),
+        ["http-request"] = ("Call external API (HTTP)", "Calls a real REST API. URL, headers and body insert data with {{field}}; secrets via a vault credential or {{env:NAME}}. Results land in httpStatus, httpBody and http_<field>. Internal addresses are blocked."),
         ["approval"] = ("Needs approval", "Creates an approval request in the outbox; records with a status move to pending approval."),
         ["createCoupon"] = ("Create coupon", "Creates a real discount code in the system."),
-        ["notification"] = ("Send notification", "Writes a notification to the outbox (demo sends no real email/SMS). Insert data with {field}."),
+        ["notification"] = ("Send notification", "Sends real email via SMTP or a real Slack message when a vault credential exists; otherwise writes to the outbox. Insert data with {field}."),
         ["generatePdf"] = ("Generate PDF", "Generates a real PDF file from the current data using the chosen template; real runs get a download link, dry runs preview the size."),
         ["end"] = ("End", "End point of the workflow."),
         ["cart"] = ("Cart", "Pricing start point for an order (system rule)."),
@@ -447,6 +469,18 @@ public static class NodeCatalog
         ["code"] = ("Mã coupon", "Coupon code", "Coupon code customers enter at checkout."),
         ["maxDiscount"] = ("Giảm tối đa", "Max discount", "Maximum discount amount per order."),
         ["channel"] = ("Kênh", "Channel", "Channel to send the notification on."),
+        ["credentialId"] = ("Khoá kết nối (header API)", "Credential (API header)",
+            "Saved vault credential; the server attaches its header when calling. " +
+            "The secret never appears in the workflow or run history."),
+        ["smtpCredentialId"] = ("Khoá email SMTP", "SMTP credential",
+            "SMTP credential used to send real email. Empty = first SMTP credential of the shop; " +
+            "no SMTP credential = outbox."),
+        ["slackCredentialId"] = ("Khoá Slack webhook", "Slack credential",
+            "Slack webhook credential used to send a real message. Empty = first Slack credential " +
+            "of the shop; none = outbox."),
+        ["to"] = ("Email người nhận", "Recipient email",
+            "Recipient email address. Empty = the record's email field. Insert data with {field}."),
+        ["subject"] = ("Tiêu đề email", "Email subject", "Email subject. Insert data with {field}."),
         ["documentType"] = ("Loại PDF", "Document type", "Kind of PDF document to generate."),
         ["tierOverride"] = ("Coi khách như hạng", "Tier override",
             "Treat the customer as this tier for the preview. Leave empty for the customer's actual tier."),

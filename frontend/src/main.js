@@ -8,6 +8,7 @@ import { loadData, loadSchemas, renderDataForm, saveDataRecord } from './data.js
 import { cart, loadUiContract, snapshot } from './workflow-utils.js';
 import { BAND_LABELS, loadSavedPdfTemplates, renderBands, renderFieldList, renderPdfPreview, renderPdfProps, savePdfTemplate, schedulePdfPreview } from './pdf-designer.js';
 import { loadLogs, loadOutbox, loadRuns } from './runs-logs.js';
+import { initCredentials, loadCredentials } from './credentials.js';
 import { renderSimPanel, runPricingSim } from './simulation.js';
 import { initShell, loadAdmin, loadDashboard, setShellTitle } from './shell-dashboard.js';
 import { $, debounce, toast } from './util.js';
@@ -26,6 +27,7 @@ export function switchTab(name) {
   if (name === 'workflow' && !workflowFitted) { workflowFitted = true; fitToView(); }
   if (name === 'workflow') refreshUiOptions(true); // fresh table/template options
   if (name === 'dashboard') loadDashboard();
+  if (name === 'credentials') loadCredentials();
   if (name === 'admin') loadAdmin();
   if (name === 'outbox') loadOutbox();
   if (name === 'runs') loadRuns();
@@ -204,6 +206,7 @@ export async function init() {
   // SaaS shell (sidebar/topbar/user menu from @muonroi/ui-engine-components)
   // wraps the Studio; dashboard/admin load real /api/admin/* data.
   initShell(switchTab);
+  initCredentials();
   // User login (demo account one-click) + license badge/activation token.
   await initAuth();
   loadDashboard();

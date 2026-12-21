@@ -282,7 +282,9 @@ export function renderCampaignSim() {
   const r = S.campaignResult;
   $('simBody').innerHTML = `
     <p class="muted">Chạy thử sẽ đếm khách khớp nhóm, ước tính chi phí và xem trước coupon.
-    Chạy thật sẽ tạo coupon và ghi thông báo vào <b>Hộp thư đi</b> (demo không gửi email thật).</p>
+    Chạy thật sẽ tạo coupon và gửi thông báo: shop đã có khoá email SMTP ở mục
+    <b>Kết nối &amp; khoá</b> thì <b>gửi email thật</b> cho từng khách khớp, chưa có khoá
+    thì ghi vào <b>Hộp thư đi</b>.</p>
     <div class="toolbar-group">
       <button class="btn primary" id="campaignSimBtn">${icon('play', 15)} Chạy thử campaign</button>
       <button class="btn" id="campaignRunBtn">${icon('send', 15)} Chạy campaign</button>
@@ -297,12 +299,14 @@ export function renderCampaignSim() {
     } catch (e) { toast('Không chạy thử được: ' + e.message); }
   });
   $('campaignRunBtn').addEventListener('click', async () => {
-    if (!confirm('Chạy campaign thật? Coupon sẽ được tạo và thông báo ghi vào hộp thư đi (không gửi email thật).')) return;
+    if (!confirm('Chạy campaign thật? Coupon sẽ được tạo; nếu shop đã có khoá email SMTP/Slack, ' +
+        'thông báo sẽ GỬI THẬT cho từng khách khớp nhóm. Chưa có khoá thì chỉ ghi vào hộp thư đi.')) return;
     try {
       S.campaignResult = await api('/api/studio/campaigns/run', {method:'POST',
         body: JSON.stringify({graph: S.graph, tenantId:'default'})});
       $('campaignResult').innerHTML = campaignResultHtml();
-      toast(`Campaign xong: ${S.campaignResult.matchedCount} khách, coupon ${S.campaignResult.couponCode}. Xem ở Run history.`);
+      toast(`Campaign xong: ${S.campaignResult.matchedCount} khách, coupon ${S.campaignResult.couponCode}` +
+        `${S.campaignResult.sentReal ? `, đã gửi thật ${S.campaignResult.sentReal} thông báo` : ', thông báo ghi hộp thư đi'}. Xem ở Lịch sử chạy.`, 6000);
       loadOutbox();
       if (S.campaignResult.runId) { switchTab('runs'); loadRuns(S.campaignResult.runId); }
     } catch (e) { toast('Không chạy được campaign: ' + e.message); }
@@ -313,7 +317,8 @@ export function campaignResultHtml() {
   return `<div class="result-big">${r.matchedCount} khách khớp nhóm</div>
     <p>Coupon <strong>${esc(r.couponCodePreview || r.couponCode)}</strong> giảm ${r.discountPercent}% ·
     chi phí ước tính <strong>${money(r.estimatedCost)}</strong>
-    ${r.outboxCreated != null ? `· đã ghi ${r.outboxCreated} thông báo vào hộp thư đi` : ''}</p>
+    ${r.sentReal ? `· đã gửi thật ${r.sentReal} thông báo` : ''}
+    ${r.outboxCreated != null ? `· ${r.outboxCreated} bản ghi ở hộp thư đi` : ''}</p>
     ${r.matched ? `<div class="table-wrap"><table><tr><th>Khách</th><th>Hạng</th><th class="num">Đã chi</th></tr>
       ${r.matched.map(m => `<tr><td>${esc(m.name)}<br/><span class="muted">${esc(m.email)}</span></td>
         <td>${esc(optionLabel(m.tier))}</td><td class="num">${money(m.totalSpent)}</td></tr>`).join('')}</table></div>` : ''}
