@@ -285,7 +285,7 @@ function renderCanvas() {
       if (e.target.closest('.port,.del')) return;
       const id = el.dataset.node;
       if (connectFrom && connectFrom !== id) { finishConnect(id); return; }
-      selectNode(id);
+      selectNode(id, true);
       startNodeDrag(e, el, id);
     });
     el.addEventListener('keydown', e => {
@@ -318,7 +318,7 @@ function renderEdges() {
     return `<path d="M ${x1} ${y1} C ${x1 + mid} ${y1}, ${x2 - mid} ${y2}, ${x2} ${y2}"
       fill="none" stroke="${i === selectedEdgeIdx ? '#0c6b6b' : color}" stroke-width="${i === selectedEdgeIdx ? 4 : 2.5}"
       data-edge="${i}"><title>Đường nối ${esc(a.label)} → ${esc(b.label)}${label ? ' (' + label + ')' : ''}</title></path>
-      ${label ? `<text class="edge-label" x="${(x1 + x2) / 2}" y="${(y1 + y2) / 2 - 6}" text-anchor="middle">${label}</text>` : ''}`;
+      ${label ? `<text class="edge-label" data-edge-label="${i}" x="${(x1 + x2) / 2}" y="${(y1 + y2) / 2 - 6}" text-anchor="middle">${label}</text>` : ''}`;
   }).join('');
   svg.querySelectorAll('[data-edge]').forEach(p =>
     p.addEventListener('click', () => selectEdge(Number(p.dataset.edge))));
@@ -338,23 +338,58 @@ function finishConnect(targetId) {
   toast(kind === 'true' ? 'Đã nối nhánh Đúng.' : kind === 'false' ? 'Đã nối nhánh Sai.' : 'Đã nối hai bước.');
 }
 
+function edgePathD(a, b) {
+  const [x1, y1] = nodeCenterRight(a), [x2, y2] = nodeCenterLeft(b);
+  const mid = Math.max(50, Math.abs(x2 - x1) / 2);
+  return `M ${x1} ${y1} C ${x1 + mid} ${y1}, ${x2 - mid} ${y2}, ${x2} ${y2}`;
+}
+function updateConnectedEdges(id) {
+  const svg = $('edges');
+  graph.edges.forEach((e, i) => {
+    if (e.from !== id && e.to !== id) return;
+    const a = nodeById(e.from), b = nodeById(e.to);
+    if (!a || !b) return;
+    const path = svg.querySelector(`[data-edge="${i}"]`);
+    if (path) path.setAttribute('d', edgePathD(a, b));
+    const label = svg.querySelector(`[data-edge-label="${i}"]`);
+    if (label) {
+      const [x1, y1] = nodeCenterRight(a), [x2, y2] = nodeCenterLeft(b);
+      label.setAttribute('x', (x1 + x2) / 2);
+      label.setAttribute('y', (y1 + y2) / 2 - 6);
+    }
+  });
+}
 function startNodeDrag(e, el, id) {
   const node = nodeById(id);
   const startX = e.clientX, startY = e.clientY, origX = node.x, origY = node.y;
-  let moved = false;
-  const move = ev => {
-    const dx = (ev.clientX - startX) / zoom, dy = (ev.clientY - startY) / zoom;
-    if (Math.abs(dx) + Math.abs(dy) > 3 && !moved) { snapshot(); moved = true; }
+  let moved = false, raf = 0, lastEvent = null;
+  try { el.setPointerCapture(e.pointerId); } catch { /* older browsers */ }
+  const apply = () => {
+    raf = 0;
+    if (!lastEvent) return;
+    const dx = (lastEvent.clientX - startX) / zoom, dy = (lastEvent.clientY - startY) / zoom;
+    if (Math.abs(dx) + Math.abs(dy) > 3 && !moved) {
+      snapshot(); moved = true; el.classList.add('dragging');
+    }
+    if (!moved) return;
     node.x = Math.max(0, origX + dx); node.y = Math.max(0, origY + dy);
-    el.style.left = node.x + 'px'; el.style.top = node.y + 'px';
-    renderEdges();
+    el.style.transform = `translate3d(${node.x - origX}px,${node.y - origY}px,0)`;
+    updateConnectedEdges(id);
+  };
+  const move = ev => {
+    lastEvent = ev;
+    if (!raf) raf = requestAnimationFrame(apply);
   };
   const up = () => {
     document.removeEventListener('pointermove', move);
     document.removeEventListener('pointerup', up);
+    if (raf) cancelAnimationFrame(raf);
+    el.classList.remove('dragging');
+    el.style.transform = '';
+    el.style.left = node.x + 'px'; el.style.top = node.y + 'px';
     if (moved) { renderSentence(); $('wfJson').value = JSON.stringify(graph, null, 2); }
   };
-  document.addEventListener('pointermove', move);
+  document.addEventListener('pointermove', move, {passive: true});
   document.addEventListener('pointerup', up);
 }
 
@@ -412,9 +447,13 @@ function renderWizard() {
     b.addEventListener('click', e => { e.stopPropagation(); deleteNode(b.dataset.delNode); }));
 }
 
-function selectNode(id) {
+function selectNode(id, skipCanvas) {
   selectedNodeId = id; selectedEdgeIdx = -1;
-  renderCanvas(); renderWizard(); renderConfig();
+  if (skipCanvas) {
+    document.querySelectorAll('.node').forEach(n =>
+      n.classList.toggle('selected', n.dataset.node === id));
+  } else renderCanvas();
+  renderWizard(); renderConfig();
 }
 function selectEdge(idx) {
   selectedEdgeIdx = idx; selectedNodeId = null;
@@ -553,9 +592,10 @@ function renderConfig() {
     html += `<button class="btn secondary" id="cfgDelete">🗑 Xoá bước này</button>`;
   $('configBody').innerHTML = html;
 
+  const rerenderSoon = debounce(() => { renderCanvas(); renderWizard(); renderSentence(); }, 120);
   $('cfgLabel').addEventListener('input', e => {
     node.label = e.target.value;
-    renderCanvas(); renderWizard(); renderSentence();
+    rerenderSoon();
   });
   $('configBody').querySelectorAll('[data-config]').forEach(el => {
     el.addEventListener('input', () => {
@@ -563,7 +603,7 @@ function renderConfig() {
       const raw = el.value;
       node.config[el.dataset.config] =
         el.type === 'number' ? (raw === '' ? null : Number(raw)) : raw;
-      renderCanvas(); renderWizard(); renderSentence();
+      rerenderSoon();
       scheduleSimulate();
     });
     el.addEventListener('change', () => { renderConfig(); });
@@ -1138,7 +1178,7 @@ function renderPdfProps() {
     <div class="toolbar-group" style="margin-top:12px">
       <button class="btn secondary" id="propDelete">🗑 Xoá khối</button>
     </div>`;
-  const update = () => { renderBands(); schedulePdfPreview(); };
+  const update = debounce(() => { renderBands(); schedulePdfPreview(); }, 80);
   $('propText').addEventListener('input', e => { c.text = e.target.value; c.expression = e.target.value; update(); });
   $('pdfProps').querySelectorAll('[data-var]').forEach(chip =>
     chip.addEventListener('click', () => {
@@ -1178,12 +1218,16 @@ function syncPdfPageSettings() {
   pdfTemplate.page = {size: $('pdfPageSize').value, orientation: $('pdfOrientation').value,
     marginMm: Number($('pdfMargin').value) || 15};
 }
+let pdfPreviewAbort = null;
 async function renderPdfPreview() {
   if (!pdfTemplate) return;
   syncPdfPageSettings();
   $('pdfPreviewStatus').textContent = 'Đang tạo PDF thật…';
+  pdfPreviewAbort?.abort();
+  pdfPreviewAbort = new AbortController();
   try {
     const res = await fetch('/api/studio/pdf-templates/preview', {method:'POST',
+      signal: pdfPreviewAbort.signal,
       headers: apiHeaders(), body: JSON.stringify({template: pdfTemplate, request: pdfSampleRequest()})});
     if (!res.ok) throw new Error('Máy chủ trả lỗi ' + res.status);
     const blob = await res.blob();
@@ -1193,6 +1237,7 @@ async function renderPdfPreview() {
     $('pdfPreviewStatus').textContent =
       `PDF thật từ Muonroi PDF Engine · ${res.headers.get('X-Pdf-Page-Count') || '?'} trang · ${Math.round(blob.size / 1024)} KB`;
   } catch (e) {
+    if (e.name === 'AbortError') return;
     $('pdfPreviewStatus').textContent = 'Không tạo được PDF: ' + e.message;
   }
 }
@@ -1326,11 +1371,17 @@ async function init() {
     if (e.target === wrap || e.target.id === 'canvas' || e.target.id === 'nodes' || e.target.id === 'edges')
       panning = {x: e.clientX - panX, y: e.clientY - panY};
   });
+  let panRaf = 0, panEvent = null;
   document.addEventListener('pointermove', e => {
     if (!panning) return;
-    panX = e.clientX - panning.x; panY = e.clientY - panning.y;
-    $('canvas').style.transform = `translate(${panX}px,${panY}px) scale(${zoom})`;
-  });
+    panEvent = e;
+    if (!panRaf) panRaf = requestAnimationFrame(() => {
+      panRaf = 0;
+      if (!panning || !panEvent) return;
+      panX = panEvent.clientX - panning.x; panY = panEvent.clientY - panning.y;
+      $('canvas').style.transform = `translate3d(${panX}px,${panY}px,0) scale(${zoom})`;
+    });
+  }, {passive: true});
   document.addEventListener('pointerup', () => { panning = null; });
   wrap.addEventListener('dragover', e => e.preventDefault());
   wrap.addEventListener('drop', e => {
