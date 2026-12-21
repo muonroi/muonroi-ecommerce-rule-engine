@@ -4,7 +4,7 @@
 <meta charset="utf-8"/>
 <meta name="viewport" content="width=device-width, initial-scale=1"/>
 <title>Muonroi Studio — Quy trình &amp; PDF kéo thả</title>
-<link rel="stylesheet" href="/studio.css?v=5"/>
+<link rel="stylesheet" href="/studio.css?v=6"/>
 </head>
 <body>
 <header>
@@ -143,8 +143,9 @@
         </details>
         <details class="advanced">
           <summary>Nâng cao: khoá API (ApiKey)</summary>
-          <p class="muted">Chỉ cần khi máy chủ bật bảo vệ. Lấy trong Render → Environment → ApiKey.</p>
-          <input id="apiKey" type="password" placeholder="X-Api-Key (nếu có)"/>
+          <p class="muted">Chỉ cần khi máy chủ bật bảo vệ. Lấy giá trị <b>ApiKey</b> trong Render → Environment dán vào đây (đây không phải AgentApiKey). Không cần bấm lưu: gõ xong là áp dụng ngay cho phiên làm việc này.</p>
+          <input id="apiKey" type="password" placeholder="X-Api-Key (nếu có)" autocomplete="off"/>
+          <p class="muted" id="apiKeyStatus" role="status"></p>
         </details>
       </aside>
 
@@ -390,7 +391,7 @@
 </div>
 
 <div id="toast" role="status" aria-live="polite"></div>
-<script src="/icons.js?v=5"></script>
-<script src="/studio.js?v=5"></script>
+<script src="/icons.js?v=6"></script>
+<script src="/studio.js?v=6"></script>
 </body>
 </html>

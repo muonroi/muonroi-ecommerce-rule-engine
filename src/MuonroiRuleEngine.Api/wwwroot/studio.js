@@ -9,6 +9,19 @@ function toast(msg) {
   const el = $('toast'); el.textContent = msg; el.classList.add('show');
   clearTimeout(toastTimer); toastTimer = setTimeout(() => el.classList.remove('show'), 3600);
 }
+// ApiKey field: applies immediately, kept only for this browser session.
+(function initApiKeyField() {
+  const input = document.getElementById('apiKey');
+  if (!input) return;
+  const status = document.getElementById('apiKeyStatus');
+  const saved = sessionStorage.getItem('muonroi-api-key');
+  if (saved) { input.value = saved; if (status) status.textContent = 'Đã áp dụng khoá cho phiên này.'; }
+  input.addEventListener('input', () => {
+    const v = input.value.trim();
+    if (v) sessionStorage.setItem('muonroi-api-key', v); else sessionStorage.removeItem('muonroi-api-key');
+    if (status) status.textContent = v ? 'Đã áp dụng khoá cho phiên này — không cần lưu.' : '';
+  });
+})();
 function apiHeaders() {
   const key = $('apiKey')?.value.trim();
   return key ? {'Content-Type':'application/json', 'X-Api-Key': key} : {'Content-Type':'application/json'};
