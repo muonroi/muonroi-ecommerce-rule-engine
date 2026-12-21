@@ -226,6 +226,7 @@ public sealed class FakeLicenseFactory : WebApplicationFactory<Program>
         builder.UseSetting("ConnectionStrings:AppDb", $"Data Source={_dbPath}");
         builder.UseSetting("LicenseConfigs:LicenseFilePath", _licensePath);
         builder.UseSetting("LicenseConfigs:PublicKeyPath", _keyPath);
+        builder.UseSetting("Schedule:Enabled", "false");
         builder.UseEnvironment("Development");
     }
 

@@ -24,6 +24,10 @@ public sealed class StudioController(
     DynamicWorkflowEngine dynamicEngine,
     PricingService pricing,
     StudioPdfRenderer pdfRenderer,
+    WorkflowRunService runService,
+    WorkflowSaveService saveService,
+    Muonroi.Logging.Abstractions.IMLog<StudioController> log,
+    IConfiguration configuration,
     LicenseState licenseState,
     LicenseBootstrap.LicenseMaterial licenseMaterial) : ControllerBase
 {
@@ -40,6 +44,12 @@ public sealed class StudioController(
         new { key = "campaign", title = "Chạy campaign",
               description = "Ví dụ: tặng coupon VIP15 cho khách VIP.",
               graph = StudioDefaults.CampaignTemplate() },
+        new { key = "automation", title = "Automation: webhook → HTTP → thông báo",
+              description = "Ví dụ: hệ thống khác gửi đơn tới webhook, đơn lớn thì gọi API và thông báo.",
+              graph = StudioDefaults.AutomationTemplate() },
+        new { key = "schedule", title = "Automation theo lịch",
+              description = "Ví dụ: mỗi ngày 9 giờ sáng tự nhắc việc (giờ Việt Nam).",
+              graph = StudioDefaults.ScheduleTemplate() },
         new { key = "blank", title = "Trang trắng",
               description = "Bắt đầu từ đầu, tự kéo thả các bước.",
               graph = StudioDefaults.BlankTemplate() }
@@ -150,6 +160,16 @@ public sealed class StudioController(
             if (traces.Count == 0) traces = run.Trace;
         }
         int outboxCreated = await db.Outbox.CountAsync(o => o.TenantId == input.TenantId, ct) - outboxBefore;
+        // Phase 3: campaign runs land in the per-step history too.
+        var campaignResult = new GenericRunResult { Trace = traces };
+        campaignResult.Record["matchedCount"] = matched.Count;
+        campaignResult.Record["couponCode"] = couponCode;
+        campaignResult.Record["outboxCreated"] = outboxCreated;
+        log.Audit("studio.campaign.run", "Campaign", input.TenantId, isSuccess: true,
+            extraData: new { matched = matched.Count, coupon = couponCode, outboxCreated });
+        WorkflowRun campaignRun = await runService.RecordCompletedAsync(
+            null, input.TenantId, "Campaign", "campaign", campaignResult,
+            new Dictionary<string, object?> { ["matchedCount"] = matched.Count }, ct);
         return Ok(new
         {
             matchedCount = matched.Count,
@@ -157,6 +177,7 @@ public sealed class StudioController(
             discountPercent = percent,
             estimatedCost = decimal.Round(matched.Count * assumedBasket * percent / 100m, 2),
             outboxCreated,
+            runId = campaignRun.Id,
             trace = traces,
             note = "Đã tạo coupon và ghi thông báo vào outbox. Hệ thống demo không gửi email/SMS thật."
         });
@@ -185,35 +206,14 @@ public sealed class StudioController(
         return (matched, percent, assumedBasket, couponCode.ToUpperInvariant());
     }
 
-    private static List<WorkflowValidationIssue> ValidateGenericGraph(WorkflowGraph graph)
-    {
-        var errors = new List<WorkflowValidationIssue>();
-        if (graph.Nodes.Count == 0)
-            errors.Add(new("empty-graph", "Quy trình chưa có bước nào.", null));
-        foreach (WorkflowNode n in graph.Nodes)
-            if (!DynamicWorkflowEngine.GenericTypes.Contains(n.Type))
-                errors.Add(new("unknown-type", $"Bước '{n.Label}' có loại không hỗ trợ: {n.Type}.", n.Id));
-        // Cycle check (Kahn)
-        var ids = graph.Nodes.Select(n => n.Id).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        var indegree = graph.Nodes.ToDictionary(n => n.Id, _ => 0, StringComparer.OrdinalIgnoreCase);
-        var outgoing = graph.Nodes.ToDictionary(n => n.Id, _ => new List<string>(), StringComparer.OrdinalIgnoreCase);
-        foreach (WorkflowEdge e in graph.Edges.Where(e => ids.Contains(e.From) && ids.Contains(e.To)))
-        {
-            outgoing[e.From].Add(e.To);
-            indegree[e.To]++;
-        }
-        var queue = new Queue<string>(indegree.Where(kv => kv.Value == 0).Select(kv => kv.Key));
-        int seen = 0;
-        while (queue.Count > 0)
-        {
-            seen++;
-            foreach (string to in outgoing[queue.Dequeue()])
-                if (--indegree[to] == 0) queue.Enqueue(to);
-        }
-        if (seen < graph.Nodes.Count)
-            errors.Add(new("cycle", "Quy trình có vòng lặp — hãy xoá một đường nối để phá vòng.", null));
-        return errors;
-    }
+    /// <summary>First validation error message, or null when the graph can run.</summary>
+    public static string? ValidateAutomationGraph(WorkflowGraph graph) =>
+        WorkflowValidator.Validate(graph).Errors.FirstOrDefault()?.Message;
+
+    private List<WorkflowValidationIssue> ValidateGenericGraph(WorkflowGraph graph) =>
+        WorkflowValidator.Validate(graph,
+                configuration.GetValue<bool>("HttpNode:AllowPrivateTargets")).Errors
+            .Select(e => new WorkflowValidationIssue(e.Code, e.Message, e.NodeId)).ToList();
 
     // ── Workflow persistence (versioned) ────────────────────────────────────
     [HttpGet("workflows/default")]
@@ -253,22 +253,121 @@ public sealed class StudioController(
         int version = (await db.Workflows
             .Where(w => w.TenantId == input.TenantId && w.Name == input.Name)
             .MaxAsync(w => (int?)w.Version, ct) ?? 0) + 1;
-        var def = new WorkflowDefinition
-        {
-            TenantId = input.TenantId, Name = input.Name.Trim(), Status = input.Status,
-            GraphJson = JsonSerializer.Serialize(input.Graph, SeedData.JsonOptions),
-            Version = version
-        };
-        db.Workflows.Add(def);
-        await db.SaveChangesAsync(ct);
+        WorkflowDefinition def = await saveService.SaveAsync(
+            input.TenantId, input.Name, input.Description, input.Status, input.Graph,
+            createdBy: "user", agentName: null, ct);
+        log.Audit(input.Status == "published" ? "studio.workflow.publish" : "studio.workflow.save",
+            "Workflow", def.Id.ToString(), isSuccess: true, newStatus: def.Status,
+            extraData: new { name = def.Name, version = def.Version, tenant = def.TenantId });
         return Created($"/api/studio/workflows/{def.Id}", WorkflowDto(def));
     }
 
-    private static object WorkflowDto(WorkflowDefinition w) => new
+    public static object WorkflowDto(WorkflowDefinition w)
     {
-        w.Id, w.TenantId, w.Name, w.Status, w.Version, w.CreatedAt,
-        Graph = JsonDocument.Parse(w.GraphJson).RootElement
-    };
+        string triggerType = "manual";
+        string? scheduleCron = null;
+        try
+        {
+            WorkflowGraph? graph = JsonSerializer.Deserialize<WorkflowGraph>(w.GraphJson, SeedData.JsonOptions);
+            WorkflowNode? trigger = graph?.Nodes.FirstOrDefault(n =>
+                n.Type is "webhook-trigger" or "schedule-trigger" or "trigger");
+            if (trigger is not null)
+            {
+                triggerType = trigger.Type switch
+                {
+                    "webhook-trigger" => "webhook",
+                    "schedule-trigger" => "schedule",
+                    _ => DynamicWorkflowEngine.GetString(trigger, "triggerKind") ?? "crud"
+                };
+                if (trigger.Type == "schedule-trigger")
+                    scheduleCron = DynamicWorkflowEngine.GetString(trigger, "cron");
+            }
+            else if (graph?.Metadata.GetValueOrDefault("templateType") == "pricing")
+                triggerType = "pricing";
+        }
+        catch { /* keep defaults */ }
+        return new
+        {
+            w.Id, w.TenantId, w.Name, w.Status, w.Version, w.CreatedAt, w.UpdatedAt,
+            w.Description, w.WebhookKey,
+            WebhookPath = w.WebhookKey is null ? null : $"/api/hooks/{w.WebhookKey}",
+            w.NextRunAtUtc, w.LastRunAtUtc,
+            TriggerType = triggerType,
+            w.CreatedBy, w.AgentName,
+            ScheduleCron = scheduleCron,
+            Graph = JsonDocument.Parse(w.GraphJson).RootElement
+        };
+    }
+
+
+    // ── "Workflow của tôi": duplicate / rename / delete ─────────────────────
+    [HttpPost("workflows/{id:int}/duplicate")]
+    public async Task<IActionResult> DuplicateWorkflow(int id, CancellationToken ct)
+    {
+        WorkflowDefinition? source = await db.Workflows.AsNoTracking()
+            .FirstOrDefaultAsync(w => w.Id == id, ct);
+        if (source is null) return NotFound(new { error = "Không tìm thấy quy trình." });
+        string baseName = source.Name + " (bản sao)";
+        string name = baseName;
+        int suffix = 2;
+        while (await db.Workflows.AnyAsync(
+                   w => w.TenantId == source.TenantId && w.Name == name, ct))
+            name = $"{baseName} {suffix++}";
+        WorkflowGraph? graph = JsonSerializer.Deserialize<WorkflowGraph>(source.GraphJson, SeedData.JsonOptions);
+        bool hasWebhook = graph?.Nodes.Any(n => n.Type == "webhook-trigger") == true;
+        var copy = new WorkflowDefinition
+        {
+            TenantId = source.TenantId, Name = name, Status = "draft",
+            Description = source.Description, GraphJson = source.GraphJson, Version = 1,
+            // A copy gets its OWN webhook key; the original URL stays untouched.
+            WebhookKey = hasWebhook ? WorkflowSaveService.GenerateWebhookKey() : null,
+            UpdatedAt = DateTime.UtcNow
+        };
+        db.Workflows.Add(copy);
+        await db.SaveChangesAsync(ct);
+        return Created($"/api/studio/workflows/{copy.Id}", WorkflowDto(copy));
+    }
+
+    public sealed class RenameWorkflowRequest
+    {
+        public string Name { get; set; } = string.Empty;
+    }
+
+    [HttpPut("workflows/{id:int}/rename")]
+    public async Task<IActionResult> RenameWorkflow(
+        int id, [FromBody] RenameWorkflowRequest input, CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(input.Name))
+            return BadRequest(new { error = "Hãy nhập tên mới cho quy trình." });
+        WorkflowDefinition? source = await db.Workflows.FirstOrDefaultAsync(w => w.Id == id, ct);
+        if (source is null) return NotFound(new { error = "Không tìm thấy quy trình." });
+        string newName = input.Name.Trim();
+        if (await db.Workflows.AnyAsync(w => w.TenantId == source.TenantId &&
+                w.Name == newName && w.Name != source.Name, ct))
+            return BadRequest(new { error = $"Đã có quy trình tên “{newName}”. Hãy chọn tên khác." });
+        var versions = await db.Workflows
+            .Where(w => w.TenantId == source.TenantId && w.Name == source.Name).ToListAsync(ct);
+        foreach (WorkflowDefinition v in versions)
+        {
+            v.Name = newName;
+            v.UpdatedAt = DateTime.UtcNow;
+        }
+        await db.SaveChangesAsync(ct);
+        return Ok(WorkflowDto(versions.OrderByDescending(v => v.Version).First()));
+    }
+
+    [HttpDelete("workflows/{id:int}")]
+    public async Task<IActionResult> DeleteWorkflow(int id, CancellationToken ct)
+    {
+        WorkflowDefinition? source = await db.Workflows.AsNoTracking()
+            .FirstOrDefaultAsync(w => w.Id == id, ct);
+        if (source is null) return NotFound(new { error = "Không tìm thấy quy trình." });
+        // Delete every version of this workflow name; run history is kept.
+        int deleted = await db.Workflows
+            .Where(w => w.TenantId == source.TenantId && w.Name == source.Name)
+            .ExecuteDeleteAsync(ct);
+        return Ok(new { deleted = true, name = source.Name, versionsDeleted = deleted });
+    }
 
     // ── PDF templates (versioned) ───────────────────────────────────────────
     [HttpGet("pdf-templates/default")]

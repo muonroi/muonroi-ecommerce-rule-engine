@@ -1,0 +1,302 @@
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.EntityFrameworkCore;
+using MuonroiRuleEngine.Api.Data;
+using MuonroiRuleEngine.Api.Domain;
+using MuonroiRuleEngine.Api.Services;
+
+namespace MuonroiRuleEngine.Api.Controllers;
+
+/// <summary>
+/// Phase 3 automation APIs:
+///  - POST /api/hooks/{workflowKey}: public webhook trigger (unguessable key,
+///    optional X-Webhook-Secret). Only published workflows with a
+///    webhook-trigger node respond; payload becomes input facts.
+///  - GET /api/studio/runs[/{id}]: per-step execution history.
+///  - POST /api/studio/runs/manual: "Chạy thật ngay" (ApiKey-protected like
+///    campaigns/run when an ApiKey is configured).
+/// </summary>
+[ApiController]
+public sealed partial class AutomationController(
+    AppDbContext db, WorkflowRunService runService,
+    Muonroi.Logging.Abstractions.IMLog<AutomationController> log) : ControllerBase
+{
+    private const int MaxWebhookPayloadBytes = 256 * 1024;
+
+    [HttpPost("api/hooks/{workflowKey}")]
+    public async Task<IActionResult> Webhook(string workflowKey, CancellationToken ct)
+    {
+        if (Request.ContentLength is > MaxWebhookPayloadBytes)
+            return StatusCode(StatusCodes.Status413PayloadTooLarge,
+                new { error = "Dữ liệu gửi tới webhook quá lớn (tối đa 256 KB)." });
+
+        // Latest published version carrying this key.
+        WorkflowDefinition? def = await db.Workflows.AsNoTracking()
+            .Where(w => w.WebhookKey == workflowKey && w.Status == "published")
+            .OrderByDescending(w => w.Version)
+            .FirstOrDefaultAsync(ct);
+        if (def is null)
+            return NotFound(new { error = "Địa chỉ webhook không tồn tại hoặc quy trình chưa xuất bản." });
+
+        WorkflowGraph? graph;
+        try { graph = JsonSerializer.Deserialize<WorkflowGraph>(def.GraphJson, SeedData.JsonOptions); }
+        catch { graph = null; }
+        WorkflowNode? trigger = graph?.Nodes.FirstOrDefault(n => n.Type == "webhook-trigger");
+        if (graph is null || trigger is null)
+            return NotFound(new { error = "Quy trình này không nhận webhook." });
+
+        string? secret = DynamicWorkflowEngine.GetString(trigger, "secret");
+        if (!string.IsNullOrEmpty(secret))
+        {
+            string provided = Request.Headers["X-Webhook-Secret"].ToString();
+            bool match = provided.Length == secret.Length &&
+                CryptographicOperations.FixedTimeEquals(
+                    Encoding.UTF8.GetBytes(provided), Encoding.UTF8.GetBytes(secret));
+            if (!match)
+                return Unauthorized(new { error = "Thiếu hoặc sai khoá bí mật webhook (X-Webhook-Secret)." });
+        }
+
+        string body = await ReadBodyCappedAsync(ct);
+        if (body.Length > MaxWebhookPayloadBytes)
+            return StatusCode(StatusCodes.Status413PayloadTooLarge,
+                new { error = "Dữ liệu gửi tới webhook quá lớn (tối đa 256 KB)." });
+
+        Dictionary<string, object?> facts = PayloadToFacts(body);
+        // Payload size + source only — never the payload itself (may hold PII/secrets).
+        log.Info("Webhook received for workflow {WorkflowName}: {PayloadBytes} bytes from {SourceIp}",
+            def.Name, body.Length, HttpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown");
+        (WorkflowRun run, GenericRunResult result) = await runService.ExecuteAndRecordAsync(
+            def, graph, def.TenantId, def.Name, "webhook", facts, "automation", "Webhook", ct);
+        return Ok(new
+        {
+            runId = run.Id,
+            workflow = def.Name,
+            status = run.Status,
+            steps = result.Trace.Select(t => new
+            {
+                label = t.Label, type = t.Type, status = t.Status, effectText = t.EffectText
+            }),
+            output = JsonDocument.Parse(run.OutputJson).RootElement
+        });
+    }
+
+    private async Task<string> ReadBodyCappedAsync(CancellationToken ct)
+    {
+        using var reader = new StreamReader(Request.Body, Encoding.UTF8);
+        var buffer = new char[8192];
+        var builder = new StringBuilder();
+        int read;
+        while ((read = await reader.ReadAsync(buffer.AsMemory(), ct)) > 0)
+        {
+            builder.Append(buffer, 0, read);
+            if (builder.Length > MaxWebhookPayloadBytes) break;
+        }
+        return builder.ToString();
+    }
+
+    /// <summary>Top-level JSON fields become facts (safe names); nested values
+    /// are kept as JSON strings. Non-JSON bodies land in rawBody.</summary>
+    public static Dictionary<string, object?> PayloadToFacts(string body)
+    {
+        var facts = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase);
+        if (string.IsNullOrWhiteSpace(body)) return facts;
+        try
+        {
+            using JsonDocument doc = JsonDocument.Parse(body);
+            if (doc.RootElement.ValueKind == JsonValueKind.Object)
+            {
+                foreach (JsonProperty prop in doc.RootElement.EnumerateObject())
+                {
+                    string safe = SafeNameRegex().Replace(prop.Name, "_");
+                    if (safe.Length == 0) continue;
+                    facts[safe] = prop.Value.ValueKind switch
+                    {
+                        JsonValueKind.Number => prop.Value.TryGetDecimal(out decimal d)
+                            ? d : (object?)prop.Value.GetRawText(),
+                        JsonValueKind.String => prop.Value.GetString(),
+                        JsonValueKind.True => true,
+                        JsonValueKind.False => false,
+                        JsonValueKind.Null => null,
+                        _ => prop.Value.GetRawText()
+                    };
+                }
+                return facts;
+            }
+            facts["payload"] = doc.RootElement.GetRawText();
+            return facts;
+        }
+        catch (JsonException)
+        {
+            facts["rawBody"] = body.Length > 4000 ? body[..4000] : body;
+            return facts;
+        }
+    }
+
+    [GeneratedRegex("[^A-Za-z0-9_]")]
+    private static partial Regex SafeNameRegex();
+
+    // ── Run history ──────────────────────────────────────────────────────────
+    [HttpGet("api/studio/runs")]
+    public async Task<IActionResult> Runs(
+        [FromQuery] string tenantId = "default", [FromQuery] int? workflowId = null,
+        [FromQuery] int take = 50, CancellationToken ct = default)
+    {
+        IQueryable<WorkflowRun> query = db.WorkflowRuns.AsNoTracking()
+            .Where(r => r.TenantId == tenantId);
+        if (workflowId is { } id) query = query.Where(r => r.WorkflowId == id);
+        var runs = await query.OrderByDescending(r => r.StartedAt)
+            .Take(Math.Clamp(take, 1, 200)).ToListAsync(ct);
+        return Ok(runs.Select(RunSummaryDto));
+    }
+
+    [HttpGet("api/studio/runs/{id:guid}")]
+    public async Task<IActionResult> RunById(Guid id, CancellationToken ct)
+    {
+        WorkflowRun? run = await db.WorkflowRuns.AsNoTracking()
+            .Include(r => r.Steps)
+            .FirstOrDefaultAsync(r => r.Id == id, ct);
+        if (run is null) return NotFound(new { error = "Không tìm thấy lần chạy này." });
+        return Ok(new
+        {
+            run.Id, run.TenantId, run.WorkflowId, run.WorkflowName, run.WorkflowVersion,
+            run.TriggerType, run.Status, run.StartedAt, run.FinishedAt, run.DurationMs,
+            run.CreatedBy, run.Error,
+            Input = JsonDocument.Parse(run.InputJson).RootElement,
+            Output = JsonDocument.Parse(run.OutputJson).RootElement,
+            Steps = run.Steps.OrderBy(s => s.StepIndex).Select(s => new
+            {
+                s.StepIndex, s.NodeId, s.NodeType, s.Label, s.Status, s.DurationMs,
+                s.EffectText, s.Error,
+                Output = JsonDocument.Parse(s.OutputJson).RootElement
+            })
+        });
+    }
+
+    private static object RunSummaryDto(WorkflowRun r) => new
+    {
+        r.Id, r.TenantId, r.WorkflowId, r.WorkflowName, r.WorkflowVersion,
+        r.TriggerType, r.Status, r.StartedAt, r.FinishedAt, r.DurationMs, r.CreatedBy, r.Error
+    };
+
+    // ── Manual real run ──────────────────────────────────────────────────────
+    [HttpPost("api/studio/runs/manual")]
+    public async Task<IActionResult> ManualRun([FromBody] ManualRunRequest input, CancellationToken ct)
+    {
+        string? error = StudioController.ValidateAutomationGraph(input.Graph);
+        if (error is not null) return BadRequest(new { error });
+        WorkflowDefinition? def = null;
+        if (input.WorkflowId is { } workflowId)
+            def = await db.Workflows.AsNoTracking().FirstOrDefaultAsync(w => w.Id == workflowId, ct);
+        var facts = DynamicWorkflowEngine.NormalizeRecord(input.Record);
+        (WorkflowRun run, GenericRunResult result) = await runService.ExecuteAndRecordAsync(
+            def, input.Graph, input.TenantId,
+            string.IsNullOrWhiteSpace(input.Name) ? "Quy trình của tôi" : input.Name.Trim(),
+            "manual", facts, "automation", "Manual", ct);
+        return Ok(new
+        {
+            runId = run.Id,
+            status = run.Status,
+            rejected = result.Rejected,
+            rejectMessage = result.RejectMessage,
+            error = run.Error,
+            trace = result.Trace,
+            record = JsonDocument.Parse(run.OutputJson).RootElement
+        });
+    }
+}
+
+/// <summary>
+/// In-Studio AI builder endpoint. Without AI_API_KEY it returns an honest
+/// configured:false state (UI then shows admin setup + external-agent path).
+/// AI output is an unsaved draft for human review — never auto-published.
+/// </summary>
+[ApiController]
+[Route("api/studio/ai")]
+public sealed class AiBuilderController(AiWorkflowBuilder builder) : ControllerBase
+{
+    public sealed class BuildRequest
+    {
+        public string Prompt { get; set; } = string.Empty;
+    }
+
+    [HttpGet("status")]
+    public IActionResult Status() => Ok(new
+    {
+        configured = builder.IsConfigured,
+        envVars = new[] { "AI_API_KEY", "AI_BASE_URL", "AI_MODEL" },
+        note = builder.IsConfigured
+            ? "AI đã bật: mô tả bằng lời, AI dựng bản nháp để bạn duyệt."
+            : "Chưa bật AI trong app. Admin thêm AI_API_KEY vào Render → Environment " +
+              "(tuỳ chọn AI_BASE_URL, AI_MODEL), hoặc nhờ agent bên ngoài qua Agent API."
+    });
+
+    [HttpPost("build-workflow")]
+    public async Task<IActionResult> BuildWorkflow(
+        [FromBody] BuildRequest input, CancellationToken ct)
+    {
+        AiWorkflowBuilder.BuildResult result = await builder.BuildAsync(input.Prompt, ct);
+        if (!result.Configured)
+            return Ok(new
+            {
+                configured = false,
+                success = false,
+                error = result.Error,
+                envVars = new[] { "AI_API_KEY", "AI_BASE_URL", "AI_MODEL" }
+            });
+        if (result.Graph is null)
+            return StatusCode(StatusCodes.Status502BadGateway, new
+            {
+                configured = true,
+                success = false,
+                error = result.Error
+            });
+        return Ok(new
+        {
+            configured = true,
+            success = result.Success,
+            name = result.Name,
+            description = result.Description,
+            explanation = result.Explanation,
+            graph = result.Graph,
+            errors = result.Errors.Select(e => new { code = e.Code, message = e.Message, nodeId = e.NodeId, field = e.Field }),
+            warnings = result.Warnings.Select(e => new { code = e.Code, message = e.Message, nodeId = e.NodeId, field = e.Field }),
+            error = result.Error,
+            note = "Bản nháp do AI dựng — kiểm tra trên canvas rồi mới Lưu/Xuất bản."
+        });
+    }
+}
+
+/// <summary>
+/// In-Studio log viewer over the masked ring buffer. Protected by the same
+/// optional ApiKey middleware as admin endpoints (open only when no ApiKey
+/// is configured, e.g. local dev — set ApiKey on Render for the public demo).
+/// </summary>
+[ApiController]
+[Route("api/studio/logs")]
+public sealed class LogsController(MuonroiRuleEngine.Api.Logging.LogRingBuffer buffer) : ControllerBase
+{
+    [HttpGet]
+    public IActionResult Get(
+        [FromQuery] string? level = null, [FromQuery] string? q = null,
+        [FromQuery] int take = 100)
+    {
+        var entries = buffer.Query(level, q, take);
+        return Ok(new
+        {
+            count = entries.Count,
+            note = "Nhật ký trong bộ nhớ (500 dòng gần nhất, đã che khoá bí mật). " +
+                   "Máy chủ ngủ/khởi động lại sẽ xoá — log ECS đầy đủ nằm ở Render Logs.",
+            entries = entries.Select(e => new
+            {
+                timeUtc = e.TimeUtc,
+                level = e.Level,
+                category = e.Category,
+                message = e.Message,
+                properties = e.Properties
+            })
+        });
+    }
+}

@@ -94,10 +94,10 @@ public static class StudioDefaults
                 style: new PdfBlockStyle { FontSize = 16, Bold = true }),
             Block("customer", "customerInfo",
                 "Khách hàng: {{customer.name}} ({{customer.id}}) — hạng {{customer.tier}}"),
-            Block("vip-badge", "conditionalBadge", "★ Khách VIP — cảm ơn bạn đã đồng hành cùng {{shop.name}}!",
+            Block("vip-badge", "conditionalBadge", "Khách VIP — cảm ơn bạn đã đồng hành cùng {{shop.name}}!",
                 condition: "vip",
                 style: new PdfBlockStyle { Align = "center", Bold = true, Background = "#fff3cd", Color = "#7a5b00" }),
-            Block("review-badge", "conditionalBadge", "⚠ Đơn hàng đang chờ duyệt (điểm rủi ro {{order.riskScore}})",
+            Block("review-badge", "conditionalBadge", "Đơn hàng đang chờ duyệt (điểm rủi ro {{order.riskScore}})",
                 condition: "requiresReview",
                 style: new PdfBlockStyle { Align = "center", Bold = true, Background = "#fde8e8", Color = "#8a1f1f" }),
             Block("items", "itemsTable"),
@@ -195,4 +195,56 @@ public static class StudioDefaults
         Edges = [new() { From = "trigger", To = "end" }]
     };
 
+
+    /// <summary>Phase 3 automation template: webhook in -> condition -> HTTP call -> notify.
+    /// Publish it to get a real webhook URL; the HTTP step points at example.com
+    /// as a safe placeholder — replace with your own API.</summary>
+    public static WorkflowGraph AutomationTemplate() => new()
+    {
+        Workflow = "automation-webhook-http",
+        Metadata = new() { ["schema"] = "mui.engine.v2", ["templateType"] = "automation" },
+        Nodes =
+        [
+            Node("webhook", "webhook-trigger", "Nhận dữ liệu từ hệ thống khác", 10, 40, 180,
+                new { secret = "" }),
+            Node("check-total", "condition", "Đơn từ 100 trở lên?", 20, 320, 180,
+                new { field = "total", operator_ = "gte", value = "100" }),
+            Node("call-api", "http-request", "Gọi API bên ngoài", 30, 600, 80,
+                new { method = "GET", url = "https://example.com/?name={{name}}&total={{total}}",
+                      headers = "", body = "", timeoutSeconds = 15, retry = 1, continueOnError = true }),
+            Node("notify", "notification", "Thông báo đội vận hành", 40, 880, 180,
+                new { channel = "email", message = "Đơn lớn từ {name}: {total} (API trả HTTP {httpStatus})" }),
+            Node("end", "end", "Kết thúc", 50, 1140, 180)
+        ],
+        Edges =
+        [
+            new() { From = "webhook", To = "check-total" },
+            new() { From = "check-total", To = "call-api", Kind = "true" },
+            new() { From = "check-total", To = "end", Kind = "false" },
+            new() { From = "call-api", To = "notify" },
+            new() { From = "notify", To = "end" }
+        ]
+    };
+
+    /// <summary>Phase 3 schedule template: every day 09:00 (Asia/Bangkok) notify.
+    /// Publish to activate; Render Free only fires while the instance is awake.</summary>
+    public static WorkflowGraph ScheduleTemplate() => new()
+    {
+        Workflow = "automation-schedule",
+        Metadata = new() { ["schema"] = "mui.engine.v2", ["templateType"] = "schedule" },
+        Nodes =
+        [
+            Node("schedule", "schedule-trigger", "Mỗi ngày 9 giờ sáng", 10, 40, 180,
+                new { scheduleKind = "daily", time = "09:00", everyMinutes = 30, weekday = 1,
+                      cron = "0 9 * * *", timezone = "Asia/Bangkok" }),
+            Node("notify", "notification", "Nhắc việc đầu ngày", 20, 340, 180,
+                new { channel = "email", message = "Chào buổi sáng! Hôm nay là {scheduledAt}. Hãy kiểm tra đơn hàng mới." }),
+            Node("end", "end", "Kết thúc", 30, 640, 180)
+        ],
+        Edges =
+        [
+            new() { From = "schedule", To = "notify" },
+            new() { From = "notify", To = "end" }
+        ]
+    };
 }

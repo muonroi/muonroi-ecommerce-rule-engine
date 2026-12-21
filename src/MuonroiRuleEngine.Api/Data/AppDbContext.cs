@@ -80,6 +80,58 @@ public sealed class WorkflowDefinition
     public string GraphJson { get; set; } = string.Empty;
     public int Version { get; set; } = 1;
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+    // Phase 3: automation triggers + from-scratch workflow management.
+    public string? Description { get; set; }
+    /// <summary>Unguessable token for POST /api/hooks/{key}; stable across versions of a name.</summary>
+    public string? WebhookKey { get; set; }
+    /// <summary>Next schedule fire time (UTC) for published schedule-trigger workflows.</summary>
+    public DateTime? NextRunAtUtc { get; set; }
+    public DateTime? LastRunAtUtc { get; set; }
+    public DateTime UpdatedAt { get; set; } = DateTime.UtcNow;
+    /// <summary>user | agent (Agent API audit).</summary>
+    public string CreatedBy { get; set; } = "user";
+    public string? AgentName { get; set; }
+}
+
+/// <summary>Phase 3 execution history: one real workflow run (webhook/schedule/
+/// manual/campaign/CRUD). Input/output facts are JSON with secrets masked.</summary>
+public sealed class WorkflowRun
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public string TenantId { get; set; } = "default";
+    public int? WorkflowId { get; set; }
+    public string WorkflowName { get; set; } = string.Empty;
+    public int WorkflowVersion { get; set; }
+    /// <summary>webhook|schedule|manual|campaign|crud</summary>
+    public string TriggerType { get; set; } = "manual";
+    /// <summary>success|failed|partial</summary>
+    public string Status { get; set; } = "success";
+    public DateTime StartedAt { get; set; } = DateTime.UtcNow;
+    public DateTime FinishedAt { get; set; } = DateTime.UtcNow;
+    public double DurationMs { get; set; }
+    public string InputJson { get; set; } = "{}";
+    public string OutputJson { get; set; } = "{}";
+    public string? Error { get; set; }
+    /// <summary>user | agent | system (schedule/webhook).</summary>
+    public string CreatedBy { get; set; } = "user";
+    public List<WorkflowStepRun> Steps { get; set; } = [];
+}
+
+/// <summary>One step inside a WorkflowRun: ran/skipped/error with timing + output snapshot.</summary>
+public sealed class WorkflowStepRun
+{
+    public int Id { get; set; }
+    public Guid RunId { get; set; }
+    public int StepIndex { get; set; }
+    public string NodeId { get; set; } = string.Empty;
+    public string NodeType { get; set; } = string.Empty;
+    public string Label { get; set; } = string.Empty;
+    /// <summary>ran|skipped|error</summary>
+    public string Status { get; set; } = "ran";
+    public double DurationMs { get; set; }
+    public string EffectText { get; set; } = string.Empty;
+    public string OutputJson { get; set; } = "{}";
+    public string? Error { get; set; }
 }
 
 /// <summary>PDF Studio template: block-list JSON per tenant, versioned like PromotionRule.</summary>
@@ -131,6 +183,8 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
     public DbSet<PdfTemplateDefinition> PdfTemplates => Set<PdfTemplateDefinition>();
     public DbSet<DynamicRecord> DynamicRecords => Set<DynamicRecord>();
     public DbSet<OutboxEntry> Outbox => Set<OutboxEntry>();
+    public DbSet<WorkflowRun> WorkflowRuns => Set<WorkflowRun>();
+    public DbSet<WorkflowStepRun> WorkflowStepRuns => Set<WorkflowStepRun>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -142,5 +196,12 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
         modelBuilder.Entity<PdfTemplateDefinition>().HasIndex(t => new { t.TenantId, t.Name, t.Version }).IsUnique();
         modelBuilder.Entity<DynamicRecord>().HasIndex(r => new { r.TenantId, r.Entity });
         modelBuilder.Entity<OutboxEntry>().HasIndex(o => new { o.TenantId, o.CreatedAt });
+        modelBuilder.Entity<WorkflowDefinition>().HasIndex(w => w.WebhookKey);
+        modelBuilder.Entity<WorkflowRun>().HasIndex(r => new { r.TenantId, r.StartedAt });
+        modelBuilder.Entity<WorkflowRun>().HasIndex(r => r.WorkflowId);
+        modelBuilder.Entity<WorkflowRun>()
+            .HasMany(r => r.Steps).WithOne().HasForeignKey(s => s.RunId)
+            .OnDelete(DeleteBehavior.Cascade);
+        modelBuilder.Entity<WorkflowStepRun>().HasIndex(s => new { s.RunId, s.StepIndex });
     }
 }

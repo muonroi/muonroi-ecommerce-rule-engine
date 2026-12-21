@@ -56,13 +56,13 @@ xem decision table và rule catalog. Swagger ở `/swagger`.
 
 ### Muonroi Studio — kéo thả, không cần lập trình (`/studio.html`)
 
-Mở Studio và chọn 1 trong 4 việc (mỗi việc có ví dụ 1 dòng + nút **Thử ngay**):
+Mở Studio và chọn một việc (mỗi việc có ví dụ 1 dòng + nút **Thử ngay**), hoặc **Tạo workflow mới** từ canvas trống, hoặc **Mô tả bằng lời** để AI/agent dựng giúp:
 **Tạo quy tắc cho dữ liệu** (vd chặn sản phẩm giá âm), **Chạy campaign**
 (vd tặng coupon khách VIP), **Thiết kế PDF** (kéo thả hoá đơn theo vùng),
 **Tính giá đơn hàng**. Có hướng dẫn 5 bước ngay trên trang (nút `?` mở lại),
 mọi quy trình đọc thành câu tiếng Việt, JSON chỉ nằm trong mục "Nâng cao".
 
-- **Workflow Designer**: mẫu Tính giá / Quy tắc CRUD / Campaign / Trống.
+- **Workflow Designer**: mẫu Tính giá / Quy tắc CRUD / Campaign / Automation webhook / Theo lịch / Trống, kèm wizard tạo mới 3 bước và danh sách **Workflow của tôi** (mở/nhân bản/đổi tên/xoá, nhãn “Agent tạo”).
   Kéo bước từ palette lên canvas hoặc dùng chế độ **Từng bước** (danh sách
   đánh số, nút ＋ chèn bước, kéo để đổi thứ tự) — hai chế độ dùng chung một
   graph. Bước điều kiện rẽ nhánh **Đúng/Sai**. Bấm **Chạy thử** để xem từng
@@ -127,6 +127,15 @@ docker compose up --build
 | GET | `/api/studio/capabilities` | Trạng thái license + component (OSS/thương mại) |
 | GET/POST/PUT/DELETE | `/api/dynamic/{entity}[/{id}]` | CRUD sandbox: products/customers/orders/promotions |
 | GET | `/api/license/status` | Tier/features/hạn license (không lộ chữ ký/khoá) |
+| POST | `/api/hooks/{workflowKey}` | Webhook công khai (token + secret tuỳ chọn), chạy workflow đã xuất bản |
+| GET | `/api/studio/runs` · `/api/studio/runs/{id}` | Lịch sử chạy từng bước (ran/skipped/error) |
+| POST | `/api/studio/runs/manual` | Chạy thật ngay với dữ liệu mẫu (ApiKey nếu đã đặt) |
+| PUT/DELETE/POST | `/api/studio/workflows/{id}/rename` · `/{id}` · `/{id}/duplicate` | Đổi tên / xoá / nhân bản workflow |
+| GET | `/api/agent/manifest` | Agent API: tài liệu khám phá cho AI agent (X-Api-Key) |
+| POST | `/api/agent/workflows/validate` · `/workflows` | Agent kiểm tra / tạo workflow (mặc định nháp) |
+| GET/POST | `/api/agent/workflows[/{id}]` · `/{id}/simulate` · `/{id}/run` · `/api/agent/runs/{id}` | Agent đọc/chạy thử/chạy thật/xem lịch sử |
+| GET/POST | `/api/studio/ai/status` · `/api/studio/ai/build-workflow` | AI dựng workflow từ mô tả tiếng Việt (cần `AI_API_KEY`) |
+| GET | `/api/studio/logs?level=&q=&take=` | Nhật ký hệ thống trong bộ nhớ, đã che bí mật (ApiKey nếu đã đặt) |
 
 ## Ví dụ
 
@@ -194,6 +203,99 @@ Cách 3 — không deploy: tạo promotion qua `POST /api/rule-definitions`
 hoặc sửa decision table qua `PUT /api/decision-tables/{id}`
 (cell FEEL: `>= 1000`, `"vip"`, `-` wildcard; **thứ tự cell phải khớp thứ tự cột**).
 
+## Phase 3 — Automation: webhook, lịch, gọi API, lịch sử chạy
+
+Thu hẹp khoảng cách với n8n ở phần automation, vẫn giữ thế mạnh rule nhúng:
+
+- **Nhận webhook** (`webhook-trigger`): xuất bản để nhận địa chỉ riêng
+  `POST /api/hooks/{workflowKey}` (khoá không đoán được, ổn định qua các version;
+  tuỳ chọn header `X-Webhook-Secret`). JSON cấp 1 thành dữ liệu đầu vào (facts),
+  lồng nhau thành chuỗi JSON; tối đa 256 KB. Trong Studio có nút sao chép địa chỉ
+  và **Gửi thử dữ liệu mẫu**.
+- **Chạy theo lịch** (`schedule-trigger`): chọn bằng tiếng Việt (mỗi X phút /
+  mỗi giờ / hằng ngày / hằng tuần, giờ Việt Nam), hệ thống lưu cron 5 trường và
+  hiện lần chạy tới. Bộ hẹn giờ nền kiểm tra mỗi ~30 giây, ghi lần chạy trước khi
+  thực thi để không chạy trùng. *Giới hạn trung thực:* Render Free ngủ khi rảnh
+  nên lịch chỉ chạy khi máy chủ đang thức; chạy đều 24/7 cần gói trả phí hoặc
+  dịch vụ ping bên ngoài. Giả định một instance duy nhất.
+- **Gọi API bên ngoài** (`http-request`): GET/POST/PUT/DELETE, chèn dữ liệu bằng
+  chip (không cần gõ cú pháp), header/body, timeout tối đa 30 giây, thử lại 0–3
+  lần, tuỳ chọn tiếp tục khi lỗi. Kết quả vào `httpStatus`/`httpBody`/`http_<trường>`.
+  **Chống SSRF:** chỉ http/https công khai — localhost, IP riêng/link-local
+  (gồm metadata cloud 169.254.169.254) bị chặn sau khi phân giải DNS, redirect
+  được kiểm tra lại từng chặng. Đặt `HttpNode:AllowPrivateTargets=true` chỉ khi
+  chạy local. Bí mật dùng `{{env:TEN_BIEN}}` đọc từ biến môi trường máy chủ,
+  không lưu vào workflow/lịch sử.
+- **Lịch sử chạy từng bước** (tab **Lịch sử chạy**): mọi lần chạy thật — webhook,
+  lịch, bấm **Chạy thật ngay**, campaign, quy tắc CRUD — đều ghi lại từng bước
+  đã chạy/bỏ qua/lỗi kèm thời lượng, dữ liệu đầu vào/ra (bí mật bị che).
+  Giữ 200 lần gần nhất mỗi workflow.
+- **Tạo từ đầu**: wizard 3 bước (tên → cách bắt đầu → trống/mẫu), canvas trống có
+  hướng dẫn, palette nhóm theo mục đích + tìm kiếm, validation chỉ đúng bước lỗi,
+  form dữ liệu mẫu dạng dòng tên/giá trị (không cần JSON).
+
+## Agent API & AI builder — người dùng không cần biết cú pháp
+
+Hai đường để AI dựng workflow giúp người không biết lập trình:
+
+**1. Agent bên ngoài (không cần khoá AI trong app, chỉ cần `AgentApiKey`).**
+Admin đặt biến môi trường `AgentApiKey` (chuỗi bí mật tự chọn; nếu không đặt sẽ
+dùng `ApiKey` sẵn có; cả hai đều trống thì Agent API trả 503 — không bao giờ mở).
+Agent (Muse, ChatGPT, trợ lý nội bộ…) đọc manifest rồi tạo workflow:
+
+```bash
+curl -H "X-Api-Key: $AGENT_KEY" https://<host>/api/agent/manifest
+curl -X POST -H "X-Api-Key: $AGENT_KEY" -H "Content-Type: application/json" \
+  -d '{"name":"Thông báo đơn lớn","graph":{...},"publish":false}' \
+  https://<host>/api/agent/workflows
+```
+
+Manifest chứa danh mục node đầy đủ (nhãn tiếng Việt, config bắt buộc, ví dụ),
+luật validation và 2 graph mẫu — sinh từ cùng `NodeCatalog` mà engine/validation
+dùng. Workflow agent tạo **mặc định là bản nháp** để người dùng duyệt trong Studio
+rồi xuất bản (chỉ xuất bản ngay khi gửi `publish:true`); có nhãn “Agent tạo” và
+nhật ký Audit. Giới hạn 60 lần gọi/phút/IP. Trong Studio, mục
+“Nhờ agent bên ngoài” có đoạn hướng dẫn sao chép sẵn để dán vào agent.
+
+**2. AI trong app (cần `AI_API_KEY`).** Nút **Mô tả bằng lời — AI dựng giúp**:
+viết tiếng Việt đời thường, AI dựng bản nháp trên canvas kèm giải thích từng bước
+để kiểm tra trước khi lưu — không tự xuất bản. Cấu hình qua biến môi trường:
+`AI_API_KEY` (bắt buộc để bật), `AI_BASE_URL` (mặc định
+`https://api.openai.com/v1`; dùng Meta Model API thì `https://api.meta.ai/v1`),
+`AI_MODEL` (mặc định `gpt-4o-mini`). Graph AI trả về được kiểm tra phía máy chủ;
+có lỗi thì tự gửi lại một vòng để AI sửa. Chưa đặt `AI_API_KEY` thì UI nói thẳng
+“Chưa bật AI trong app” kèm hướng dẫn — không giả lập bằng khớp từ khoá.
+
+## Logging — Muonroi IMLog + nhật ký trong Studio
+
+Backend dùng `Muonroi.Logging` (`IMLog<T>`) + formatter ECS console
+(`Muonroi.Logging.Console`): mỗi dòng log là một JSON ECS cho Render Logs /
+Kibana / Grafana, có hàng đợi bất đồng bộ và **che bí mật tự động**
+(password/apiKey/token/Authorization/JWT… thành `***`). Cấu hình:
+`Logging__LogLevel__Default=Information|Debug|Warning`,
+`Logging__UseAsyncQueue=true|false`.
+
+Log nghiệp vụ hiện có trả lời trực tiếp các câu hỏi vận hành:
+
+- **Vì sao đơn bị duyệt tay/từ chối:** dòng `Pricing ... decision review/reject`
+  kèm tổng tiền, điểm rủi ro và lý do.
+- **Bước workflow nào chậm/lỗi:** dòng `Workflow run finished` (trigger, trạng
+  thái, số bước, thời lượng, mã lần chạy) + từng bước ở mức Debug/Warning.
+- **Webhook có tới không / lịch có chạy không:** dòng `Webhook received`
+  (workflow, dung lượng, IP nguồn — không ghi nội dung) và `Schedule workflow fired`.
+- **Ai tạo/chạy workflow:** dòng Audit `agent.workflow.create/publish/run`,
+  `studio.workflow.publish`, `studio.campaign.run`.
+- **API ngoài trả gì:** dòng `HTTP node call` chỉ ghi method + host + mã trạng thái
+  (không header/body/bí mật); bị chặn SSRF cũng có dòng Warning riêng.
+- Mọi request có `X-Correlation-Id` (nhận vào/trả ra) và một dòng
+  `HTTP METHOD path -> status in Xms` (`/health` ở mức Debug).
+
+Xem nhanh không cần Render dashboard: tab **Nhật ký hệ thống** trong Studio
+(lọc mức độ, tìm kiếm, tự làm mới) đọc `GET /api/studio/logs` — 500 dòng gần
+nhất trong bộ nhớ, đã che bí mật, bảo vệ bằng `ApiKey` khi đã đặt.
+*Giới hạn:* bộ đệm trong bộ nhớ xoá khi máy chủ ngủ/khởi động lại; chưa có
+log shipping/lưu trữ dài hạn hay tracing backend (OpenTelemetry là bước sau).
+
 ## Test
 
 ```bash
@@ -223,7 +325,12 @@ Free, premium guard của thư viện sẽ chặn cả tính năng OSS.
 
 ## Giới hạn đã biết
 
-- Chưa có auth: API admin (sửa bảng/coupon) đang mở — thêm API key/JWT trước khi public.
+- Auth ở mức demo: endpoint admin/mutation bảo vệ bằng env `ApiKey` khi đã đặt;
+  Agent API bằng `AgentApiKey`. Chưa có tài khoản người dùng/JWT theo tenant.
+- Lịch chạy giả định một instance và máy chủ đang thức (Render Free ngủ khi rảnh);
+  HTTP node còn rủi ro DNS rebinding giữa lúc kiểm tra và lúc kết nối (chấp nhận
+  cho demo; production nên ghim IP đã kiểm tra).
+- Nhật ký trong Studio là bộ đệm bộ nhớ 500 dòng, không phải kho log dài hạn.
 - Decision table lưu JSON trong SQLite của app (store EF của thư viện chỉ hỗ trợ
   Postgres/SqlServer); hit policy dùng `First` (một số policy khác chưa được executor implement).
 - CEP/Runtime dynamic ruleset/package thương mại `.Web`: xem lộ trình ở `docs/PLAN.md`.

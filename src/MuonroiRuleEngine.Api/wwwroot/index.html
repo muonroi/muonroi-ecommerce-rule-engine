@@ -36,7 +36,8 @@
   .entry-card { display:block; background:#fff; border:2px solid #d7e2e2; border-radius:16px; padding:18px;
     text-decoration:none; color:var(--text); min-height:132px; }
   .entry-card:hover { border-color:var(--brand); box-shadow:0 4px 16px rgba(12,107,107,.16); }
-  .entry-card .icon { font-size:30px; }
+  .entry-card .icon { color:var(--brand); display:block; }
+  .icon { vertical-align:-3px; }
   .entry-card strong { display:block; font-size:17px; color:#084f4f; margin:6px 0; }
   .entry-card span { color:var(--muted); line-height:1.45; }
 </style>
@@ -44,19 +45,19 @@
 <body>
 <header>
   <h1>Muonroi E-commerce Pricing Rule Engine</h1>
-  <nav><a href="/studio.html"><strong>🎨 Studio kéo thả</strong></a><a href="/swagger">Swagger / OpenAPI</a><a href="/health">Health</a><a href="/api/rules/catalog">Rule catalog</a></nav>
+  <nav><a href="/studio.html"><strong><span data-icon="workflow" data-icon-size="15"></span> Studio kéo thả</strong></a><a href="/swagger">Swagger / OpenAPI</a><a href="/health">Health</a><a href="/api/rules/catalog">Rule catalog</a></nav>
 </header>
 <section class="entry-cards" aria-label="Bắt đầu nhanh với Studio">
-  <a class="entry-card" href="/studio.html"><span class="icon">🧩</span>
+  <a class="entry-card" href="/studio.html"><span class="icon"><span data-icon="puzzle" data-icon-size="28"></span></span>
     <strong>Tạo quy tắc cho dữ liệu</strong>
     <span>Ví dụ: chặn sản phẩm giá âm bằng kéo thả, không cần lập trình.</span></a>
-  <a class="entry-card" href="/studio.html"><span class="icon">🎁</span>
+  <a class="entry-card" href="/studio.html"><span class="icon"><span data-icon="gift" data-icon-size="28"></span></span>
     <strong>Chạy campaign</strong>
     <span>Ví dụ: tặng coupon cho khách VIP, xem chi phí ước tính trước.</span></a>
-  <a class="entry-card" href="/studio.html"><span class="icon">🧾</span>
+  <a class="entry-card" href="/studio.html"><span class="icon"><span data-icon="receipt" data-icon-size="28"></span></span>
     <strong>Thiết kế PDF</strong>
     <span>Kéo thả hoá đơn theo vùng, chèn tên khách/tổng tiền, xem trước ngay.</span></a>
-  <a class="entry-card" href="#playground"><span class="icon">🏷️</span>
+  <a class="entry-card" href="#playground"><span class="icon"><span data-icon="tag" data-icon-size="28"></span></span>
     <strong>Tính giá đơn hàng</strong>
     <span>Thử ngay bên dưới: khách VIP + coupon, xem trace từng rule.</span></a>
 </section>
@@ -138,6 +139,7 @@
     </div>
   </section>
 </main>
+<script src="/icons.js?v=5"></script>
 <script>
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));

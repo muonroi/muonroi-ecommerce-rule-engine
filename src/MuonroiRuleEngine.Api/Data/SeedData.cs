@@ -48,6 +48,79 @@ public static class SeedData
                 "Subject" TEXT NOT NULL, "Body" TEXT NOT NULL, "CreatedAt" {dt} NOT NULL);
             """, ct);
 #pragma warning restore EF1002
+        await EnsurePhase3SchemaAsync(db, postgres, id, dt, ct);
+    }
+
+    /// <summary>Phase 3 additive schema: webhook/schedule columns on Workflows +
+    /// run-history tables. Safe on existing local DBs (checks before ALTER).</summary>
+    private static async Task EnsurePhase3SchemaAsync(
+        AppDbContext db, bool postgres, string id, string dt, CancellationToken ct)
+    {
+        string guid = postgres ? "UUID" : "TEXT";
+        string real = postgres ? "DOUBLE PRECISION" : "REAL";
+#pragma warning disable EF1002
+        await db.Database.ExecuteSqlRawAsync($"""
+            CREATE TABLE IF NOT EXISTS "WorkflowRuns" (
+                "Id" {guid} PRIMARY KEY, "TenantId" TEXT NOT NULL, "WorkflowId" INTEGER NULL,
+                "WorkflowName" TEXT NOT NULL, "WorkflowVersion" INTEGER NOT NULL,
+                "TriggerType" TEXT NOT NULL, "Status" TEXT NOT NULL,
+                "StartedAt" {dt} NOT NULL, "FinishedAt" {dt} NOT NULL, "DurationMs" {real} NOT NULL,
+                "InputJson" TEXT NOT NULL, "OutputJson" TEXT NOT NULL, "Error" TEXT NULL,
+                "CreatedBy" TEXT NOT NULL DEFAULT 'user');
+            CREATE TABLE IF NOT EXISTS "WorkflowStepRuns" (
+                {id}, "RunId" {guid} NOT NULL, "StepIndex" INTEGER NOT NULL,
+                "NodeId" TEXT NOT NULL, "NodeType" TEXT NOT NULL, "Label" TEXT NOT NULL,
+                "Status" TEXT NOT NULL, "DurationMs" {real} NOT NULL,
+                "EffectText" TEXT NOT NULL, "OutputJson" TEXT NOT NULL, "Error" TEXT NULL);
+            """, ct);
+        (string Name, string Type)[] columns =
+        [
+            ("Description", "TEXT NULL"), ("WebhookKey", "TEXT NULL"),
+            ("NextRunAtUtc", $"{dt} NULL"), ("LastRunAtUtc", $"{dt} NULL"),
+            ("UpdatedAt", $"{dt} NULL"),
+            ("CreatedBy", "TEXT NOT NULL DEFAULT 'user'"), ("AgentName", "TEXT NULL")
+        ];
+        if (postgres)
+        {
+            foreach ((string name, string type) in columns)
+                await db.Database.ExecuteSqlRawAsync(
+                    $"ALTER TABLE \"Workflows\" ADD COLUMN IF NOT EXISTS \"{name}\" {type}", ct);
+        }
+        else
+        {
+            var existing = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            await using var cmd = db.Database.GetDbConnection().CreateCommand();
+            cmd.CommandText = "PRAGMA table_info(\"Workflows\")";
+            if (cmd.Connection!.State != System.Data.ConnectionState.Open)
+                await cmd.Connection.OpenAsync(ct);
+            await using var reader = await cmd.ExecuteReaderAsync(ct);
+            while (await reader.ReadAsync(ct)) existing.Add(reader.GetString(1));
+            foreach ((string name, string type) in columns)
+                if (!existing.Contains(name))
+                    await db.Database.ExecuteSqlRawAsync(
+                        $"ALTER TABLE \"Workflows\" ADD COLUMN \"{name}\" {type}", ct);
+        }
+        await db.Database.ExecuteSqlRawAsync(
+            "UPDATE \"Workflows\" SET \"UpdatedAt\" = \"CreatedAt\" WHERE \"UpdatedAt\" IS NULL", ct);
+        if (postgres)
+        {
+            await db.Database.ExecuteSqlRawAsync(
+                "ALTER TABLE \"WorkflowRuns\" ADD COLUMN IF NOT EXISTS \"CreatedBy\" TEXT NOT NULL DEFAULT 'user'", ct);
+        }
+        else
+        {
+            var runColumns = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            await using var cmd2 = db.Database.GetDbConnection().CreateCommand();
+            cmd2.CommandText = "PRAGMA table_info(\"WorkflowRuns\")";
+            if (cmd2.Connection!.State != System.Data.ConnectionState.Open)
+                await cmd2.Connection.OpenAsync(ct);
+            await using var reader2 = await cmd2.ExecuteReaderAsync(ct);
+            while (await reader2.ReadAsync(ct)) runColumns.Add(reader2.GetString(1));
+            if (!runColumns.Contains("CreatedBy"))
+                await db.Database.ExecuteSqlRawAsync(
+                    "ALTER TABLE \"WorkflowRuns\" ADD COLUMN \"CreatedBy\" TEXT NOT NULL DEFAULT 'user'", ct);
+        }
+#pragma warning restore EF1002
     }
 
     private static async Task SeedStudioDefaultsAsync(AppDbContext db, CancellationToken ct)

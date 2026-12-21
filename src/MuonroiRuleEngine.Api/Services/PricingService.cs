@@ -16,7 +16,8 @@ public sealed class UnknownTenantException(string tenantId)
 public sealed class PricingService(
     AppDbContext db,
     RuleOrchestrator<OrderContext> orchestrator,
-    TraceCollector trace)
+    TraceCollector trace,
+    Muonroi.Logging.Abstractions.IMLog<PricingService> log)
 {
     public async Task<(PricingResponse Response, ShopSettings Settings)> EvaluateAsync(
         PricingRequest request, string kind, CancellationToken ct, bool persistAudit = true)
@@ -58,6 +59,20 @@ public sealed class PricingService(
             DurationMs = Math.Round(sw.Elapsed.TotalMilliseconds, 2),
             EvaluatedAt = DateTimeOffset.UtcNow
         };
+
+        using (log.BeginProperty("TenantId", shop.TenantId))
+        {
+            if (response.Decision == "approve")
+                log.Info("Pricing {Kind} tenant {TenantId}: decision {Decision}, total {GrandTotal} {Currency}, " +
+                         "risk {RiskScore}, rules {RuleCount}, {DurationMs}ms",
+                    kind, shop.TenantId, response.Decision, response.GrandTotal, response.Currency,
+                    response.RiskScore, response.Trace.Count, response.DurationMs);
+            else
+                log.Warn("Pricing {Kind} tenant {TenantId}: decision {Decision}, total {GrandTotal} {Currency}, " +
+                         "risk {RiskScore}, reasons {Reasons}, {DurationMs}ms",
+                    kind, shop.TenantId, response.Decision, response.GrandTotal, response.Currency,
+                    response.RiskScore, string.Join("; ", response.Reasons), response.DurationMs);
+        }
 
         // Studio simulations run on every edit: they must not pollute the audit
         // history nor inflate the risk-velocity execution count.

@@ -16,7 +16,9 @@ namespace MuonroiRuleEngine.Api.Controllers;
 /// </summary>
 [ApiController]
 [Route("api/dynamic")]
-public sealed class DynamicController(AppDbContext db, DynamicWorkflowEngine engine) : ControllerBase
+public sealed class DynamicController(AppDbContext db, DynamicWorkflowEngine engine,
+    WorkflowRunService runService,
+    Muonroi.Logging.Abstractions.IMLog<DynamicController> log) : ControllerBase
 {
     [HttpGet("schemas")]
     public IActionResult Schemas() => Ok(DynamicSchemas.All.Select(e => new
@@ -132,8 +134,12 @@ public sealed class DynamicController(AppDbContext db, DynamicWorkflowEngine eng
             trace.AddRange(run.Trace);
             actions.AddRange(run.Actions);
             record = run.Record;
+            await runService.RecordCompletedAsync(def, tenantId, def.Name, "crud", run,
+                run.Record, ct);
             if (run.Rejected)
             {
+                log.Warn("CRUD rule rejected {Operation} on {Entity} by workflow {WorkflowName}: {RejectMessage}",
+                    operation, entity, def.Name, run.RejectMessage);
                 return (BadRequest(new
                 {
                     error = run.RejectMessage,
@@ -151,7 +157,7 @@ public sealed class DynamicController(AppDbContext db, DynamicWorkflowEngine eng
         string tenantId, string entity, string operation, Dictionary<string, object?> record,
         List<WorkflowStepTrace> trace, List<string> actions, CancellationToken ct)
     {
-        foreach ((_, WorkflowGraph graph) in
+        foreach ((WorkflowDefinition def, WorkflowGraph graph) in
                  await engine.PublishedCrudWorkflowsAsync(tenantId, entity, operation, "After", ct))
         {
             GenericRunResult run = await engine.RunGraphAsync(graph, record,
@@ -163,6 +169,8 @@ public sealed class DynamicController(AppDbContext db, DynamicWorkflowEngine eng
             trace.AddRange(run.Trace);
             actions.AddRange(run.Actions);
             record = run.Record;
+            await runService.RecordCompletedAsync(def, tenantId, def.Name, "crud", run,
+                run.Record, ct);
         }
         return (trace, actions, record);
     }

@@ -69,7 +69,19 @@ public sealed class SaveWorkflowRequest
     public string Name { get; set; } = "Quy trình tính giá";
     /// <summary>draft | published</summary>
     public string Status { get; set; } = "draft";
+    public string? Description { get; set; }
     public WorkflowGraph Graph { get; set; } = new();
+}
+
+/// <summary>Manual "Chạy thật ngay" run of a generic/automation graph.</summary>
+public sealed class ManualRunRequest
+{
+    public string TenantId { get; set; } = "default";
+    public string Name { get; set; } = "Quy trình của tôi";
+    public int? WorkflowId { get; set; }
+    public WorkflowGraph Graph { get; set; } = new();
+    /// <summary>Input facts (key/value rows from the Studio form).</summary>
+    public Dictionary<string, JsonElement> Record { get; set; } = new();
 }
 
 // ── PDF Studio template ──────────────────────────────────────────────────────
@@ -164,13 +176,22 @@ public sealed class CampaignRequest
     public string TenantId { get; set; } = "default";
 }
 
+/// <summary>One executed (or skipped) step. Status: ran|skipped|error.
+/// Output is the fact snapshot after the step (values truncated).</summary>
 public sealed record WorkflowStepTrace(
-    string NodeId, string Type, string Label, string EffectText, bool IsSuccess);
+    string NodeId, string Type, string Label, string EffectText, bool IsSuccess,
+    string Status = "ran", double DurationMs = 0, string? Error = null,
+    Dictionary<string, object?>? Output = null);
 
 public sealed class GenericRunResult
 {
     public bool Rejected { get; set; }
     public string? RejectMessage { get; set; }
+    /// <summary>Hard failure (e.g. HTTP node error without continue-on-error).</summary>
+    public bool Failed { get; set; }
+    public string? ErrorMessage { get; set; }
+    /// <summary>At least one step errored but the run continued (partial).</summary>
+    public bool HasErrors { get; set; }
     public Dictionary<string, object?> Record { get; set; } = new();
     public List<WorkflowStepTrace> Trace { get; set; } = [];
     public List<string> Actions { get; set; } = [];

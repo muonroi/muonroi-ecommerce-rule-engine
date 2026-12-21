@@ -83,7 +83,32 @@ Phần phase 2 gốc còn lại (kế hoạch):
 7. **Postgres**: chuyển EF provider; cân nhắc `AddMRuleEngineWithPostgres`
    (approval workflow + canary rollout + RLS) khi có nhu cầu governance thật.
 
-## Phase 3 — Advanced / đánh giá riêng
+## Phase 3 — Automation + Agent/AI + Logging (ĐÃ BUILD 2026-12-21)
+
+Đã build theo lựa chọn “webhook + cron + HTTP node + lịch sử chạy từng bước”
+để thu hẹp GAP với n8n, cộng tạo workflow từ đầu, Agent API/AI builder và
+Muonroi IMLog:
+
+- Node `webhook-trigger` (URL riêng theo workflow, secret tuỳ chọn, cap 256 KB),
+  `schedule-trigger` (lựa chọn tiếng Việt → cron 5 trường, múi giờ Asia/Bangkok,
+  hosted service 30 giây, chống chạy trùng bằng cách ghi next-run trước),
+  `http-request` (thật, retry/timeout/continue-on-error, SSRF guard + kiểm tra
+  redirect từng chặng, `{{env:...}}` cho bí mật).
+- Lịch sử chạy từng bước `WorkflowRun`/`WorkflowStepRun` (webhook/lịch/chạy tay/
+  campaign/CRUD), tab Lịch sử chạy, giữ 200 lần/workflow, bí mật bị che.
+- Tạo workflow từ đầu: wizard 3 bước, canvas trống có hướng dẫn, palette nhóm
+  theo mục đích + tìm kiếm, Workflow của tôi (mở/nhân bản/đổi tên/xoá),
+  validation dùng chung chỉ đúng node/field.
+- Agent API (`/api/agent/*`, `AgentApiKey`, manifest sinh từ `NodeCatalog`,
+  nháp mặc định + Audit + rate limit) và AI builder trong Studio
+  (`AI_API_KEY`/`AI_BASE_URL`/`AI_MODEL`, validate + 1 vòng sửa, không tự xuất bản).
+- Logging Muonroi `IMLog<T>` + ECS console + masking + correlation id +
+  nhật ký trong Studio (ring buffer 500 dòng). Icon emoji thay bằng SVG line icon.
+- Giới hạn còn lại: lịch cần máy chủ thức/một instance; DNS rebinding TOCTOU;
+  log chưa shipping/lưu dài hạn; chưa loop/merge/sub-workflow/expression editor
+  như n8n; connector dựng sẵn (Slack/Gmail/Sheets) chưa có — HTTP node là đường vòng.
+
+## Phase 4 — Advanced / đánh giá riêng
 
 - Package thương mại `.Web` (Rule Studio UI, SignalR hot-reload cross-node) —
   chỉ khi có license; API hiện tại đã tương thích về mặt khái niệm.

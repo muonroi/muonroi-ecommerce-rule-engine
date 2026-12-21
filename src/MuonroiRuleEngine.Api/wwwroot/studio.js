@@ -26,29 +26,32 @@ async function api(path, options = {}) {
 
 /* ───────────────────────── Workflow state ───────────────────────── */
 const NODE_DEFS = {
-  trigger:      {icon:'▶️', label:'Bắt đầu / Kích hoạt', group:'Bắt đầu', desc:'Khi nào quy trình chạy', generic:true},
-  cart:         {icon:'🛒', label:'Giỏ hàng', group:'Tính giá', desc:'Điểm bắt đầu của đơn hàng', pricing:true, locked:true},
-  stock:        {icon:'📦', label:'Kiểm tra tồn kho', group:'Tính giá', desc:'Hết hàng thì từ chối đơn', pricing:true, locked:true},
-  tier:         {icon:'⭐', label:'Hạng khách', group:'Tính giá', desc:'VIP/Gold/Silver được giảm theo hạng', pricing:true},
-  generatedDiscount:{icon:'✨', label:'Giảm thân thiết/mùa vụ', group:'Tính giá', desc:'Rule tự sinh trong engine', pricing:true, locked:true},
-  decisionTable:{icon:'📊', label:'Bảng quyết định', group:'Tính giá', desc:'Bảng giảm giá/vận chuyển/thuế', pricing:true, generic:true},
-  coupon:       {icon:'🎟️', label:'Coupon / Khuyến mãi', group:'Tính giá', desc:'Áp mã giảm giá cho đơn', pricing:true},
-  customDiscount:{icon:'💸', label:'Giảm giá tùy chỉnh', group:'Tính giá', desc:'Giảm thêm % hoặc số tiền cố định', pricing:true},
-  shipping:     {icon:'🚚', label:'Vận chuyển', group:'Tính giá', desc:'Miễn phí từ ngưỡng hoặc phí cố định', pricing:true},
-  tax:          {icon:'🧾', label:'Thuế', group:'Tính giá', desc:'Thuế suất theo quốc gia hoặc tùy chỉnh', pricing:true},
-  risk:         {icon:'🛡️', label:'Rủi ro', group:'Tính giá', desc:'Điểm rủi ro cao thì cần duyệt tay', pricing:true},
-  final:        {icon:'🏁', label:'Tổng kết', group:'Tính giá', desc:'Chốt tổng tiền và quyết định', pricing:true, locked:true},
-  pdfOutput:    {icon:'📄', label:'Xuất PDF', group:'Đầu ra', desc:'Hoá đơn / báo giá / báo cáo', pricing:true},
-  condition:    {icon:'🔀', label:'Điều kiện Đúng/Sai', group:'Logic', desc:'Rẽ nhánh theo dữ liệu', generic:true},
-  validation:   {icon:'🚫', label:'Kiểm tra & chặn', group:'Logic', desc:'Sai điều kiện thì chặn lưu', generic:true},
-  setField:     {icon:'✏️', label:'Đặt / biến đổi trường', group:'Logic', desc:'Ví dụ: price * 1.05', generic:true},
-  segment:      {icon:'👥', label:'Chọn nhóm khách', group:'Campaign', desc:'Ví dụ: khách VIP, chi tiêu cao', generic:true},
-  discount:     {icon:'💸', label:'Mức giảm campaign', group:'Campaign', desc:'% giảm và giỏ hàng giả định', generic:true},
-  createCoupon: {icon:'🎟️', label:'Tạo coupon', group:'Campaign', desc:'Tạo mã giảm giá thật trong hệ thống', generic:true},
-  approval:     {icon:'✅', label:'Cần duyệt', group:'Hành động', desc:'Tạo yêu cầu duyệt trong hộp thư đi', generic:true},
-  notification: {icon:'🔔', label:'Gửi thông báo', group:'Hành động', desc:'Ghi vào hộp thư đi (demo không gửi thật)', generic:true},
-  generatePdf:  {icon:'📄', label:'Tạo PDF', group:'Hành động', desc:'Xếp hàng tạo PDF vào hộp thư đi', generic:true},
-  end:          {icon:'🏁', label:'Kết thúc', group:'Bắt đầu', desc:'Điểm kết thúc quy trình', generic:true}
+  trigger:      {icon:'play', label:'Bắt đầu / Kích hoạt', group:'Bắt đầu', desc:'Khi dữ liệu thay đổi hoặc chạy tay', generic:true},
+  'webhook-trigger': {icon:'link', label:'Nhận webhook', group:'Bắt đầu', desc:'Hệ thống khác gửi dữ liệu tới địa chỉ riêng', generic:true},
+  'schedule-trigger': {icon:'clock', label:'Chạy theo lịch', group:'Bắt đầu', desc:'Tự chạy mỗi ngày / mỗi tuần / mỗi X phút', generic:true},
+  'http-request': {icon:'globe', label:'Gọi API bên ngoài', group:'Tích hợp', desc:'Gọi Slack, CRM, hệ thống khác qua HTTP', generic:true},
+  cart:         {icon:'cart', label:'Giỏ hàng', group:'Tính giá', desc:'Điểm bắt đầu của đơn hàng', pricing:true, locked:true},
+  stock:        {icon:'package', label:'Kiểm tra tồn kho', group:'Tính giá', desc:'Hết hàng thì từ chối đơn', pricing:true, locked:true},
+  tier:         {icon:'star', label:'Hạng khách', group:'Tính giá', desc:'VIP/Gold/Silver được giảm theo hạng', pricing:true},
+  generatedDiscount:{icon:'sparkles', label:'Giảm thân thiết/mùa vụ', group:'Tính giá', desc:'Rule tự sinh trong engine', pricing:true, locked:true},
+  decisionTable:{icon:'chart', label:'Bảng quyết định', group:'Kiểm tra & rẽ nhánh', desc:'Bảng giảm giá/vận chuyển/thuế', pricing:true, generic:true},
+  coupon:       {icon:'ticket', label:'Coupon / Khuyến mãi', group:'Tính giá', desc:'Áp mã giảm giá cho đơn', pricing:true},
+  customDiscount:{icon:'percent', label:'Giảm giá tùy chỉnh', group:'Tính giá', desc:'Giảm thêm % hoặc số tiền cố định', pricing:true},
+  shipping:     {icon:'truck', label:'Vận chuyển', group:'Tính giá', desc:'Miễn phí từ ngưỡng hoặc phí cố định', pricing:true},
+  tax:          {icon:'receipt', label:'Thuế', group:'Tính giá', desc:'Thuế suất theo quốc gia hoặc tùy chỉnh', pricing:true},
+  risk:         {icon:'shield', label:'Rủi ro', group:'Tính giá', desc:'Điểm rủi ro cao thì cần duyệt tay', pricing:true},
+  final:        {icon:'flag', label:'Tổng kết', group:'Tính giá', desc:'Chốt tổng tiền và quyết định', pricing:true, locked:true},
+  pdfOutput:    {icon:'file', label:'Xuất PDF', group:'Đầu ra', desc:'Hoá đơn / báo giá / báo cáo', pricing:true},
+  condition:    {icon:'branch', label:'Điều kiện Đúng/Sai', group:'Kiểm tra & rẽ nhánh', desc:'Rẽ nhánh theo dữ liệu', generic:true},
+  validation:   {icon:'ban', label:'Kiểm tra & chặn', group:'Kiểm tra & rẽ nhánh', desc:'Sai điều kiện thì chặn lưu', generic:true},
+  setField:     {icon:'pencil', label:'Đặt / biến đổi trường', group:'Xử lý dữ liệu', desc:'Ví dụ: price * 1.05', generic:true},
+  segment:      {icon:'users', label:'Chọn nhóm khách', group:'Kiểm tra & rẽ nhánh', desc:'Ví dụ: khách VIP, chi tiêu cao', generic:true},
+  discount:     {icon:'percent', label:'Mức giảm campaign', group:'Xử lý dữ liệu', desc:'% giảm và giỏ hàng giả định', generic:true},
+  createCoupon: {icon:'ticket', label:'Tạo coupon', group:'Hành động', desc:'Tạo mã giảm giá thật trong hệ thống', generic:true},
+  approval:     {icon:'checkCircle', label:'Cần duyệt', group:'Hành động', desc:'Tạo yêu cầu duyệt trong hộp thư đi', generic:true},
+  notification: {icon:'bell', label:'Gửi thông báo', group:'Hành động', desc:'Ghi vào hộp thư đi (demo không gửi thật)', generic:true},
+  generatePdf:  {icon:'file', label:'Tạo PDF', group:'Hành động', desc:'Xếp hàng tạo PDF vào hộp thư đi', generic:true},
+  end:          {icon:'flag', label:'Kết thúc', group:'Bắt đầu', desc:'Điểm kết thúc quy trình', generic:true}
 };
 const LOCKED_TYPES = new Set(['cart','stock','generatedDiscount','final']);
 const OPERATORS = [['eq','bằng'],['ne','khác'],['gt','lớn hơn'],['gte','lớn hơn hoặc bằng'],
@@ -58,11 +61,25 @@ const OPERATORS = [['eq','bằng'],['ne','khác'],['gt','lớn hơn'],['gte','l�
 let templates = {};
 let graph = null;
 let templateType = 'pricing';
-let selectedNodeId = null, selectedEdgeIdx = -1, connectFrom = null;
+let selectedNodeId = null, selectedEdgeIdx = -1;
+// Pending connection: {mode:'out'|'in', nodeId, kind} — 'out' = dragging/clicked
+// an output port looking for a target; 'in' = dragging/clicked an input port
+// looking for a predecessor. kind: 'dependsOn' | 'true' | 'false'.
+let connectState = null;
+const TRIGGER_TYPES = new Set(['trigger', 'webhook-trigger', 'schedule-trigger', 'cart']);
+const BRANCH_TYPES = new Set(['condition', 'segment']);
+const NO_OUTPUT_TYPES = new Set(['end', 'pdfOutput']);
 let zoom = 0.72, panX = 0, panY = 0;
 let undoStack = [];
 let simResult = null, genericResult = null, campaignResult = null;
 let schemas = [];
+let currentDescription = '';
+let lastSavedWorkflow = null;
+let paletteFilter = '';
+let sampleFacts = [
+  {key:'name', value:'Khách mẫu'}, {key:'email', value:'khach@example.com'},
+  {key:'total', value:'250'}, {key:'tier', value:'vip'}
+];
 const cart = {tenantId:'default', tier:'vip', unitPrice:600, quantity:1, stock:5,
   coupon:'WELCOME10', region:'VN-HCM', loyaltyYears:6, customerName:'An Nguyen'};
 
@@ -107,11 +124,50 @@ function sentenceFor(node) {
     case 'createCoupon': return `Tạo coupon ${c.code || 'STUDIO10'} giảm ${c.percent || 10}%`;
     case 'approval': return `Tạo yêu cầu duyệt: ${c.message || 'Cần duyệt'}`;
     case 'notification': return `Gửi ${c.channel || 'email'}: “${c.message || ''}” (hộp thư đi)`;
+    case 'webhook-trigger': return 'Khi hệ thống khác gửi dữ liệu tới địa chỉ webhook';
+    case 'schedule-trigger': return `Tự chạy ${scheduleDescribe(c)} (giờ Việt Nam)`;
+    case 'http-request': return `Gọi API ${c.method || 'GET'} ${c.url || '(chưa nhập địa chỉ)'}`;
     case 'end': return 'Kết thúc';
     default: return node.label;
   }
 }
 
+const WEEKDAYS_VI = ['Chủ nhật','thứ 2','thứ 3','thứ 4','thứ 5','thứ 6','thứ 7'];
+function scheduleDescribe(c) {
+  if (c.scheduleKind === 'everyMinutes') return `mỗi ${c.everyMinutes || 30} phút`;
+  if (c.scheduleKind === 'hourly') return `mỗi giờ vào phút thứ ${String(c.time || '09:00').split(':')[1] || '00'}`;
+  if (c.scheduleKind === 'weekly') return `hằng tuần ${WEEKDAYS_VI[Number(c.weekday ?? 1)]} lúc ${c.time || '09:00'}`;
+  return `hằng ngày lúc ${c.time || '09:00'}`;
+}
+function cronFromChoices(c) {
+  const [h, m] = String(c.time || '09:00').split(':').map(Number);
+  if (c.scheduleKind === 'everyMinutes') return `*/${Math.min(59, Math.max(1, Number(c.everyMinutes) || 30))} * * * *`;
+  if (c.scheduleKind === 'hourly') return `${m || 0} * * * *`;
+  if (c.scheduleKind === 'weekly') return `${m || 0} ${h || 0} * * ${Number(c.weekday ?? 1)}`;
+  return `${m || 0} ${h || 0} * * *`;
+}
+function nextRunPreview(c) {
+  // Client-side preview for the common choices (server computes the real one on publish).
+  const now = new Date();
+  const [h, m] = String(c.time || '09:00').split(':').map(Number);
+  const next = new Date(now);
+  if (c.scheduleKind === 'everyMinutes') {
+    const step = Math.min(59, Math.max(1, Number(c.everyMinutes) || 30));
+    next.setSeconds(0, 0);
+    next.setMinutes(Math.floor(now.getMinutes() / step) * step + step);
+  } else if (c.scheduleKind === 'hourly') {
+    next.setMinutes(m || 0, 0, 0);
+    if (next <= now) next.setHours(next.getHours() + 1);
+  } else {
+    next.setHours(h || 0, m || 0, 0, 0);
+    if (c.scheduleKind === 'weekly') {
+      let add = (Number(c.weekday ?? 1) - now.getDay() + 7) % 7;
+      if (add === 0 && next <= now) add = 7;
+      next.setDate(next.getDate() + add);
+    } else if (next <= now) next.setDate(next.getDate() + 1);
+  }
+  return next.toLocaleString('vi-VN');
+}
 function renderSentence() {
   if (!graph) return;
   const ordered = topoOrder(graph);
@@ -168,7 +224,25 @@ function validateClient() {
     message:`Quy trình có vòng lặp quanh bước “${nodeById(cycleNode)?.label}”. Hãy bấm vào một đường nối trong vòng và xoá nó.`});
   if (templateType === 'pricing' && !graph.nodes.some(n => n.type === 'final'))
     issues.push({level:'error', message:'Thiếu bước Tổng kết. Hãy kéo bước “Tổng kết” từ cột trái vào và nối vào cuối quy trình.'});
-  const start = graph.nodes.find(n => n.type === 'cart' || n.type === 'trigger');
+  const start = graph.nodes.find(n =>
+    ['cart','trigger','webhook-trigger','schedule-trigger'].includes(n.type));
+  if (!start && templateType !== 'pricing')
+    issues.push({level:'warning',
+      message:'Quy trình chưa có bước bắt đầu. Hãy kéo một bước trong nhóm “Bắt đầu” (webhook, theo lịch, dữ liệu thay đổi) vào đầu quy trình.'});
+  for (const n of graph.nodes) {
+    const c = n.config || {};
+    if (n.type === 'http-request' && !String(c.url || '').trim())
+      issues.push({level:'error', nodeId:n.id,
+        message:`Bước “${n.label}” chưa có địa chỉ URL. Bấm vào bước này và nhập URL của API cần gọi.`});
+    if (BRANCH_TYPES.has(n.type)) {
+      const kinds = new Set(graph.edges.filter(e => e.from === n.id).map(e => e.kind));
+      const missing = [!kinds.has('true') && 'Đúng', !kinds.has('false') && 'Sai'].filter(Boolean);
+      if (missing.length)
+        issues.push({level:'warning', nodeId:n.id,
+          message:`Bước “${n.label}” chưa nối nhánh ${missing.join(' và ')}. ` +
+            `Kéo từ cổng ${missing.join('/')} ở cạnh phải của bước tới bước tiếp theo.`});
+    }
+  }
   if (start && graph.nodes.length > 1) {
     const seen = new Set([start.id]); const queue = [start.id];
     while (queue.length) for (const to of out.get(queue.shift()) || [])
@@ -178,23 +252,37 @@ function validateClient() {
         message:`Bước “${n.label}” chưa được nối vào quy trình nên chưa có tác dụng. Bấm nút ● của bước trước rồi bấm vào bước này để nối.`});
   }
   $('wfValidation').innerHTML = issues.map(i =>
-    `<div class="issue ${i.level}">${i.level === 'error' ? '⛔' : '⚠️'} ${esc(i.message)}</div>`).join('');
+    `<div class="issue ${i.level}" ${i.nodeId ? `data-issue-node="${esc(i.nodeId)}" title="Bấm để tới bước này"` : ''}>${icon(i.level === 'error' ? 'ban' : 'alert', 16)} ${esc(i.message)}</div>`).join('');
+  document.querySelectorAll('[data-issue-node]').forEach(el =>
+    el.addEventListener('click', () => selectNode(el.dataset.issueNode)));
+  const empty = $('canvasEmpty');
+  if (empty) empty.hidden = !(graph.nodes.length === 0 ||
+    (graph.nodes.length === 1 && ['trigger','webhook-trigger','schedule-trigger'].includes(graph.nodes[0].type)));
   return issues;
 }
 
 /* ───────────────────────── Palette ───────────────────────── */
+const GROUP_ORDER = ['Bắt đầu','Kiểm tra & rẽ nhánh','Xử lý dữ liệu','Hành động','Tích hợp','Tính giá','Đầu ra'];
 function renderPalette() {
   const pricing = templateType === 'pricing';
   const groups = {};
+  const filter = paletteFilter.trim().toLowerCase();
   for (const [type, def] of Object.entries(NODE_DEFS)) {
     if (pricing ? !def.pricing && type !== 'pdfOutput' : !def.generic) continue;
+    if (filter && !`${def.label} ${def.desc} ${type}`.toLowerCase().includes(filter)) continue;
     (groups[def.group] ||= []).push([type, def]);
   }
-  $('palette').innerHTML = Object.entries(groups).map(([group, items]) =>
+  const orderedGroups = Object.entries(groups)
+    .sort((a, b) => GROUP_ORDER.indexOf(a[0]) - GROUP_ORDER.indexOf(b[0]));
+  if (!orderedGroups.length) {
+    $('palette').innerHTML = '<p class="muted">Không tìm thấy bước nào khớp. Thử từ khác, ví dụ “webhook”, “coupon”, “thông báo”.</p>';
+    return;
+  }
+  $('palette').innerHTML = orderedGroups.map(([group, items]) =>
     `<div class="palette-group">${esc(group)}</div>` + items.map(([type, def]) =>
       `<button class="palette-item" draggable="true" data-add-node="${type}"
         title="${esc(def.desc)}. Kéo vào canvas hoặc bấm để thêm.">
-        <span aria-hidden="true">${def.icon}</span>
+        <span aria-hidden="true">${icon(def.icon, 19)}</span>
         <span>${esc(def.label)}<span class="desc">${esc(def.desc)}</span></span>
       </button>`).join('')
   ).join('');
@@ -217,7 +305,12 @@ function defaultConfig(type) {
     tax:{taxRatePercent:null}, risk:{reviewThreshold:null}, tier:{tierOverride:''},
     discount:{percent:15, assumedBasket:200}, createCoupon:{code:'STUDIO10', percent:10, maxDiscount:100},
     approval:{message:'Đơn cần duyệt'}, notification:{channel:'email', message:'Xin chào {name}!'},
-    generatePdf:{documentType:'invoice'}, pdfOutput:{documentType:'invoice'}
+    generatePdf:{documentType:'invoice'}, pdfOutput:{documentType:'invoice'},
+    'webhook-trigger':{secret:''},
+    'schedule-trigger':{scheduleKind:'daily', time:'09:00', everyMinutes:30, weekday:1,
+      cron:'0 9 * * *', timezone:'Asia/Bangkok'},
+    'http-request':{method:'GET', url:'https://example.com/', headers:'', body:'',
+      timeoutSeconds:15, retry:1, continueOnError:true}
   }[type] || {};
 }
 
@@ -262,19 +355,30 @@ function renderCanvas() {
   wrap.innerHTML = graph.nodes.map(n => {
     const def = NODE_DEFS[n.type] || {icon:'•'};
     const eff = effectFor(n.id);
-    return `<div class="node ${n.id === selectedNodeId ? 'selected' : ''} ${n.id === connectFrom ? 'connecting' : ''}
+    return `<div class="node ${n.id === selectedNodeId ? 'selected' : ''} ${n.id === connectState?.nodeId ? 'connecting' : ''}
       ${errorIds.has(n.id) ? 'error-node' : ''}" data-node="${n.id}" tabindex="0" role="button"
       aria-label="Bước ${esc(n.label)}" style="left:${n.x}px;top:${n.y}px">
       <div class="node-head">
-        <div><div class="node-title">${def.icon} ${esc(n.label)}</div>
+        <div><div class="node-title">${icon(def.icon)} ${esc(n.label)}</div>
         <div class="node-type">${esc(n.type)}${n.metadata?.ruleCode ? ' · ' + esc(n.metadata.ruleCode) : ''}</div></div>
-        ${LOCKED_TYPES.has(n.type) ? '<span class="lock" title="Rule hệ thống, không sửa trực tiếp">🔒 hệ thống</span>'
-          : `<button class="del" data-del-node="${n.id}" aria-label="Xoá bước ${esc(n.label)}">✕</button>`}
+        ${LOCKED_TYPES.has(n.type) ? `<span class="lock" title="Rule hệ thống, không sửa trực tiếp">${icon('lock', 12)} hệ thống</span>`
+          : `<button class="del" data-del-node="${n.id}" aria-label="Xoá bước ${esc(n.label)}">${icon('x', 15)}</button>`}
       </div>
       <div class="node-summary">${esc(sentenceFor(n))}</div>
       ${eff ? `<div class="node-effect">${esc(eff.effectText)}</div>` : ''}
-      <span class="port-in" aria-hidden="true"></span>
-      <button class="port" data-port="${n.id}" aria-label="Nối từ bước ${esc(n.label)}" title="Kéo từ đây tới bước đích để nối (hoặc bấm rồi bấm bước đích)">●</button>
+      ${TRIGGER_TYPES.has(n.type) ? '' :
+        `<button class="port-in" data-port-in="${n.id}" aria-label="Đầu vào của bước ${esc(n.label)}"
+          title="Đầu vào — thả dây vào đây, hoặc kéo ngược từ đây tới bước trước"></button>`}
+      ${NO_OUTPUT_TYPES.has(n.type) ? '' : BRANCH_TYPES.has(n.type) ?
+        `<button class="port port-true" data-port="${n.id}" data-kind="true"
+           aria-label="Nhánh Đúng của bước ${esc(n.label)}"
+           title="Nhánh Đúng — kéo tới bước chạy khi điều kiện đúng"><span class="port-label">Đúng</span></button>
+         <button class="port port-false" data-port="${n.id}" data-kind="false"
+           aria-label="Nhánh Sai của bước ${esc(n.label)}"
+           title="Nhánh Sai — kéo tới bước chạy khi điều kiện sai"><span class="port-label">Sai</span></button>` :
+        `<button class="port" data-port="${n.id}" data-kind="dependsOn"
+           aria-label="Đầu ra của bước ${esc(n.label)}"
+           title="Đầu ra — kéo tới bước tiếp theo (hoặc bấm rồi bấm bước đích)"></button>`}
     </div>`;
   }).join('');
   renderEdges();
@@ -283,9 +387,17 @@ function renderCanvas() {
 
   wrap.querySelectorAll('.node').forEach(el => {
     el.addEventListener('pointerdown', e => {
-      if (e.target.closest('.port,.del')) return;
+      if (e.target.closest('.port,.port-in,.del')) return;
       const id = el.dataset.node;
-      if (connectFrom && connectFrom !== id) { finishConnect(id); return; }
+      if (connectState && connectState.nodeId !== id) {
+        if (connectState.mode === 'out')
+          finishConnect(connectState.nodeId, id, connectState.kind);
+        else if (BRANCH_TYPES.has(nodeById(id)?.type))
+          toast('Bước này có hai cổng Đúng/Sai — hãy bấm đúng cổng ở cạnh phải của nó.');
+        else
+          finishConnect(id, connectState.nodeId, 'dependsOn');
+        return;
+      }
       selectNode(id, true);
       startNodeDrag(e, el, id);
     });
@@ -299,69 +411,126 @@ function renderCanvas() {
   wrap.querySelectorAll('[data-port]').forEach(b =>
     b.addEventListener('pointerdown', e => {
       e.stopPropagation(); e.preventDefault();
-      startConnectDrag(e, b.dataset.port);
+      if (connectState?.mode === 'in' && connectState.nodeId !== b.dataset.port) {
+        finishConnect(b.dataset.port, connectState.nodeId, b.dataset.kind);
+        return;
+      }
+      startConnectDrag(e, {mode: 'out', nodeId: b.dataset.port, kind: b.dataset.kind});
+    }));
+  wrap.querySelectorAll('[data-port-in]').forEach(b =>
+    b.addEventListener('pointerdown', e => {
+      e.stopPropagation(); e.preventDefault();
+      if (connectState?.mode === 'out' && connectState.nodeId !== b.dataset.portIn) {
+        finishConnect(connectState.nodeId, b.dataset.portIn, connectState.kind);
+        return;
+      }
+      startConnectDrag(e, {mode: 'in', nodeId: b.dataset.portIn, kind: 'dependsOn'});
     }));
 }
 
-function nodeCenterRight(n) { return [n.x + 190, n.y + 45]; }
-function nodeCenterLeft(n) { return [n.x, n.y + 45]; }
+function nodeHeight(n) {
+  return document.querySelector(`.node[data-node="${n.id}"]`)?.offsetHeight || 90;
+}
+function outAnchor(n, kind) {
+  const h = nodeHeight(n);
+  const frac = kind === 'true' ? 0.32 : kind === 'false' ? 0.68 : 0.5;
+  return [n.x + 190, n.y + h * frac];
+}
+function inAnchor(n) { return [n.x, n.y + nodeHeight(n) / 2]; }
 function renderEdges() {
   const svg = $('edges');
   svg.innerHTML = graph.edges.map((e, i) => {
     const a = nodeById(e.from), b = nodeById(e.to);
     if (!a || !b) return '';
-    const [x1, y1] = nodeCenterRight(a), [x2, y2] = nodeCenterLeft(b);
+    const [x1, y1] = outAnchor(a, e.kind), [x2, y2] = inAnchor(b);
     const mid = Math.max(50, Math.abs(x2 - x1) / 2);
     const color = e.kind === 'true' ? '#137333' : e.kind === 'false' ? '#b3261e' : '#7d9999';
     const label = e.kind === 'true' ? 'Đúng' : e.kind === 'false' ? 'Sai' : '';
     return `<path d="M ${x1} ${y1} C ${x1 + mid} ${y1}, ${x2 - mid} ${y2}, ${x2} ${y2}"
       fill="none" stroke="${i === selectedEdgeIdx ? '#0c6b6b' : color}" stroke-width="${i === selectedEdgeIdx ? 4 : 2.5}"
       data-edge="${i}"><title>Đường nối ${esc(a.label)} → ${esc(b.label)}${label ? ' (' + label + ')' : ''}</title></path>
-      ${label ? `<text class="edge-label" data-edge-label="${i}" x="${(x1 + x2) / 2}" y="${(y1 + y2) / 2 - 6}" text-anchor="middle">${label}</text>` : ''}`;
+      ${label ? `<text class="edge-label edge-label-${e.kind}" data-edge-label="${i}" x="${(x1 + x2) / 2}" y="${(y1 + y2) / 2 - 6}" text-anchor="middle">${label}</text>` : ''}`;
   }).join('');
   svg.querySelectorAll('[data-edge]').forEach(p =>
     p.addEventListener('click', () => selectEdge(Number(p.dataset.edge))));
 }
 
-function finishConnect(targetId) {
-  snapshot();
-  const from = nodeById(connectFrom);
-  let kind = 'dependsOn';
-  if (from && (from.type === 'condition' || from.type === 'segment')) {
-    kind = graph.edges.some(e => e.from === from.id && e.kind === 'true') ? 'false' : 'true';
+function finishConnect(fromId, toId, kind = 'dependsOn') {
+  const from = nodeById(fromId), to = nodeById(toId);
+  connectState = null;
+  if (!from || !to) { renderCanvas(); return; }
+  if (fromId === toId) {
+    renderCanvas();
+    toast('Không nối được: một bước không thể tự nối vào chính nó.');
+    return;
   }
-  if (!graph.edges.some(e => e.from === connectFrom && e.to === targetId))
-    graph.edges.push({from: connectFrom, to: targetId, kind});
-  connectFrom = null;
+  if (TRIGGER_TYPES.has(to.type)) {
+    renderCanvas();
+    toast(`Không nối được: “${to.label}” là bước bắt đầu nên không có đầu vào.`);
+    return;
+  }
+  if (NO_OUTPUT_TYPES.has(from.type)) {
+    renderCanvas();
+    toast(`Không nối được: “${from.label}” là bước cuối nên không có đầu ra.`);
+    return;
+  }
+  if (graph.edges.some(e => e.from === fromId && e.to === toId && e.kind === kind)) {
+    renderCanvas();
+    toast('Hai bước này đã nối rồi.');
+    return;
+  }
+  snapshot();
+  graph.edges.push({from: fromId, to: toId, kind});
   refreshWorkflow();
-  toast(kind === 'true' ? 'Đã nối nhánh Đúng.' : kind === 'false' ? 'Đã nối nhánh Sai.' : 'Đã nối hai bước.');
+  toast(kind === 'true' ? 'Đã nối nhánh Đúng.'
+    : kind === 'false' ? 'Đã nối nhánh Sai.' : 'Đã nối hai bước.');
 }
 
-function startConnectDrag(e, fromId) {
-  const from = nodeById(fromId);
-  if (!from) return;
-  connectFrom = fromId;
+function startConnectDrag(e, state) {
+  const anchorNode = nodeById(state.nodeId);
+  if (!anchorNode) return;
+  connectState = state;
   document.querySelectorAll('.node').forEach(n => {
-    n.classList.toggle('connecting', n.dataset.node === fromId);
-    n.classList.toggle('connect-target', n.dataset.node !== fromId);
+    n.classList.toggle('connecting', n.dataset.node === state.nodeId);
+    n.classList.toggle('connect-target', n.dataset.node !== state.nodeId);
   });
   const svg = $('edges');
   const NS = 'http://www.w3.org/2000/svg';
   const temp = document.createElementNS(NS, 'path');
-  temp.setAttribute('class', 'temp-edge');
+  temp.setAttribute('class', 'temp-edge' +
+    (state.kind === 'true' ? ' temp-true' : state.kind === 'false' ? ' temp-false' : ''));
   svg.appendChild(temp);
   const startX = e.clientX, startY = e.clientY;
   let moved = false, raf = 0, last = e;
+  const hoverAt = ev => {
+    const el = document.elementFromPoint(ev.clientX, ev.clientY);
+    return {
+      nodeEl: el?.closest?.('.node') || null,
+      portEl: el?.closest?.('[data-port],[data-port-in]') || null
+    };
+  };
   const draw = () => {
     raf = 0;
     const rect = $('canvas').getBoundingClientRect();
     const tx = (last.clientX - rect.left) / zoom, ty = (last.clientY - rect.top) / zoom;
-    const [x1, y1] = nodeCenterRight(from);
-    const mid = Math.max(50, Math.abs(tx - x1) / 2);
-    temp.setAttribute('d', `M ${x1} ${y1} C ${x1 + mid} ${y1}, ${tx - mid} ${ty}, ${tx} ${ty}`);
-    document.querySelectorAll('.node.connect-target').forEach(n => n.classList.remove('drop-hover'));
-    const hover = document.elementFromPoint(last.clientX, last.clientY)?.closest?.('.node');
-    if (hover && hover.dataset.node !== fromId) hover.classList.add('drop-hover');
+    // Always draw in flow direction: source output -> target input.
+    const [x1, y1] = state.mode === 'out' ? outAnchor(anchorNode, state.kind) : [tx, ty];
+    const [x2, y2] = state.mode === 'out' ? [tx, ty] : inAnchor(anchorNode);
+    const mid = Math.max(50, Math.abs(x2 - x1) / 2);
+    temp.setAttribute('d', `M ${x1} ${y1} C ${x1 + mid} ${y1}, ${x2 - mid} ${y2}, ${x2} ${y2}`);
+    document.querySelectorAll('.node.drop-hover,.node.drop-invalid')
+      .forEach(n => n.classList.remove('drop-hover', 'drop-invalid'));
+    document.querySelectorAll('.port-hover').forEach(p => p.classList.remove('port-hover'));
+    const {nodeEl, portEl} = hoverAt(last);
+    if (portEl && portEl.closest('.node')?.dataset.node !== state.nodeId)
+      portEl.classList.add('port-hover');
+    if (nodeEl && nodeEl.dataset.node !== state.nodeId) {
+      const target = nodeById(nodeEl.dataset.node);
+      const invalid = state.mode === 'out'
+        ? TRIGGER_TYPES.has(target?.type)
+        : NO_OUTPUT_TYPES.has(target?.type);
+      nodeEl.classList.add(invalid ? 'drop-invalid' : 'drop-hover');
+    }
   };
   const move = ev => {
     last = ev;
@@ -373,20 +542,46 @@ function startConnectDrag(e, fromId) {
     document.removeEventListener('pointerup', up);
     if (raf) cancelAnimationFrame(raf);
     temp.remove();
-    document.querySelectorAll('.node').forEach(n => n.classList.remove('connect-target', 'drop-hover'));
+    document.querySelectorAll('.node')
+      .forEach(n => n.classList.remove('connect-target', 'drop-hover', 'drop-invalid'));
+    document.querySelectorAll('.port-hover').forEach(p => p.classList.remove('port-hover'));
   };
   const up = ev => {
     cleanup();
-    if (!moved) { toast('Đang nối: hãy bấm vào bước đích.'); return; }
-    const target = document.elementFromPoint(ev.clientX, ev.clientY)?.closest?.('.node');
-    if (target && target.dataset.node !== fromId) finishConnect(target.dataset.node);
-    else { connectFrom = null; renderCanvas(); toast('Chưa nối được: hãy thả chuột ngay trên bước đích.'); }
+    if (!moved) {
+      toast(state.mode === 'out'
+        ? (state.kind === 'true' ? 'Đang nối nhánh Đúng: hãy bấm vào bước đích.'
+          : state.kind === 'false' ? 'Đang nối nhánh Sai: hãy bấm vào bước đích.'
+          : 'Đang nối: hãy bấm vào bước đích (hoặc cổng đầu vào của nó).')
+        : 'Đang tìm bước trước: hãy bấm vào bước sẽ chạy trước bước này.');
+      return;
+    }
+    const {nodeEl, portEl} = hoverAt(ev);
+    if (!nodeEl) {
+      connectState = null; renderCanvas();
+      toast(state.mode === 'out'
+        ? 'Chưa nối được: hãy thả chuột ngay trên bước đích hoặc cổng đầu vào của nó.'
+        : 'Chưa nối được: hãy thả chuột ngay trên bước trước hoặc cổng đầu ra của nó.');
+      return;
+    }
+    const otherId = nodeEl.dataset.node;
+    if (state.mode === 'out') {
+      finishConnect(state.nodeId, otherId, state.kind);
+    } else if (portEl?.dataset.port && portEl.dataset.port === otherId) {
+      finishConnect(otherId, state.nodeId, portEl.dataset.kind);
+    } else if (BRANCH_TYPES.has(nodeById(otherId)?.type)) {
+      connectState = null; renderCanvas();
+      toast('Bước này có hai cổng Đúng/Sai — hãy thả dây vào đúng cổng ở cạnh phải của nó.');
+    } else {
+      finishConnect(otherId, state.nodeId, 'dependsOn');
+    }
   };
   document.addEventListener('pointermove', move, {passive: true});
   document.addEventListener('pointerup', up);
 }
-function edgePathD(a, b) {
-  const [x1, y1] = nodeCenterRight(a), [x2, y2] = nodeCenterLeft(b);
+function edgePathD(e) {
+  const a = nodeById(e.from), b = nodeById(e.to);
+  const [x1, y1] = outAnchor(a, e.kind), [x2, y2] = inAnchor(b);
   const mid = Math.max(50, Math.abs(x2 - x1) / 2);
   return `M ${x1} ${y1} C ${x1 + mid} ${y1}, ${x2 - mid} ${y2}, ${x2} ${y2}`;
 }
@@ -397,10 +592,10 @@ function updateConnectedEdges(id) {
     const a = nodeById(e.from), b = nodeById(e.to);
     if (!a || !b) return;
     const path = svg.querySelector(`[data-edge="${i}"]`);
-    if (path) path.setAttribute('d', edgePathD(a, b));
+    if (path) path.setAttribute('d', edgePathD(e));
     const label = svg.querySelector(`[data-edge-label="${i}"]`);
     if (label) {
-      const [x1, y1] = nodeCenterRight(a), [x2, y2] = nodeCenterLeft(b);
+      const [x1, y1] = outAnchor(a, e.kind), [x2, y2] = inAnchor(b);
       label.setAttribute('x', (x1 + x2) / 2);
       label.setAttribute('y', (y1 + y2) / 2 - 6);
     }
@@ -419,7 +614,7 @@ function startNodeDrag(e, el, id) {
       snapshot(); moved = true; el.classList.add('dragging');
     }
     if (!moved) return;
-    node.x = Math.max(0, origX + dx); node.y = Math.max(0, origY + dy);
+    node.x = Math.max(16, origX + dx); node.y = Math.max(0, origY + dy);
     el.style.transform = `translate3d(${node.x - origX}px,${node.y - origY}px,0)`;
     updateConnectedEdges(id);
   };
@@ -449,7 +644,7 @@ function renderWizard() {
     `<div class="toolbar-group" style="justify-content:center;margin-bottom:12px">
        <label class="inline">Thêm bước
          <select id="wizardAddType">${paletteTypes.map(([t, d]) =>
-           `<option value="${t}">${d.icon} ${esc(d.label)}</option>`).join('')}</select></label>
+           `<option value="${t}">${esc(d.label)}</option>`).join('')}</select></label>
        <span class="muted">Kéo để đổi thứ tự · bấm ＋ để chèn bước</span>
      </div>` +
     ordered.map((n, i) => `
@@ -458,11 +653,11 @@ function renderWizard() {
       <div class="wizard-step ${n.id === selectedNodeId ? 'selected' : ''}" draggable="true"
         data-wizard-node="${n.id}" tabindex="0" role="button" aria-label="Bước ${i + 1}: ${esc(n.label)}">
         <div class="wizard-num">${i + 1}</div>
-        <div style="flex:1"><strong>${(NODE_DEFS[n.type] || {}).icon || '•'} ${esc(n.label)}</strong>
+        <div style="flex:1"><strong>${icon((NODE_DEFS[n.type] || {}).icon || 'file')} ${esc(n.label)}</strong>
           <div>${esc(sentenceFor(n))}</div>
           ${effectFor(n.id) ? `<div class="muted">${esc(effectFor(n.id).effectText)}</div>` : ''}</div>
-        ${LOCKED_TYPES.has(n.type) ? '<span class="lock">🔒 hệ thống</span>'
-          : `<button class="del" data-del-node="${n.id}" aria-label="Xoá bước">✕</button>`}
+        ${LOCKED_TYPES.has(n.type) ? `<span class="lock">${icon('lock', 12)} hệ thống</span>`
+          : `<button class="del" data-del-node="${n.id}" aria-label="Xoá bước">${icon('x', 15)}</button>`}
       </div>`).join('') +
     `<div class="wizard-arrow">↓</div>
      <button class="wizard-add" data-insert-after="${ordered[ordered.length - 1]?.id || ''}" aria-label="Thêm bước cuối">＋</button>`;
@@ -516,12 +711,31 @@ function entityFields(entity) {
   const schema = schemas.find(s => s.entity === entity);
   return schema ? schema.fields : [];
 }
+const COMMON_FACTS = [
+  {name:'name',label:'Tên'},{name:'email',label:'Email'},{name:'total',label:'Tổng tiền'},
+  {name:'amount',label:'Số tiền'},{name:'status',label:'Trạng thái'},{name:'tier',label:'Hạng khách'},
+  {name:'price',label:'Giá'},{name:'httpStatus',label:'Mã HTTP trả về'},
+  {name:'scheduledAt',label:'Thời điểm chạy lịch'}];
+function availableFacts() {
+  const names = new Map(COMMON_FACTS.map(f => [f.name, f.label]));
+  for (const f of sampleFacts) if (f.key.trim()) names.set(f.key.trim(), f.key.trim());
+  return [...names.entries()].map(([name, label]) => ({name, label}));
+}
+function factChips(targetConfigKey, format) {
+  return `<div class="fact-chips"><span class="muted">Chèn dữ liệu:</span>` +
+    availableFacts().map(f =>
+      `<button type="button" class="var-chip" data-insert-fact="${esc(f.name)}"
+        data-insert-target="${targetConfigKey}" data-insert-format="${format}"
+        title="Bấm để chèn ${esc(f.name)}">${esc(f.label)}</button>`).join('') + '</div>';
+}
 function fieldOptions(selected) {
   const trigger = graph.nodes.find(n => n.type === 'trigger');
   const entity = trigger?.config?.entity || 'products';
   const fields = templateType === 'campaign' ? entityFields('customers')
-    : templateType === 'crud' || templateType === 'blank' ? entityFields(entity)
-    : [{name:'tier',label:'Hạng khách'},{name:'subtotal',label:'Tạm tính'},{name:'region',label:'Khu vực'}];
+    : templateType === 'crud' ? entityFields(entity)
+    : templateType === 'pricing'
+      ? [{name:'tier',label:'Hạng khách'},{name:'subtotal',label:'Tạm tính'},{name:'region',label:'Khu vực'}]
+      : [...availableFacts()];
   const names = new Set(fields.map(f => f.name));
   if (selected && !names.has(selected)) fields.push({name:selected, label:selected});
   return fields.map(f => `<option value="${esc(f.name)}" ${f.name === selected ? 'selected' : ''}>${esc(f.label)} (${esc(f.name)})</option>`).join('');
@@ -546,10 +760,10 @@ function renderConfig() {
     return;
   }
   const c = node.config || {};
-  $('configTitle').textContent = `${(NODE_DEFS[node.type] || {}).icon || ''} ${node.label}`;
+  $('configTitle').innerHTML = `${icon((NODE_DEFS[node.type] || {}).icon || 'file', 19)} ${esc(node.label)}`;
   let html = fieldHtml('Tên bước', `<input id="cfgLabel" value="${esc(node.label)}"/>`);
   if (LOCKED_TYPES.has(node.type)) {
-    html += `<p class="muted">🔒 Đây là rule hệ thống chạy thật trong engine
+    html += `<p class="muted">${icon('lock', 14)} Đây là rule hệ thống chạy thật trong engine
       (${esc(node.metadata?.ruleCode || node.type)}). Bạn có thể di chuyển/nối lại,
       nhưng không sửa logic trực tiếp để tránh phá vỡ tính giá.</p>`;
   }
@@ -577,8 +791,8 @@ function renderConfig() {
       break;
     case 'setField':
       html += fieldHtml('Trường cần đặt', `<select data-config="field">${fieldOptions(c.field)}</select>`);
-      html += fieldHtml('Công thức', textInput('formula', c.formula),
-        'Ví dụ: price * 1.05, totalSpent + 100, hoặc chữ trong dấu nháy đơn.');
+      html += fieldHtml('Công thức', textInput('formula', c.formula) + factChips('formula', 'plain'),
+        'Bấm tên dữ liệu để chèn vào công thức. Ví dụ: price * 1.05, totalSpent + 100, hoặc chữ trong dấu nháy đơn.');
       break;
     case 'decisionTable':
       html += fieldHtml('Bảng quyết định', selectInput('tableId', c.tableId || 'discount-pricing',
@@ -628,15 +842,63 @@ function renderConfig() {
       html += fieldHtml('Kênh', selectInput('channel', c.channel || 'email',
         [['email','Email'],['sms','SMS'],['zalo','Zalo']]));
       html += fieldHtml('Nội dung', `<textarea data-config="message" rows="3">${esc(c.message || '')}</textarea>`,
-        'Chèn dữ liệu bằng {name}, {email}, {price}… Demo ghi vào hộp thư đi, không gửi thật.');
+        'Bấm chip bên dưới để chèn dữ liệu. Demo ghi vào hộp thư đi, không gửi thật.');
+      html += factChips('message', 'brace1');
       break;
     case 'generatePdf': case 'pdfOutput':
       html += fieldHtml('Loại PDF', selectInput('documentType', c.documentType || 'invoice',
         [['invoice','Hoá đơn'],['quotation','Báo giá'],['decision-report','Báo cáo quyết định giá']]));
       break;
+    case 'webhook-trigger':
+      html += `<p class="muted">Hệ thống khác gửi dữ liệu (JSON) tới địa chỉ riêng của workflow này.
+        Các trường trong JSON thành dữ liệu để các bước sau dùng (ví dụ <b>total</b>, <b>name</b>).
+        Bấm <b>Xuất bản</b> để nhận địa chỉ webhook kèm nút sao chép và gửi thử.</p>`;
+      html += fieldHtml('Khoá bí mật (tuỳ chọn)', textInput('secret', c.secret),
+        'Nếu đặt, bên gửi phải kèm header X-Webhook-Secret đúng khoá này.');
+      if (lastSavedWorkflow?.webhookPath)
+        html += `<p class="muted">Địa chỉ hiện tại:<br/><code>${esc(location.origin + lastSavedWorkflow.webhookPath)}</code></p>`;
+      break;
+    case 'schedule-trigger':
+      html += fieldHtml('Chạy khi nào?', selectInput('scheduleKind', c.scheduleKind || 'daily',
+        [['everyMinutes','Mỗi X phút'],['hourly','Mỗi giờ'],['daily','Hằng ngày'],['weekly','Hằng tuần']]));
+      if (c.scheduleKind === 'everyMinutes')
+        html += fieldHtml('Mỗi bao nhiêu phút?', textInput('everyMinutes', c.everyMinutes ?? 30, 'number', '1'));
+      if (c.scheduleKind === 'weekly')
+        html += fieldHtml('Vào thứ mấy?', selectInput('weekday', c.weekday ?? 1,
+          WEEKDAYS_VI.map((label, i) => [String(i), label])));
+      if (c.scheduleKind !== 'everyMinutes')
+        html += fieldHtml('Lúc mấy giờ? (giờ Việt Nam)', `<input data-config="time" type="time" value="${esc(c.time || '09:00')}"/>`);
+      html += `<p class="muted">${icon('clock', 14)} Lần chạy tới dự kiến: <b>${esc(nextRunPreview(c))}</b> (giờ Việt Nam).
+        Bấm <b>Xuất bản</b> để kích hoạt lịch. Lưu ý: bản demo miễn phí chỉ chạy lịch khi máy chủ đang thức —
+        muốn chạy đều 24/7 cần gói máy chủ trả phí hoặc dịch vụ ping bên ngoài.</p>`;
+      break;
+    case 'http-request':
+      html += fieldHtml('Cách gọi', selectInput('method', c.method || 'GET',
+        [['GET','GET — lấy dữ liệu'],['POST','POST — gửi dữ liệu'],['PUT','PUT — cập nhật'],['DELETE','DELETE — xoá']]));
+      html += fieldHtml('Địa chỉ API (URL)', textInput('url', c.url),
+        'Địa chỉ công khai http/https. Bấm chip bên dưới để chèn dữ liệu, không cần gõ cú pháp.');
+      html += factChips('url', 'brace2');
+      html += fieldHtml('Header (mỗi dòng một cái)', `<textarea data-config="headers" rows="2" placeholder="Authorization: Bearer …">${esc(c.headers || '')}</textarea>`,
+        'Khoá bí mật nên để trong biến môi trường máy chủ rồi chèn bằng chip env bên dưới — không lưu khoá thật vào workflow.');
+      html += `<div class="fact-chips"><button type="button" class="var-chip"
+        data-insert-fact="env:API_KEY" data-insert-target="headers" data-insert-format="brace2"
+        title="Chèn tham chiếu biến môi trường">${icon('key', 14)} Chèn khoá từ biến môi trường</button></div>`;
+      if ((c.method || 'GET') === 'POST' || c.method === 'PUT') {
+        html += fieldHtml('Nội dung gửi đi (JSON)', `<textarea data-config="body" rows="4" placeholder='{"text":"Đơn mới"}'>${esc(c.body || '')}</textarea>`,
+          'Bấm chip để chèn dữ liệu vào nội dung.');
+        html += factChips('body', 'brace2');
+      }
+      html += fieldHtml('Chờ tối đa (giây)', textInput('timeoutSeconds', c.timeoutSeconds ?? 15, 'number', '1'));
+      html += fieldHtml('Thử lại khi lỗi (lần)', textInput('retry', c.retry ?? 1, 'number', '1'),
+        'Tối đa 3 lần, chỉ thử lại khi lỗi mạng hoặc máy chủ bên kia trả lỗi 5xx.');
+      html += `<label class="inline" style="margin:8px 0"><input data-config="continueOnError" type="checkbox"
+        ${c.continueOnError ? 'checked' : ''}/> Tiếp tục chạy các bước sau nếu gọi API lỗi</label>
+        <p class="muted">Kết quả gọi API nằm ở dữ liệu <b>httpStatus</b> (mã trả về) và <b>httpBody</b> (nội dung) cho bước sau dùng.
+        Địa chỉ nội bộ (localhost, mạng riêng) bị chặn để bảo vệ hệ thống.</p>`;
+      break;
   }
   if (!LOCKED_TYPES.has(node.type))
-    html += `<button class="btn secondary" id="cfgDelete">🗑 Xoá bước này</button>`;
+    html += `<button class="btn secondary" id="cfgDelete">${icon('trash', 15)} Xoá bước này</button>`;
   $('configBody').innerHTML = html;
 
   const rerenderSoon = debounce(() => { renderCanvas(); renderWizard(); renderSentence(); }, 120);
@@ -648,13 +910,29 @@ function renderConfig() {
     el.addEventListener('input', () => {
       node.config ||= {};
       const raw = el.value;
-      node.config[el.dataset.config] =
-        el.type === 'number' ? (raw === '' ? null : Number(raw)) : raw;
+      node.config[el.dataset.config] = el.type === 'checkbox' ? el.checked
+        : el.type === 'number' ? (raw === '' ? null : Number(raw)) : raw;
+      if (node.type === 'schedule-trigger') {
+        node.config.cron = cronFromChoices(node.config);
+        node.config.timezone = 'Asia/Bangkok';
+      }
       rerenderSoon();
       scheduleSimulate();
     });
     el.addEventListener('change', () => { renderConfig(); });
   });
+  $('configBody').querySelectorAll('[data-insert-fact]').forEach(chip =>
+    chip.addEventListener('click', () => {
+      const target = $('configBody').querySelector(`[data-config="${chip.dataset.insertTarget}"]`);
+      if (!target) return;
+      const text = chip.dataset.insertFormat === 'plain' ? chip.dataset.insertFact
+        : chip.dataset.insertFormat === 'brace1'
+        ? `{${chip.dataset.insertFact}}` : `{{${chip.dataset.insertFact}}}`;
+      const start = target.selectionStart ?? target.value.length;
+      target.value = target.value.slice(0, start) + text + target.value.slice(target.selectionEnd ?? start);
+      target.dispatchEvent(new Event('input', {bubbles: true}));
+      target.focus();
+    }));
   $('cfgDelete')?.addEventListener('click', () => deleteNode(node.id));
 }
 
@@ -671,7 +949,7 @@ function renderEdgeConfig() {
          <option value="false" ${edge.kind === 'false' ? 'selected' : ''}>Nhánh Sai</option>
        </select>
        <div class="hint">Nhánh Đúng/Sai dùng sau bước Điều kiện.</div></div>
-     <button class="btn secondary" id="edgeDelete">🗑 Xoá đường nối</button>`;
+     <button class="btn secondary" id="edgeDelete">${icon('trash', 15)} Xoá đường nối</button>`;
   $('edgeKind').addEventListener('change', e => {
     snapshot(); edge.kind = e.target.value; refreshWorkflow();
   });
@@ -721,8 +999,8 @@ function renderPricingSim() {
     ${fieldHtml('Khu vực giao', selectInput('__region', cart.region,
       [['VN-HCM','TP.HCM'],['VN-HN','Hà Nội'],['VN-OTHER','Tỉnh khác'],['INTL','Quốc tế']]))}
     <div class="toolbar-group">
-      <button class="btn primary" id="simRun">▶ Chạy thử</button>
-      <button class="btn secondary" id="simPdf">⬇ Tải PDF kết quả</button>
+      <button class="btn primary" id="simRun">${icon('play', 15)} Chạy thử</button>
+      <button class="btn secondary" id="simPdf">${icon('download', 15)} Tải PDF kết quả</button>
     </div>
     <div id="simResult">${r ? pricingResultHtml(r, b) : '<p class="muted">Đang tính…</p>'}</div>`;
   $('simBody').querySelectorAll('[data-cart]').forEach(el =>
@@ -744,7 +1022,7 @@ function renderPricingSim() {
 }
 
 function pricingResultHtml(r, b) {
-  const decisionLabel = {approve:'✅ Duyệt tự động', review:'⚠️ Cần duyệt tay', reject:'⛔ Từ chối'}[r.decision] || r.decision;
+  const decisionLabel = {approve:'Duyệt tự động', review:'Cần duyệt tay', reject:'Từ chối'}[r.decision] || r.decision;
   const max = Math.max(r.subtotal, 1);
   const bar = (label, value, cls) => `<div class="wf-row"><span>${label}</span>
     <div class="wf-bar"><div class="wf-fill ${cls || ''}" style="width:${Math.min(100, Math.abs(value) / max * 100)}%"></div></div>
@@ -776,7 +1054,7 @@ async function runPricingSim(animate) {
   } catch (e) {
     if (e.data?.errors) {
       $('wfValidation').innerHTML = e.data.errors.map(i =>
-        `<div class="issue error">⛔ ${esc(i.message)}</div>`).join('');
+        `<div class="issue error">${icon('ban', 15)} ${esc(i.message)}</div>`).join('');
     } else toast('Không chạy thử được: ' + e.message);
   }
 }
@@ -807,7 +1085,62 @@ async function downloadSimPdf() {
 function triggerConfig() {
   return graph.nodes.find(n => n.type === 'trigger')?.config || {};
 }
+function factsFromRows() {
+  const record = {};
+  for (const row of sampleFacts) {
+    const key = row.key.trim();
+    if (!key) continue;
+    const raw = String(row.value ?? '').trim();
+    record[key] = raw !== '' && !Number.isNaN(Number(raw)) ? Number(raw)
+      : raw === 'true' ? true : raw === 'false' ? false : row.value;
+  }
+  return record;
+}
+function factsFormHtml() {
+  return `<p class="muted">Dữ liệu mẫu để chạy thử — mỗi dòng một thông tin (tên + giá trị),
+    không cần viết JSON. Đây cũng là dữ liệu webhook/schedule sẽ nhận khi chạy thật.</p>
+    ${sampleFacts.map((row, i) => `<div class="fact-row">
+      <input data-fact-key="${i}" value="${esc(row.key)}" placeholder="Tên (vd total)" aria-label="Tên dữ liệu"/>
+      <input data-fact-value="${i}" value="${esc(row.value)}" placeholder="Giá trị (vd 250)" aria-label="Giá trị"/>
+      <button class="btn secondary small" data-fact-del="${i}" aria-label="Xoá dòng">${icon('x', 15)}</button>
+    </div>`).join('')}
+    <button class="btn secondary small" id="factAdd">＋ Thêm dòng dữ liệu</button>`;
+}
+function wireFactsForm() {
+  $('simBody').querySelectorAll('[data-fact-key]').forEach(el =>
+    el.addEventListener('input', () => { sampleFacts[Number(el.dataset.factKey)].key = el.value; }));
+  $('simBody').querySelectorAll('[data-fact-value]').forEach(el =>
+    el.addEventListener('input', () => { sampleFacts[Number(el.dataset.factValue)].value = el.value; }));
+  $('simBody').querySelectorAll('[data-fact-del]').forEach(el =>
+    el.addEventListener('click', () => {
+      sampleFacts.splice(Number(el.dataset.factDel), 1);
+      renderSimPanel();
+    }));
+  $('factAdd')?.addEventListener('click', () => {
+    sampleFacts.push({key:'', value:''});
+    renderSimPanel();
+  });
+}
+async function runManualReal() {
+  if (!confirm('Chạy thật ngay với dữ liệu mẫu? Các bước hành động (gọi API, tạo coupon, thông báo) sẽ thực thi thật và được ghi vào Lịch sử chạy.')) return;
+  try {
+    const result = await api('/api/studio/runs/manual', {method:'POST', body: JSON.stringify({
+      tenantId:'default', name: $('wfName').value.trim() || 'Quy trình của tôi',
+      workflowId: lastSavedWorkflow?.id ?? null, graph, record: factsFromRows()})});
+    genericResult = {rejected: result.rejected, rejectMessage: result.rejectMessage,
+      record: result.record, trace: result.trace};
+    const el = $('genericResult');
+    if (el) el.innerHTML = genericResultHtml();
+    toast(result.status === 'success' ? 'Chạy thật xong. Xem chi tiết ở Lịch sử chạy.'
+      : result.status === 'partial' ? 'Chạy xong nhưng có bước lỗi — xem Lịch sử chạy.'
+      : 'Chạy thật bị lỗi/chặn — xem Lịch sử chạy để biết bước nào.');
+    await animateNodes((result.trace || []).filter(t => t.status !== 'skipped').map(t => t.nodeId));
+    switchTab('runs');
+    await loadRuns(result.runId);
+  } catch (e) { toast('Không chạy thật được: ' + e.message); }
+}
 function renderGenericSim() {
+  if (templateType !== 'crud') return renderAutomationSim();
   $('simTitle').textContent = 'Chạy thử quy tắc';
   const t = triggerConfig();
   const entity = t.entity || 'products';
@@ -827,7 +1160,7 @@ function renderGenericSim() {
           ? `<select data-sample="${f.name}"><option value="true">Bật</option><option value="false">Tắt</option></select>`
           : `<input data-sample="${f.name}" type="${f.type === 'number' ? 'number' : 'text'}" value="${esc(sample[f.name] ?? '')}"/>`
     )).join('')}
-    <button class="btn primary" id="genericRun">▶ Chạy thử quy tắc</button>
+    <button class="btn primary" id="genericRun">${icon('play', 15)} Chạy thử quy tắc</button>
     <div id="genericResult">${genericResult ? genericResultHtml() : ''}</div>`;
   $('genericRun').addEventListener('click', async () => {
     const record = {};
@@ -843,13 +1176,38 @@ function renderGenericSim() {
     } catch (e) { toast('Không chạy thử được: ' + e.message); }
   });
 }
+function renderAutomationSim() {
+  $('simTitle').textContent = 'Chạy thử & chạy thật';
+  $('simBody').innerHTML = `
+    ${factsFormHtml()}
+    <div class="toolbar-group" style="margin-top:12px">
+      <button class="btn primary" id="genericRun">${icon('play', 15)} Chạy thử (khô)</button>
+      <button class="btn" id="manualRunBtn">${icon('send', 15)} Chạy thật ngay</button>
+    </div>
+    <p class="muted">Chạy thử không gọi API thật và không lưu gì. Chạy thật thực thi mọi bước
+      và ghi lại ở tab <b>Lịch sử chạy</b>.</p>
+    <div id="genericResult">${genericResult ? genericResultHtml() : ''}</div>`;
+  wireFactsForm();
+  $('genericRun').addEventListener('click', async () => {
+    try {
+      genericResult = await api('/api/studio/workflows/simulate-generic', {method:'POST',
+        body: JSON.stringify({graph, tenantId:'default', entity:'automation',
+          operation:'Simulate', record: factsFromRows()})});
+      $('genericResult').innerHTML = genericResultHtml();
+      await animateNodes(genericResult.trace.filter(t => t.status !== 'skipped').map(t => t.nodeId));
+    } catch (e) { toast('Không chạy thử được: ' + e.message); }
+  });
+  $('manualRunBtn').addEventListener('click', runManualReal);
+}
 function genericResultHtml() {
   const r = genericResult;
   return `${r.rejected
-      ? `<div class="issue error" style="background:#fde8e8;border-radius:10px;padding:11px">⛔ <strong>Bị chặn:</strong> ${esc(r.rejectMessage)}</div>`
-      : `<div class="issue" style="background:#e9f7ee;border-radius:10px;padding:11px">✅ <strong>Được lưu.</strong> Dữ liệu sau quy tắc: ${esc(JSON.stringify(r.record))}</div>`}
+      ? `<div class="issue error" style="background:#fde8e8;border-radius:10px;padding:11px">${icon('ban', 15)} <strong>Bị chặn:</strong> ${esc(r.rejectMessage)}</div>`
+      : `<div class="issue" style="background:#e9f7ee;border-radius:10px;padding:11px">${icon('checkCircle', 15)} <strong>Được lưu.</strong> Dữ liệu sau quy tắc: ${esc(JSON.stringify(r.record))}</div>`}
     <ul class="trace">${r.trace.map(t =>
-      `<li class="${t.isSuccess ? 'ok' : 'bad'}"><strong>${esc(t.label)}:</strong> ${esc(t.effectText)}</li>`).join('')}</ul>`;
+      `<li class="${t.status === 'skipped' ? 'skipped' : t.status === 'error' || !t.isSuccess ? 'bad' : 'ok'}">
+        <strong>${icon(t.status === 'skipped' ? 'skip' : t.status === 'error' ? 'ban' : 'checkCircle', 15)} ${esc(t.label)}:</strong>
+        ${esc(t.effectText)}${t.durationMs ? ` <span class="muted">(${Math.round(t.durationMs)} ms)</span>` : ''}</li>`).join('')}</ul>`;
 }
 
 function renderCampaignSim() {
@@ -859,8 +1217,8 @@ function renderCampaignSim() {
     <p class="muted">Chạy thử sẽ đếm khách khớp nhóm, ước tính chi phí và xem trước coupon.
     Chạy thật sẽ tạo coupon và ghi thông báo vào <b>Hộp thư đi</b> (demo không gửi email thật).</p>
     <div class="toolbar-group">
-      <button class="btn primary" id="campaignSimBtn">▶ Chạy thử campaign</button>
-      <button class="btn" id="campaignRunBtn">🚀 Chạy campaign</button>
+      <button class="btn primary" id="campaignSimBtn">${icon('play', 15)} Chạy thử campaign</button>
+      <button class="btn" id="campaignRunBtn">${icon('send', 15)} Chạy campaign</button>
     </div>
     <div id="campaignResult">${r ? campaignResultHtml() : '<p class="muted">Chưa chạy thử.</p>'}</div>`;
   $('campaignSimBtn').addEventListener('click', async () => {
@@ -877,8 +1235,9 @@ function renderCampaignSim() {
       campaignResult = await api('/api/studio/campaigns/run', {method:'POST',
         body: JSON.stringify({graph, tenantId:'default'})});
       $('campaignResult').innerHTML = campaignResultHtml();
-      toast(`Campaign xong: ${campaignResult.matchedCount} khách, coupon ${campaignResult.couponCode}.`);
+      toast(`Campaign xong: ${campaignResult.matchedCount} khách, coupon ${campaignResult.couponCode}. Xem ở Lịch sử chạy.`);
       loadOutbox();
+      if (campaignResult.runId) { switchTab('runs'); loadRuns(campaignResult.runId); }
     } catch (e) { toast('Không chạy được campaign: ' + e.message); }
   });
 }
@@ -909,6 +1268,10 @@ async function loadTemplate(key, name) {
   selectedNodeId = null; selectedEdgeIdx = -1; simResult = null;
   genericResult = null; campaignResult = null; undoStack = [];
   $('wfName').value = name || tpl.title;
+  currentDescription = '';
+  lastSavedWorkflow = null;
+  $('publishInfo').hidden = true;
+  $('aiBanner').hidden = true;
   renderSimPanel();
   refreshWorkflow();
 }
@@ -922,12 +1285,180 @@ async function loadSavedWorkflows() {
 async function saveWorkflow(status) {
   try {
     const saved = await api('/api/studio/workflows', {method:'POST', body: JSON.stringify({
-      tenantId:'default', name: $('wfName').value.trim() || 'Quy trình của tôi', status, graph})});
+      tenantId:'default', name: $('wfName').value.trim() || 'Quy trình của tôi',
+      description: currentDescription || null, status, graph})});
+    lastSavedWorkflow = saved;
     toast(status === 'published'
       ? `Đã xuất bản “${saved.name}” (phiên bản ${saved.version}). Quy tắc bắt đầu áp dụng thật.`
       : `Đã lưu nháp “${saved.name}” (phiên bản ${saved.version}).`);
+    $('aiBanner').hidden = true;
+    renderPublishInfo(saved, status);
     loadSavedWorkflows();
+    loadMyWorkflows();
   } catch (e) { toast('Không lưu được: ' + e.message); }
+}
+function renderPublishInfo(saved, status) {
+  const box = $('publishInfo');
+  const parts = [];
+  if (saved.webhookPath) {
+    const url = location.origin + saved.webhookPath;
+    parts.push(status === 'published'
+      ? `<strong>${icon('link', 15)} Địa chỉ webhook của bạn</strong> — đưa cho hệ thống khác để họ gửi dữ liệu vào:
+         <code id="webhookUrl">${esc(url)}</code>
+         <button class="btn secondary small" id="copyWebhook">${icon('copy', 14)} Sao chép địa chỉ</button>
+         <button class="btn secondary small" id="testWebhook">${icon('send', 14)} Gửi thử dữ liệu mẫu</button>
+         <span class="muted">Gửi thử sẽ chạy workflow thật với dữ liệu mẫu ở cột phải và ghi vào Lịch sử chạy.</span>`
+      : `<strong>${icon('link', 15)} Webhook</strong> sẽ hoạt động tại <code>${esc(url)}</code> sau khi bạn bấm <b>Xuất bản</b>.`);
+  }
+  if (saved.nextRunAtUtc)
+    parts.push(`<strong>${icon('clock', 15)} Lịch đã kích hoạt.</strong> Lần chạy tới:
+      <b>${esc(new Date(saved.nextRunAtUtc).toLocaleString('vi-VN'))}</b> (giờ máy của bạn).
+      Lưu ý bản demo miễn phí chỉ chạy khi máy chủ đang thức.`);
+  if (!parts.length) { box.hidden = true; box.innerHTML = ''; return; }
+  box.innerHTML = parts.join('<hr style="border:0;border-top:1px solid #cfe3d4;margin:10px 0"/>');
+  box.hidden = false;
+  $('copyWebhook')?.addEventListener('click', async () => {
+    try { await navigator.clipboard.writeText(location.origin + saved.webhookPath); toast('Đã sao chép địa chỉ webhook.'); }
+    catch { toast('Không sao chép tự động được — hãy bôi đen địa chỉ và copy tay.'); }
+  });
+  $('testWebhook')?.addEventListener('click', async () => {
+    const secret = graph.nodes.find(n => n.type === 'webhook-trigger')?.config?.secret;
+    try {
+      const res = await fetch(saved.webhookPath, {method:'POST',
+        headers: {'Content-Type':'application/json', ...(secret ? {'X-Webhook-Secret': secret} : {})},
+        body: JSON.stringify(factsFromRows())});
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || ('Lỗi ' + res.status));
+      toast(`Webhook đã chạy: ${data.status === 'success' ? 'thành công' : data.status}. Xem từng bước ở Lịch sử chạy.`);
+      switchTab('runs');
+      loadRuns(data.runId);
+    } catch (e) { toast('Gửi thử không được: ' + e.message); }
+  });
+}
+
+/* ───────────────────────── Workflow của tôi ───────────────────────── */
+const TRIGGER_LABELS = {webhook:'Webhook', schedule:'Theo lịch', crud:'Dữ liệu thay đổi',
+  manual:'Chạy tay', pricing:'Tính giá', campaign:'Campaign'};
+async function loadMyWorkflows() {
+  try {
+    const list = await api('/api/studio/workflows?tenantId=default');
+    $('myWorkflows').innerHTML = list.length
+      ? `<table><tr><th>Tên</th><th>Bắt đầu bằng</th><th>Trạng thái</th><th>Phiên bản</th><th>Cập nhật</th><th></th></tr>
+        ${list.map(w => `<tr>
+          <td><strong>${esc(w.name)}</strong>
+            ${w.createdBy === 'agent' ? `<span class="agent-badge" title="Do agent ${esc(w.agentName || '')} tạo — bạn duyệt rồi xuất bản">${icon('bot', 13)} Agent tạo</span>` : ''}
+            ${w.description ? `<br/><span class="muted">${esc(w.description)}</span>` : ''}</td>
+          <td>${esc(TRIGGER_LABELS[w.triggerType] || w.triggerType || '—')}
+            ${w.nextRunAtUtc ? `<br/><span class="muted">chạy tới ${esc(new Date(w.nextRunAtUtc).toLocaleString('vi-VN'))}</span>` : ''}</td>
+          <td>${w.status === 'published' ? '<span class="run-badge ok">Đã xuất bản</span>' : '<span class="run-badge skipped">Nháp</span>'}</td>
+          <td>v${w.version}</td>
+          <td>${esc(new Date(w.updatedAt || w.createdAt).toLocaleString('vi-VN'))}</td>
+          <td style="white-space:nowrap">
+            <button class="btn secondary small" data-wf-open="${w.id}">Mở</button>
+            <button class="btn secondary small" data-wf-dup="${w.id}">Nhân bản</button>
+            <button class="btn secondary small" data-wf-rename="${w.id}" data-wf-name="${esc(w.name)}">Đổi tên</button>
+            <button class="btn secondary small" data-wf-del="${w.id}" data-wf-name="${esc(w.name)}">Xoá</button>
+          </td></tr>`).join('')}</table>`
+      : '<p class="muted">Chưa có workflow nào. Bấm “＋ Tạo workflow mới” để dựng cái đầu tiên.</p>';
+    $('myWorkflows').querySelectorAll('[data-wf-open]').forEach(b =>
+      b.addEventListener('click', () => openSavedWorkflow(Number(b.dataset.wfOpen))));
+    $('myWorkflows').querySelectorAll('[data-wf-dup]').forEach(b =>
+      b.addEventListener('click', async () => {
+        try {
+          const copy = await api(`/api/studio/workflows/${b.dataset.wfDup}/duplicate`, {method:'POST'});
+          toast(`Đã nhân bản thành “${copy.name}” (bản nháp).`);
+          loadMyWorkflows(); loadSavedWorkflows();
+        } catch (e) { toast('Không nhân bản được: ' + e.message); }
+      }));
+    $('myWorkflows').querySelectorAll('[data-wf-rename]').forEach(b =>
+      b.addEventListener('click', async () => {
+        const name = prompt('Tên mới cho workflow:', b.dataset.wfName);
+        if (!name || name.trim() === b.dataset.wfName) return;
+        try {
+          await api(`/api/studio/workflows/${b.dataset.wfRename}/rename`,
+            {method:'PUT', body: JSON.stringify({name: name.trim()})});
+          toast('Đã đổi tên workflow.');
+          loadMyWorkflows(); loadSavedWorkflows();
+        } catch (e) { toast('Không đổi tên được: ' + e.message); }
+      }));
+    $('myWorkflows').querySelectorAll('[data-wf-del]').forEach(b =>
+      b.addEventListener('click', async () => {
+        if (!confirm(`Xoá workflow “${b.dataset.wfName}” và mọi phiên bản của nó? Lịch sử chạy vẫn được giữ.`)) return;
+        try {
+          await api(`/api/studio/workflows/${b.dataset.wfDel}`, {method:'DELETE'});
+          toast('Đã xoá workflow.');
+          loadMyWorkflows(); loadSavedWorkflows();
+        } catch (e) { toast('Không xoá được: ' + e.message); }
+      }));
+  } catch (e) { $('myWorkflows').textContent = e.message; }
+}
+async function openSavedWorkflow(id) {
+  const saved = await api('/api/studio/workflows/' + id);
+  graph = saved.graph;
+  templateType = graph.metadata?.templateType || 'blank';
+  currentDescription = saved.description || '';
+  lastSavedWorkflow = saved;
+  selectedNodeId = null; selectedEdgeIdx = -1;
+  simResult = null; genericResult = null; campaignResult = null; undoStack = [];
+  $('wfName').value = saved.name;
+  $('aiBanner').hidden = true;
+  renderSimPanel();
+  refreshWorkflow();
+  renderPublishInfo(saved, saved.status);
+  switchTab('workflow');
+  toast(`Đã mở “${saved.name}” phiên bản ${saved.version} (${saved.status === 'published' ? 'đã xuất bản' : 'nháp'}).`);
+}
+
+/* ───────────────────────── Lịch sử chạy ───────────────────────── */
+const RUN_TRIGGER_LABELS = {webhook:'Webhook', schedule:'Theo lịch', manual:'Chạy tay',
+  campaign:'Campaign', crud:'Quy tắc dữ liệu'};
+const RUN_STATUS_LABELS = {success:['ok','Thành công'], failed:['error','Thất bại'],
+  partial:['partial','Xong nhưng có lỗi']};
+async function loadRuns(selectRunId) {
+  try {
+    const runs = await api('/api/studio/runs?tenantId=default&take=50');
+    $('runsList').innerHTML = runs.length
+      ? `<table><tr><th>Thời gian</th><th>Workflow</th><th>Kích hoạt</th><th>Kết quả</th><th>Thời lượng</th></tr>
+        ${runs.map(r => {
+          const [cls, label] = RUN_STATUS_LABELS[r.status] || ['skipped', r.status];
+          return `<tr class="run-row" data-run-id="${r.id}">
+            <td>${esc(new Date(r.startedAt).toLocaleString('vi-VN'))}</td>
+            <td><strong>${esc(r.workflowName)}</strong>${r.workflowVersion ? ` <span class="muted">v${r.workflowVersion}</span>` : ''}
+              ${r.createdBy === 'agent' ? `<span class="agent-badge">${icon('bot', 12)} Agent</span>` : ''}</td>
+            <td>${esc(RUN_TRIGGER_LABELS[r.triggerType] || r.triggerType)}</td>
+            <td><span class="run-badge ${cls}">${label}</span></td>
+            <td>${r.durationMs >= 1000 ? (r.durationMs / 1000).toFixed(1) + ' giây' : Math.round(r.durationMs) + ' ms'}</td></tr>`;
+        }).join('')}</table>`
+      : '<p class="muted">Chưa có lần chạy thật nào. Xuất bản workflow webhook rồi gửi thử, ' +
+        'hoặc bấm “Chạy thật ngay” ở cột chạy thử của workflow.</p>';
+    $('runsList').querySelectorAll('[data-run-id]').forEach(row =>
+      row.addEventListener('click', () => loadRunDetail(row.dataset.runId)));
+    if (selectRunId) await loadRunDetail(selectRunId);
+  } catch (e) { $('runsList').textContent = e.message; }
+}
+async function loadRunDetail(runId) {
+  try {
+    const r = await api('/api/studio/runs/' + runId);
+    const [cls, label] = RUN_STATUS_LABELS[r.status] || ['skipped', r.status];
+    $('runDetail').innerHTML = `
+      <h3>${esc(r.workflowName)} — <span class="run-badge ${cls}">${label}</span></h3>
+      <p class="muted">${esc(RUN_TRIGGER_LABELS[r.triggerType] || r.triggerType)} ·
+        ${esc(new Date(r.startedAt).toLocaleString('vi-VN'))} ·
+        ${r.durationMs >= 1000 ? (r.durationMs / 1000).toFixed(1) + ' giây' : Math.round(r.durationMs) + ' ms'}</p>
+      ${r.error ? `<div class="issue error" style="background:#fde8e8;border-radius:10px;padding:11px">${icon('ban', 15)} ${esc(r.error)}</div>` : ''}
+      <details><summary><strong>Dữ liệu đầu vào</strong></summary>
+        <pre style="background:#f4f7f7;border-radius:8px;padding:9px;overflow:auto;font-size:12px">${esc(JSON.stringify(r.input, null, 2))}</pre></details>
+      <ol class="step-timeline">
+        ${r.steps.map(st => `<li class="${esc(st.status)}">
+          <strong>${st.status === 'skipped' ? 'Bỏ qua' : st.status === 'error' ? 'Lỗi' : 'Đã chạy'} — ${esc(st.label)}</strong>
+          ${st.durationMs ? `<span class="muted">(${Math.round(st.durationMs)} ms)</span>` : ''}
+          <br/>${esc(st.effectText)}
+          ${st.error && st.status === 'error' ? `<br/><span style="color:var(--bad)">${esc(st.error)}</span>` : ''}
+          ${st.output && Object.keys(st.output).length
+            ? `<details><summary class="muted">Dữ liệu sau bước này</summary><pre>${esc(JSON.stringify(st.output, null, 2))}</pre></details>` : ''}
+        </li>`).join('')}
+      </ol>`;
+  } catch (e) { $('runDetail').textContent = e.message; }
 }
 
 /* ───────────────────────── Data tab ───────────────────────── */
@@ -993,7 +1524,7 @@ function readDataForm() {
 }
 function showDataTrace(result, headline) {
   $('dataTrace').innerHTML = `<div class="issue" style="background:#e9f7ee;border-radius:10px;padding:11px;margin-top:12px">
-      ✅ <strong>${esc(headline)}</strong></div>
+      ${icon('checkCircle', 15)} <strong>${esc(headline)}</strong></div>
     ${(result.trace || []).length
       ? `<h3>Quy tắc đã chạy</h3><ul class="trace">${result.trace.map(t =>
           `<li class="${t.isSuccess ? 'ok' : 'bad'}"><strong>${esc(t.label)}:</strong> ${esc(t.effectText)}</li>`).join('')}</ul>`
@@ -1002,7 +1533,7 @@ function showDataTrace(result, headline) {
 function showDataError(e) {
   const trace = e.data?.trace || [];
   $('dataTrace').innerHTML = `<div class="issue error" style="background:#fde8e8;border-radius:10px;padding:11px;margin-top:12px">
-      ⛔ <strong>Bị chặn bởi quy tắc${e.data?.workflow ? ' “' + esc(e.data.workflow) + '”' : ''}:</strong> ${esc(e.message)}</div>
+      ${icon('ban', 15)} <strong>Bị chặn bởi quy tắc${e.data?.workflow ? ' “' + esc(e.data.workflow) + '”' : ''}:</strong> ${esc(e.message)}</div>
     ${trace.length ? `<ul class="trace">${trace.map(t =>
       `<li class="${t.isSuccess ? 'ok' : 'bad'}"><strong>${esc(t.label)}:</strong> ${esc(t.effectText)}</li>`).join('')}</ul>` : ''}`;
   toast('Bị chặn: ' + e.message);
@@ -1021,6 +1552,36 @@ async function saveDataRecord() {
     $('dataFormTitle').textContent = 'Thêm mới';
     loadData(); loadOutbox();
   } catch (e) { showDataError(e); }
+}
+
+/* ───────────────────────── Nhật ký hệ thống ───────────────────────── */
+let logAutoTimer = null;
+async function loadLogs() {
+  const level = $('logLevel').value;
+  const q = $('logSearch').value.trim();
+  const params = new URLSearchParams({take: '100'});
+  if (level) params.set('level', level);
+  if (q) params.set('q', q);
+  try {
+    const data = await api('/api/studio/logs?' + params);
+    const levelBadge = lvl => lvl === 'Error' || lvl === 'Critical' ? 'error'
+      : lvl === 'Warning' ? 'partial' : lvl === 'Debug' ? 'skipped' : 'ok';
+    $('logsList').innerHTML = data.entries.length
+      ? `<table class="log-table"><tr><th>Thời gian</th><th>Mức</th><th>Nội dung</th></tr>
+        ${data.entries.map(e => `<tr>
+          <td style="white-space:nowrap">${esc(new Date(e.timeUtc).toLocaleTimeString('vi-VN'))}</td>
+          <td><span class="run-badge ${levelBadge(e.level)}">${esc(e.level)}</span></td>
+          <td><span class="log-msg">${esc(e.message)}</span>
+            <br/><span class="muted">${esc(e.category.split('.').pop())}${
+              e.properties?.CorrelationId ? ' · mã truy vết ' + esc(String(e.properties.CorrelationId).slice(0, 8)) : ''}${
+              e.properties?.WorkflowRunId ? ' · lần chạy ' + esc(String(e.properties.WorkflowRunId).slice(0, 8)) : ''}</span></td>
+        </tr>`).join('')}</table>`
+      : '<p class="muted">Chưa có dòng log nào khớp. Hãy chạy thử một workflow hoặc tính giá rồi quay lại.</p>';
+  } catch (e) {
+    $('logsList').innerHTML = `<div class="issue warning" style="background:#fff3cd;border-radius:10px;padding:11px">
+      Không đọc được nhật ký: ${esc(e.message)}.
+      Nếu máy chủ bật ApiKey, hãy nhập khoá ở mục “Nâng cao: khoá API” trong tab Quy trình.</div>`;
+  }
 }
 
 /* ───────────────────────── Outbox ───────────────────────── */
@@ -1046,22 +1607,22 @@ const FIELD_GROUPS = [
     ['order.region','Khu vực'],['order.country','Quốc gia'],['order.date','Ngày']]]
 ];
 const TOOLBOX = [
-  ['label','🏷️ Nhãn chữ','Chữ cố định hoặc kèm biến'],
-  ['field','🔗 Trường dữ liệu','Gắn với dữ liệu đơn hàng'],
-  ['heading','🔠 Tiêu đề','Chữ lớn, đậm'],
-  ['brandHeader','🏪 Tên thương hiệu','Tên shop nổi bật'],
-  ['imagePlaceholder','🖼️ Logo (khung chờ)','Khung logo/thương hiệu'],
-  ['itemsTable','📋 Bảng sản phẩm','Danh sách mặt hàng'],
-  ['discountLines','💸 Dòng giảm giá','Giảm giá + coupon'],
-  ['totals','🧮 Bảng tổng tiền','Tạm tính → tổng cộng'],
-  ['conditionalBadge','⭐ Nhãn điều kiện','Chỉ hiện khi VIP/cần duyệt/có coupon'],
-  ['note','📝 Ghi chú','Lời cảm ơn, lưu ý'],
-  ['terms','📜 Điều khoản','Điều khoản đổi trả…'],
-  ['qrPlaceholder','▦ Mã QR (khung chờ)','Khung QR thanh toán'],
-  ['signature','✍️ Chữ ký','Dòng ký tên'],
-  ['line','➖ Đường kẻ','Đường phân cách'],
-  ['spacer','↕️ Khoảng trống','Giãn cách dọc'],
-  ['pageInfo','📄 Thông tin trang','Số trang / ngày']
+  ['label','tag','Nhãn chữ','Chữ cố định hoặc kèm biến'],
+  ['field','link','Trường dữ liệu','Gắn với dữ liệu đơn hàng'],
+  ['heading','type','Tiêu đề','Chữ lớn, đậm'],
+  ['brandHeader','store','Tên shop','Tên shop nổi bật'],
+  ['imagePlaceholder','image','Logo (khung chờ)','Khung logo/thương hiệu'],
+  ['itemsTable','list','Bảng mặt hàng','Danh sách mặt hàng'],
+  ['discountLines','percent','Dòng giảm giá','Giảm giá + coupon'],
+  ['totals','calculator','Tổng tiền','Tạm tính đến tổng cộng'],
+  ['conditionalBadge','star','Nhãn điều kiện','Chỉ hiện khi VIP/cần duyệt/có coupon'],
+  ['note','note','Ghi chú','Lời cảm ơn, lưu ý'],
+  ['terms','text','Điều khoản','Điều khoản đổi trả…'],
+  ['qrPlaceholder','image','Khung QR','Khung QR thanh toán'],
+  ['signature','note','Chữ ký','Dòng ký tên'],
+  ['line','minus','Đường kẻ','Đường phân cách'],
+  ['spacer','minus','Giãn cách','Giãn cách dọc'],
+  ['pageInfo','file','Thông tin trang','Số trang / ngày']
 ];
 const BAND_LABELS = {reportHeader:'Đầu báo cáo · Report Header', pageHeader:'Đầu trang · Page Header',
   detail:'Chi tiết · Detail', reportFooter:'Cuối báo cáo · Report Footer', pageFooter:'Cuối trang · Page Footer'};
@@ -1081,8 +1642,9 @@ function renderFieldList() {
         title="Kéo vào một vùng của mẫu, hoặc bấm để thêm vào cuối báo cáo">
         ${esc(label)} <code>{{${esc(name)}}}</code></button>`).join('')
   ).join('');
-  $('pdfToolbox').innerHTML = TOOLBOX.map(([type, label, desc]) =>
+  $('pdfToolbox').innerHTML = TOOLBOX.map(([type, iconName, label, desc]) =>
     `<button class="palette-item" draggable="true" data-tool-drag="${type}" title="${esc(desc)}">
+      <span aria-hidden="true">${icon(iconName, 19)}</span>
       <span>${esc(label)}<span class="desc">${esc(desc)}</span></span></button>`).join('');
   document.querySelectorAll('[data-field-drag]').forEach(el => {
     el.addEventListener('dragstart', e => e.dataTransfer.setData('text/pdf-field', el.dataset.fieldDrag));
@@ -1097,7 +1659,7 @@ function renderFieldList() {
 
 function defaultControlText(type) {
   return {label:'Nhãn mới', field:'{{order.total}}', heading:'TIÊU ĐỀ', brandHeader:'{{shop.name}}',
-    imagePlaceholder:'{{shop.name}}', conditionalBadge:'★ Ưu đãi dành cho khách VIP',
+    imagePlaceholder:'{{shop.name}}', conditionalBadge:'Ưu đãi dành cho khách VIP',
     note:'Cảm ơn {{customer.name}} đã mua hàng!', terms:'Điều khoản: đổi trả trong 7 ngày.',
     qrPlaceholder:'Quét mã để thanh toán {{order.total}}', signature:'Người bán ký tên',
     pageInfo:'Trang counter(page)/counter(pages)'}[type] || '';
@@ -1110,7 +1672,7 @@ function addPdfControl(type, bandType, text) {
     format: 'text', widthPercent: 100,
     style: {color:null, align: type === 'conditionalBadge' ? 'center' : 'left',
       fontSize: type === 'heading' ? 16 : type === 'brandHeader' ? 20 : 11,
-      bold: ['heading','brandHeader','conditionalBadge'].includes(type),
+      bold: ['heading','type','conditionalBadge'].includes(type),
       background: type === 'conditionalBadge' ? '#fff3cd' : null}};
   band.controls.push(control);
   selectedControlId = control.id;
@@ -1132,7 +1694,7 @@ function renderBands() {
             <span style="font-size:${Math.min(22, c.style?.fontSize || 11)}px;${c.style?.bold ? 'font-weight:800;' : ''}
               ${c.style?.color ? 'color:' + esc(c.style.color) + ';' : ''}">${esc(c.text || '(khối dữ liệu)')}</span>
           </span>
-          <button class="del" data-del-control="${c.id}" aria-label="Xoá khối">✕</button>
+          <button class="del" data-del-control="${c.id}" aria-label="Xoá khối">${icon('x', 15)}</button>
         </div>`).join('')
       : '<div class="band-empty">Kéo trường dữ liệu hoặc công cụ vào vùng này</div>'}
     </div>`).join('');
@@ -1223,7 +1785,7 @@ function renderPdfProps() {
       [['left','Trái'],['center','Giữa'],['right','Phải']]))}
     <label class="inline"><input id="propBold" type="checkbox" ${c.style.bold ? 'checked' : ''}/> Chữ đậm</label>
     <div class="toolbar-group" style="margin-top:12px">
-      <button class="btn secondary" id="propDelete">🗑 Xoá khối</button>
+      <button class="btn secondary" id="propDelete">${icon('trash', 15)} Xoá khối</button>
     </div>`;
   const update = debounce(() => { renderBands(); schedulePdfPreview(); }, 80);
   $('propText').addEventListener('input', e => { c.text = e.target.value; c.expression = e.target.value; update(); });
@@ -1309,12 +1871,193 @@ async function savePdfTemplate(status) {
   } catch (e) { toast('Không lưu được mẫu: ' + e.message); }
 }
 
+
+/* ───────────────────────── Tạo workflow mới (wizard) ───────────────────────── */
+let wizardState = null;
+const WIZARD_TRIGGERS = [
+  ['manual','Bấm chạy tay','Bạn bấm nút thì workflow chạy. Hợp để thử nghiệm và việc thủ công.'],
+  ['webhook','Webhook từ hệ thống khác','Website/app khác gửi dữ liệu tới địa chỉ riêng của workflow.'],
+  ['schedule','Theo lịch','Tự chạy mỗi X phút, mỗi giờ, hằng ngày hoặc hằng tuần.'],
+  ['crud','Khi dữ liệu thay đổi','Chạy khi tạo/sửa/xoá sản phẩm, khách hàng, đơn hàng…'],
+  ['pricing','Khi tính giá đơn hàng','Quy trình tính giá: giảm giá, coupon, vận chuyển, thuế, rủi ro.']
+];
+function openWizard() {
+  wizardState = {step: 1, name: '', description: '', trigger: 'webhook', startFrom: 'blank'};
+  $('wizardModal').hidden = false;
+  renderWizardStep();
+}
+function closeWizard() { $('wizardModal').hidden = true; }
+function renderWizardStep() {
+  const w = wizardState;
+  $('wizardStepLabel').textContent = [
+    'Bước 1/3 — Đặt tên cho workflow',
+    'Bước 2/3 — Workflow bắt đầu khi nào?',
+    'Bước 3/3 — Bắt đầu trống hay từ mẫu?'][w.step - 1];
+  $('wizardBack').style.visibility = w.step === 1 ? 'hidden' : 'visible';
+  $('wizardNext').textContent = w.step === 3 ? 'Tạo và mở canvas' : 'Tiếp tục';
+  if (w.step === 1) {
+    $('wizardBody').innerHTML = `
+      ${fieldHtml('Tên workflow', `<input id="wizName" value="${esc(w.name)}" placeholder="Ví dụ: Thông báo đơn lớn"/>`)}
+      ${fieldHtml('Mục đích (không bắt buộc)', `<textarea id="wizDesc" rows="2" placeholder="Ví dụ: Đơn trên 1 triệu thì báo cho đội vận hành">${esc(w.description)}</textarea>`)}
+      <p class="muted">Hoặc <button type="button" class="chip" id="wizAi">${icon('sparkles', 14)} Mô tả bằng lời để AI dựng giúp</button></p>`;
+    $('wizName').addEventListener('input', e => { w.name = e.target.value; });
+    $('wizDesc').addEventListener('input', e => { w.description = e.target.value; });
+    $('wizAi').addEventListener('click', () => { closeWizard(); openAiModal(); });
+    $('wizName').focus();
+  } else if (w.step === 2) {
+    $('wizardBody').innerHTML = `<div class="choice-grid">
+      ${WIZARD_TRIGGERS.map(([key, title, desc]) => `
+        <button type="button" class="choice-card ${w.trigger === key ? 'selected' : ''}" data-wiz-trigger="${key}">
+          <strong>${title}</strong><span>${desc}</span></button>`).join('')}
+    </div>`;
+    $('wizardBody').querySelectorAll('[data-wiz-trigger]').forEach(b =>
+      b.addEventListener('click', () => { w.trigger = b.dataset.wizTrigger; renderWizardStep(); }));
+  } else {
+    const templateOptions = [
+      ['blank','Canvas trống','Chỉ có bước bắt đầu bạn đã chọn — tự kéo thả phần còn lại.'],
+      ['automation','Mẫu automation webhook','Webhook → điều kiện → gọi API → thông báo.'],
+      ['schedule','Mẫu theo lịch','Mỗi ngày 9 giờ sáng nhắc việc.'],
+      ['crud','Mẫu quy tắc dữ liệu','Chặn giá âm, cộng phí đồ điện tử.'],
+      ['campaign','Mẫu campaign','Tặng coupon cho khách VIP.']
+    ];
+    $('wizardBody').innerHTML = `<div class="choice-grid">
+      ${templateOptions.map(([key, title, desc]) => `
+        <button type="button" class="choice-card ${w.startFrom === key ? 'selected' : ''}" data-wiz-start="${key}">
+          <strong>${title}</strong><span>${desc}</span></button>`).join('')}
+    </div>
+    <p class="muted">Workflow tạo ra là bản nháp trên canvas — bạn sửa thoải mái rồi mới Lưu/Xuất bản.</p>`;
+    $('wizardBody').querySelectorAll('[data-wiz-start]').forEach(b =>
+      b.addEventListener('click', () => { w.startFrom = b.dataset.wizStart; renderWizardStep(); }));
+  }
+}
+async function finishWizard() {
+  const w = wizardState;
+  closeWizard();
+  switchTab('workflow');
+  if (w.startFrom !== 'blank' && w.trigger !== 'pricing') {
+    await loadTemplate(w.startFrom, w.name.trim() || undefined);
+  } else if (w.trigger === 'pricing') {
+    await loadTemplate('pricing', w.name.trim() || undefined);
+  } else {
+    // Truly blank canvas with only the chosen trigger node.
+    const triggerNode = {
+      manual: {type:'trigger', label:'Bắt đầu', config:{triggerKind:'manual'}},
+      webhook: {type:'webhook-trigger', label:'Nhận dữ liệu từ hệ thống khác', config:{secret:''}},
+      schedule: {type:'schedule-trigger', label:'Chạy theo lịch',
+        config:{scheduleKind:'daily', time:'09:00', everyMinutes:30, weekday:1, cron:'0 9 * * *', timezone:'Asia/Bangkok'}},
+      crud: {type:'trigger', label:'Khi tạo Sản phẩm',
+        config:{triggerKind:'crud', entity:'products', operation:'Create', timing:'Before'}}
+    }[w.trigger];
+    graph = {
+      workflow: 'workflow-moi',
+      metadata: {schema:'mui.engine.v2', templateType: w.trigger === 'crud' ? 'crud' : 'automation'},
+      nodes: [{id:'start', type:triggerNode.type, label:triggerNode.label, order:10,
+        x:60, y:180, config:triggerNode.config, metadata:{}}],
+      edges: []
+    };
+    templateType = w.trigger === 'crud' ? 'crud' : 'automation';
+    selectedNodeId = 'start'; selectedEdgeIdx = -1;
+    simResult = null; genericResult = null; campaignResult = null; undoStack = [];
+    $('wfName').value = w.name.trim() || 'Workflow mới của tôi';
+    renderSimPanel();
+    refreshWorkflow();
+  }
+  currentDescription = w.description.trim();
+  lastSavedWorkflow = null;
+  $('publishInfo').hidden = true;
+  toast('Canvas đã sẵn sàng. Kéo bước tiếp theo từ danh sách bên trái, rồi kéo nút ● để nối các bước.');
+  document.querySelector('.studio-grid')?.scrollIntoView({behavior:'smooth', block:'start'});
+}
+
+/* ───────────────────────── AI dựng giúp + agent bên ngoài ───────────────────────── */
+async function openAiModal() {
+  $('aiModal').hidden = false;
+  renderAgentPanel();
+  try {
+    const status = await api('/api/studio/ai/status');
+    $('aiStatus').innerHTML = status.configured
+      ? '<p class="muted">AI đã bật trong app. Mô tả xong bấm “AI dựng workflow”.</p>'
+      : `<div class="issue warning" style="background:#fff3cd;border-radius:10px;padding:11px">
+          <strong>Chưa bật AI trong app.</strong> Admin thêm biến <b>AI_API_KEY</b> vào
+          Render → Environment (tuỳ chọn <b>AI_BASE_URL</b>, <b>AI_MODEL</b>) rồi tải lại trang.
+          Trong lúc chờ, bạn vẫn có thể nhờ agent bên ngoài ở mục “Nhờ agent bên ngoài” bên dưới, hoặc tự kéo thả.</div>`;
+    $('aiBuildBtn').disabled = !status.configured;
+  } catch { $('aiStatus').innerHTML = ''; }
+}
+function renderAgentPanel() {
+  const base = location.origin;
+  const prompt = `Bạn là AI agent dựng workflow cho tôi trên Muonroi Studio.
+Địa chỉ hệ thống: ${base}
+Khoá Agent API: <dán AgentApiKey của tôi vào đây>
+Việc cần làm:
+1. GET ${base}/api/agent/manifest với header X-Api-Key để đọc danh mục node và luật validation.
+2. Dựng workflow theo mô tả này: "<mô tả việc bạn muốn bằng tiếng Việt>"
+3. POST ${base}/api/agent/workflows/validate để kiểm tra, sửa hết lỗi.
+4. POST ${base}/api/agent/workflows với {name, description, graph, publish:false} để tạo bản nháp.
+5. Gửi lại cho tôi studioUrl để tôi mở lên duyệt rồi xuất bản.`;
+  $('agentPanelBody').innerHTML = `
+    <p>Agent bên ngoài (Muse, ChatGPT, trợ lý nội bộ…) có thể dựng workflow giúp bạn qua
+      <b>Agent API</b> — bạn không cần biết cú pháp kỹ thuật nào.</p>
+    <ol style="line-height:1.65">
+      <li>Admin đặt biến <b>AgentApiKey</b> (một chuỗi bí mật tự chọn) trong Render → Environment.</li>
+      <li>Bạn sao chép đoạn hướng dẫn dưới đây, dán vào agent của bạn kèm khoá và mô tả việc muốn làm.</li>
+      <li>Agent tạo <b>bản nháp</b>; bạn mở lên kiểm tra rồi bấm Xuất bản. Workflow do agent tạo
+        có nhãn <span class="agent-badge">${icon('bot', 13)} Agent tạo</span> trong “Workflow của tôi”.</li>
+    </ol>
+    <p class="muted">Địa chỉ Agent API: <code>${esc(base)}/api/agent/manifest</code></p>
+    <code class="agent-prompt" id="agentPrompt">${esc(prompt)}</code>
+    <button class="btn secondary small" id="copyAgentPrompt">${icon('copy', 14)} Sao chép hướng dẫn cho agent</button>`;
+  $('copyAgentPrompt').addEventListener('click', async () => {
+    try { await navigator.clipboard.writeText(prompt); toast('Đã sao chép — dán vào agent của bạn nhé.'); }
+    catch { toast('Không sao chép tự động được — hãy bôi đen đoạn hướng dẫn và copy tay.'); }
+  });
+}
+async function buildWithAi() {
+  const prompt = $('aiPrompt').value.trim();
+  if (!prompt) { toast('Hãy mô tả workflow bạn muốn bằng một hai câu.'); return; }
+  $('aiBuildBtn').disabled = true;
+  $('aiBuildBtn').textContent = 'AI đang dựng…';
+  try {
+    const result = await api('/api/studio/ai/build-workflow',
+      {method:'POST', body: JSON.stringify({prompt})});
+    if (!result.configured) { openAiModal(); return; }
+    if (!result.graph) throw new Error(result.error || 'AI không dựng được workflow.');
+    $('aiModal').hidden = true;
+    switchTab('workflow');
+    graph = result.graph;
+    templateType = graph.metadata?.templateType || 'automation';
+    currentDescription = result.description || '';
+    lastSavedWorkflow = null;
+    selectedNodeId = null; selectedEdgeIdx = -1;
+    simResult = null; genericResult = null; campaignResult = null; undoStack = [];
+    $('wfName').value = result.name || 'Workflow AI dựng';
+    $('publishInfo').hidden = true;
+    const banner = $('aiBanner');
+    banner.innerHTML = `<strong>${icon('sparkles', 15)} AI đã dựng bản nháp — kiểm tra rồi Lưu/Xuất bản.</strong>
+      ${result.explanation ? `<br/>${esc(result.explanation)}` : ''}
+      ${(result.errors || []).length
+        ? `<br/>Còn ${result.errors.length} chỗ cần sửa: ${result.errors.map(e => esc(e.message)).join(' ')}` : ''}`;
+    banner.hidden = false;
+    renderSimPanel();
+    refreshWorkflow();
+    toast('AI dựng xong bản nháp. Kiểm tra từng bước rồi bấm Lưu nháp hoặc Xuất bản.');
+    document.querySelector('.studio-grid')?.scrollIntoView({behavior:'smooth', block:'start'});
+  } catch (e) {
+    toast('AI chưa dựng được: ' + e.message);
+  } finally {
+    $('aiBuildBtn').disabled = false;
+    $('aiBuildBtn').textContent = 'AI dựng workflow';
+  }
+}
+
 /* ───────────────────────── Navigation / demo / init ───────────────────────── */
 function switchTab(name) {
   document.querySelectorAll('.tab').forEach(t => t.classList.toggle('active', t.dataset.tab === name));
   document.querySelectorAll('.tab-panel').forEach(p =>
     p.classList.toggle('active', p.id === 'tab-' + name));
   if (name === 'outbox') loadOutbox();
+  if (name === 'runs') loadRuns();
+  if (name === 'logs') loadLogs();
   if (name === 'data') loadData();
   if (name === 'pdf') renderPdfPreview();
 }
@@ -1346,6 +2089,11 @@ async function runDemo(demo) {
     Object.assign(cart, {tier:'vip', unitPrice:600, quantity:1, stock:5, coupon:'WELCOME10'});
     renderSimPanel(); refreshWorkflow();
     setTimeout(() => runPricingSim(true), 500);
+  }
+  else if (demo === 'automation') {
+    switchTab('workflow');
+    await loadTemplate('automation', 'Automation: webhook → gọi API');
+    toast('Đây là mẫu automation. Bấm Xuất bản để nhận địa chỉ webhook, rồi Gửi thử dữ liệu mẫu.');
   }
   document.querySelector('main')?.scrollIntoView({behavior:'smooth'});
 }
@@ -1392,14 +2140,8 @@ async function init() {
   $('wfReset').addEventListener('click', () => loadTemplate(templateType));
   $('wfSaveDraft').addEventListener('click', () => saveWorkflow('draft'));
   $('wfPublish').addEventListener('click', () => saveWorkflow('published'));
-  $('wfSaved').addEventListener('change', async e => {
-    if (!e.target.value) return;
-    const saved = await api('/api/studio/workflows/' + e.target.value);
-    graph = saved.graph;
-    templateType = graph.metadata?.templateType || 'blank';
-    $('wfName').value = saved.name;
-    renderSimPanel(); refreshWorkflow();
-    toast(`Đã mở quy trình “${saved.name}” phiên bản ${saved.version}.`);
+  $('wfSaved').addEventListener('change', e => {
+    if (e.target.value) openSavedWorkflow(Number(e.target.value));
   });
   $('wfJsonApply').addEventListener('click', () => {
     try {
@@ -1431,7 +2173,7 @@ async function init() {
   }, {passive: true});
   document.addEventListener('pointerup', () => { panning = null; });
   document.addEventListener('keydown', e => {
-    if (e.key === 'Escape' && connectFrom) { connectFrom = null; renderCanvas(); toast('Đã huỷ nối.'); }
+    if (e.key === 'Escape' && connectState) { connectState = null; renderCanvas(); toast('Đã huỷ nối.'); }
   });
   wrap.addEventListener('dragover', e => e.preventDefault());
   wrap.addEventListener('drop', e => {
@@ -1489,13 +2231,45 @@ async function init() {
     } catch (e) { toast('JSON không hợp lệ: ' + e.message); }
   });
   $('outboxRefresh').addEventListener('click', loadOutbox);
+  $('runsRefresh').addEventListener('click', () => loadRuns());
+  $('logsRefresh').addEventListener('click', loadLogs);
+  $('logLevel').addEventListener('change', loadLogs);
+  $('logSearch').addEventListener('input', debounce(loadLogs, 350));
+  $('logAuto').addEventListener('change', e => {
+    clearInterval(logAutoTimer);
+    if (e.target.checked) logAutoTimer = setInterval(loadLogs, 5000);
+  });
+  $('paletteSearch').addEventListener('input', e => {
+    paletteFilter = e.target.value;
+    renderPalette();
+  });
+  $('heroCreate').addEventListener('click', openWizard);
+  $('wfCreateNew').addEventListener('click', openWizard);
+  $('heroAi').addEventListener('click', openAiModal);
+  $('wfAiBuild').addEventListener('click', openAiModal);
+  $('wizardClose').addEventListener('click', closeWizard);
+  $('wizardBack').addEventListener('click', () => {
+    if (wizardState.step > 1) { wizardState.step--; renderWizardStep(); }
+  });
+  $('wizardNext').addEventListener('click', () => {
+    if (wizardState.step < 3) { wizardState.step++; renderWizardStep(); }
+    else finishWizard();
+  });
+  $('wizardSkip').addEventListener('click', () => {
+    wizardState.startFrom = 'blank';
+    finishWizard();
+  });
+  $('aiClose').addEventListener('click', () => { $('aiModal').hidden = true; });
+  $('aiBuildBtn').addEventListener('click', buildWithAi);
+  document.querySelectorAll('[data-ai-example]').forEach(b =>
+    b.addEventListener('click', () => { $('aiPrompt').value = b.dataset.aiExample; }));
 
   // License badge (sanitized status only)
   try {
     const lic = await api('/api/license/status');
     $('licenseBadge').textContent = lic.tier === 'Free'
       ? 'License: Free (OSS)'
-      : `License: ${lic.tier}${lic.valid ? ' ✓' : ' (không hợp lệ)'}`;
+      : `License: ${lic.tier}${lic.valid ? '' : ' (không hợp lệ)'}`;
     $('licenseBadge').title = lic.expiresAt
       ? `Hết hạn: ${new Date(lic.expiresAt).toLocaleDateString('vi-VN')}` : 'Chưa cấu hình license';
   } catch { $('licenseBadge').textContent = 'License: Free (OSS)'; }
@@ -1507,6 +2281,11 @@ async function init() {
   pdfTemplate = pdfDefault.template;
   renderFieldList(); renderBands(); renderPdfProps();
   await loadTemplate('pricing');
-  loadSavedWorkflows(); loadSavedPdfTemplates(); loadData(); loadOutbox();
+  loadSavedWorkflows(); loadSavedPdfTemplates(); loadData(); loadOutbox(); loadMyWorkflows();
+  const deepLinkId = new URLSearchParams(location.search).get('workflow');
+  if (deepLinkId) {
+    try { await openSavedWorkflow(Number(deepLinkId)); }
+    catch { toast('Không mở được workflow từ liên kết — có thể đã bị xoá.'); }
+  }
 }
 document.addEventListener('DOMContentLoaded', () => init().catch(e => toast('Lỗi khởi tạo: ' + e.message)));

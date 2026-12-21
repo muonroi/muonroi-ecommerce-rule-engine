@@ -4,7 +4,13 @@ using Muonroi.Governance.License;
 using Muonroi.Pdf.Extensions;
 using Muonroi.RuleEngine.DecisionTable.Web;
 using Muonroi.RuleEngine.Runtime.Web;
+using Muonroi.Core.Abstractions.Context;
+using Muonroi.Logging;
+using Muonroi.Logging.Abstractions;
+using Muonroi.Logging.Ecs;
+using Muonroi.Logging.Masking;
 using MuonroiRuleEngine.Api.License;
+using MuonroiRuleEngine.Api.Logging;
 using Muonroi.RuleEngine.Core;
 using Muonroi.RuleEngine.DecisionTable;
 using MuonroiRuleEngine.Api.Data;
@@ -14,6 +20,25 @@ using MuonroiRuleEngine.Api.Rules;
 using MuonroiRuleEngine.Api.Services;
 
 WebApplicationBuilder builder = WebApplication.CreateBuilder(args);
+
+// Muonroi structured logging (IMLog<T>): async queue + masking + ECS JSON
+// console lines for Render/host logs. Default providers cleared so output is
+// one structured stream, not duplicated plain-text lines. Level via standard
+// Logging:LogLevel config / env (Logging__LogLevel__Default=Debug).
+builder.Logging.ClearProviders();
+builder.Logging.AddMuonroiLogging(
+    builder.Configuration.GetValue("Logging:UseAsyncQueue", true));
+builder.Logging.AddMuonroiEcsConsole(o =>
+{
+    o.ServiceName = "muonroi-rule-engine";
+    o.ServiceEnvironment = builder.Environment.EnvironmentName;
+});
+builder.Services.AddSingleton<ISystemExecutionContextAccessor, SystemExecutionContextAccessor>();
+// In-Studio log viewer ring buffer (last 500 entries, masked).
+var logRingBuffer = new LogRingBuffer(capacity: 500);
+builder.Services.AddSingleton(logRingBuffer);
+builder.Logging.Services.AddSingleton<ILoggerProvider>(sp =>
+    new RingBufferLogProvider(logRingBuffer, sp.GetRequiredService<MLogMasker>()));
 
 // Hosting platforms (Fly.io/Render/Railway/...) inject PORT. Bind 0.0.0.0:$PORT
 // unless ASPNETCORE_URLS is explicitly configured.
@@ -105,6 +130,19 @@ builder.Services.AddScoped<PdfDocumentService>();
 builder.Services.AddScoped<WorkflowSimulationService>();
 builder.Services.AddScoped<DynamicWorkflowEngine>();
 builder.Services.AddScoped<StudioPdfRenderer>();
+// Phase 3 automation: HTTP node (SSRF-guarded, redirects re-validated per hop),
+// per-step run history, and the schedule background ticker.
+builder.Services.AddHttpClient(HttpNodeExecutor.ClientName)
+    .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler
+    {
+        AllowAutoRedirect = false
+    });
+builder.Services.AddScoped<HttpNodeExecutor>();
+builder.Services.AddScoped<WorkflowRunService>();
+builder.Services.AddScoped<WorkflowSaveService>();
+builder.Services.AddHttpClient(AiWorkflowBuilder.ClientName);
+builder.Services.AddScoped<AiWorkflowBuilder>();
+builder.Services.AddHostedService<WorkflowSchedulerService>();
 
 WebApplication app = builder.Build();
 
@@ -113,8 +151,17 @@ using (IServiceScope scope = app.Services.CreateScope())
 {
     AppDbContext db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
     await SeedData.SeedAsync(db);
+    var startupLog = scope.ServiceProvider.GetRequiredService<IMLog<Program>>();
+    startupLog.Info(
+        "Muonroi Rule Engine started: version {Version}, environment {Environment}, " +
+        "license tier {LicenseTier} (valid {LicenseValid}), database {DatabaseProvider}",
+        typeof(Program).Assembly.GetName().Version?.ToString() ?? "dev",
+        app.Environment.EnvironmentName,
+        preVerifiedLicense.TrustedTier.ToString(), preVerifiedLicense.IsValid,
+        db.Database.ProviderName ?? "unknown");
 }
 
+app.UseMiddleware<CorrelationMiddleware>();
 app.UseCors();
 app.UseSwagger();
 app.UseSwaggerUI();
@@ -139,6 +186,20 @@ if (!string.IsNullOrWhiteSpace(apiKey))
             (path.Equals("/api/studio/pdf-templates", StringComparison.OrdinalIgnoreCase) &&
              context.Request.Method is "POST") ||
             (path.Equals("/api/studio/campaigns/run", StringComparison.OrdinalIgnoreCase) &&
+             context.Request.Method is "POST") ||
+            // Phase 3: manual real run + workflow duplicate/rename/delete.
+            // (Webhook POST /api/hooks/* stays open by design: token + optional secret.
+            //  Agent API /api/agent/* has its own AgentApiKey auth, never open.)
+            (path.Equals("/api/studio/runs/manual", StringComparison.OrdinalIgnoreCase) &&
+             context.Request.Method is "POST") ||
+            (path.Equals("/api/studio/ai/build-workflow", StringComparison.OrdinalIgnoreCase) &&
+             context.Request.Method is "POST") ||
+            (path.Equals("/api/studio/logs", StringComparison.OrdinalIgnoreCase) &&
+             context.Request.Method is "GET") ||
+            (context.Request.Path.StartsWithSegments("/api/studio/workflows") &&
+             context.Request.Method is "DELETE" or "PUT") ||
+            (path.Contains("/duplicate", StringComparison.OrdinalIgnoreCase) &&
+             context.Request.Path.StartsWithSegments("/api/studio/workflows") &&
              context.Request.Method is "POST") ||
             (context.Request.Path.StartsWithSegments("/api/dynamic") &&
              context.Request.Method is "POST" or "PUT" or "DELETE");
@@ -169,6 +230,7 @@ app.MapGet("/api/info", () => Results.Ok(new
     health = "/health",
     catalog = "/api/rules/catalog",
     studio = "/studio.html",
+    agentManifest = "/api/agent/manifest",
     licenseStatus = "/api/license/status"
 }));
 

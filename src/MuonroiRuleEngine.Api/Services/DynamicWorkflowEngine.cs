@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Globalization;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
@@ -51,11 +52,12 @@ public static class DynamicSchemas
 /// persisted and effects are reported as "sẽ ..." (will happen).
 /// Notification/campaign sending is outbox-only by design (no real email/SMS).
 /// </summary>
-public sealed class DynamicWorkflowEngine(AppDbContext db)
+public sealed class DynamicWorkflowEngine(AppDbContext db, HttpNodeExecutor? httpExecutor = null)
 {
     public static readonly string[] GenericTypes =
     [
-        "trigger", "condition", "validation", "setField", "decisionTable", "discount",
+        "trigger", "webhook-trigger", "schedule-trigger", "http-request",
+        "condition", "validation", "setField", "decisionTable", "discount",
         "approval", "createCoupon", "segment", "notification", "generatePdf", "end",
         // pricing node types are also valid graph citizens
         "cart", "stock", "tier", "generatedDiscount", "coupon", "customDiscount",
@@ -70,7 +72,9 @@ public sealed class DynamicWorkflowEngine(AppDbContext db)
         public bool DryRun { get; init; }
     }
 
-    /// <summary>Run one graph against a record. Returns rejection/transform/trace.</summary>
+    /// <summary>Run one graph against a record. Returns rejection/transform/trace.
+    /// Every node ends up in the trace: ran, error, or skipped (branch not taken
+    /// or the run stopped before it) — this feeds the per-step run history.</summary>
     public async Task<GenericRunResult> RunGraphAsync(
         WorkflowGraph graph, Dictionary<string, object?> record, Context ctx, CancellationToken ct)
     {
@@ -78,24 +82,33 @@ public sealed class DynamicWorkflowEngine(AppDbContext db)
         var nodes = graph.Nodes ?? [];
         var byId = nodes.GroupBy(n => n.Id, StringComparer.OrdinalIgnoreCase)
             .ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase);
-        var outgoing = nodes.ToDictionary(n => n.Id, _ => new List<WorkflowEdge>(), StringComparer.OrdinalIgnoreCase);
+        var outgoing = byId.Keys.ToDictionary(id => id, _ => new List<WorkflowEdge>(),
+            StringComparer.OrdinalIgnoreCase);
         foreach (WorkflowEdge e in graph.Edges ?? [])
             if (outgoing.ContainsKey(e.From) && byId.ContainsKey(e.To)) outgoing[e.From].Add(e);
 
-        WorkflowNode? current = nodes.FirstOrDefault(n => n.Type == "trigger")
+        WorkflowNode? current = nodes.FirstOrDefault(n =>
+                                    n.Type is "webhook-trigger" or "schedule-trigger" or "trigger")
                                 ?? nodes.OrderBy(n => n.Order).FirstOrDefault();
         var visited = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         int guard = 0;
         while (current is not null && guard++ < 100)
         {
+            var stopwatch = Stopwatch.StartNew();
             if (!visited.Add(current.Id))
             {
                 result.Trace.Add(new(current.Id, current.Type, current.Label,
-                    "Phát hiện vòng lặp — dừng quy trình.", false));
+                    "Phát hiện vòng lặp — dừng quy trình.", false, "error", 0,
+                    "Quy trình có vòng lặp.", Snapshot(record)));
+                result.Failed = true;
+                result.ErrorMessage = "Quy trình có vòng lặp.";
                 break;
             }
             string? branch = null; // "true" | "false" for condition nodes
             bool ok = true;
+            string status = "ran";
+            string? stepError = null;
+            bool stopRun = false;
             string effect;
 
             switch (current.Type)
@@ -103,6 +116,60 @@ public sealed class DynamicWorkflowEngine(AppDbContext db)
                 case "trigger":
                     effect = $"Kích hoạt: {DescribeTrigger(current)}.";
                     break;
+                case "webhook-trigger":
+                    effect = ctx.DryRun
+                        ? "Khi hệ thống khác gửi dữ liệu tới địa chỉ webhook (đang chạy thử với dữ liệu mẫu)."
+                        : "Đã nhận dữ liệu từ webhook.";
+                    break;
+                case "schedule-trigger":
+                    effect = $"Chạy theo lịch: {DescribeSchedule(current)} (giờ Việt Nam).";
+                    break;
+                case "http-request":
+                {
+                    var httpConfig = new HttpNodeExecutor.NodeConfig(
+                        GetString(current, "method") ?? "GET",
+                        GetString(current, "url") ?? "",
+                        GetString(current, "headers"),
+                        GetString(current, "body"),
+                        (int)(GetDecimal(current, "timeoutSeconds") ?? 15),
+                        (int)(GetDecimal(current, "retry") ?? 0),
+                        GetBool(current, "continueOnError"));
+                    if (ctx.DryRun)
+                    {
+                        effect = $"Sẽ gọi API {httpConfig.Method} " +
+                                 $"{HttpNodeExecutor.Substitute(httpConfig.Url, record, maskEnv: true)} " +
+                                 "(chạy thử nên chưa gọi thật; bấm “Chạy thật ngay” để gọi).";
+                        break;
+                    }
+                    if (httpExecutor is null)
+                    {
+                        effect = "Bước gọi API chưa sẵn sàng trên máy chủ này.";
+                        ok = false; status = "error"; stepError = effect;
+                        result.HasErrors = true;
+                        if (!httpConfig.ContinueOnError) { result.Failed = true; result.ErrorMessage = effect; stopRun = true; }
+                        break;
+                    }
+                    HttpNodeExecutor.Result http = await httpExecutor.ExecuteAsync(httpConfig, record, ct);
+                    if (http.StatusCode is { } code) record["httpStatus"] = code;
+                    record["httpBody"] = http.Body;
+                    HttpNodeExecutor.FlattenJsonResponse(http.Body, record);
+                    if (http.Success)
+                    {
+                        effect = $"Đã gọi API {httpConfig.Method} {http.DisplayUrl} → HTTP {http.StatusCode}" +
+                                 (http.Attempts > 1 ? $" (sau {http.Attempts} lần thử)" : "") + ".";
+                        result.Actions.Add(effect);
+                    }
+                    else
+                    {
+                        effect = $"Gọi API {httpConfig.Method} {http.DisplayUrl} thất bại: {http.Error}";
+                        ok = false; status = "error"; stepError = http.Error;
+                        result.HasErrors = true;
+                        if (httpConfig.ContinueOnError)
+                            effect += " Quy trình vẫn chạy tiếp vì bạn bật “tiếp tục khi lỗi”.";
+                        else { result.Failed = true; result.ErrorMessage = http.Error; stopRun = true; }
+                    }
+                    break;
+                }
                 case "condition":
                 case "segment":
                 {
@@ -121,8 +188,10 @@ public sealed class DynamicWorkflowEngine(AppDbContext db)
                         result.Rejected = true;
                         result.RejectMessage = message;
                         effect = $"Từ chối: {message}";
-                        ok = false;
-                        result.Trace.Add(new(current.Id, current.Type, current.Label, effect, ok));
+                        stopwatch.Stop();
+                        result.Trace.Add(new(current.Id, current.Type, current.Label, effect, false,
+                            "error", stopwatch.Elapsed.TotalMilliseconds, message, Snapshot(record)));
+                        AppendSkipped(result, nodes, visited);
                         return result;
                     }
                     effect = "Kiểm tra hợp lệ — đạt.";
@@ -234,8 +303,10 @@ public sealed class DynamicWorkflowEngine(AppDbContext db)
                     break;
             }
 
-            result.Trace.Add(new(current.Id, current.Type, current.Label, effect, ok));
-            if (current.Type == "end") break;
+            stopwatch.Stop();
+            result.Trace.Add(new(current.Id, current.Type, current.Label, effect, ok,
+                status, Math.Round(stopwatch.Elapsed.TotalMilliseconds, 2), stepError, Snapshot(record)));
+            if (current.Type == "end" || stopRun) break;
 
             var nextEdges = outgoing[current.Id];
             WorkflowEdge? next = branch is null
@@ -244,8 +315,35 @@ public sealed class DynamicWorkflowEngine(AppDbContext db)
                   ?? nextEdges.FirstOrDefault(e => e.Kind is "dependsOn" or "next" or "");
             current = next is null ? null : byId[next.To];
         }
+        AppendSkipped(result, nodes, visited);
         return result;
     }
+
+    private static void AppendSkipped(
+        GenericRunResult result, List<WorkflowNode> nodes, HashSet<string> visited)
+    {
+        foreach (WorkflowNode node in nodes.Where(n => !visited.Contains(n.Id))
+                     .OrderBy(n => n.Order))
+            result.Trace.Add(new(node.Id, node.Type, node.Label,
+                "Bỏ qua — quy trình không đi qua nhánh này, hoặc đã dừng trước đó.",
+                true, "skipped", 0, null, null));
+    }
+
+    /// <summary>Fact snapshot after a step, long values truncated for history storage.</summary>
+    public static Dictionary<string, object?> Snapshot(IReadOnlyDictionary<string, object?> record) =>
+        record.ToDictionary(kv => kv.Key, kv => kv.Value switch
+        {
+            string str when str.Length > 500 => (object?)(str[..500] + "…"),
+            JsonElement je => je.ValueKind == JsonValueKind.String ? je.GetString() : je.GetRawText(),
+            var v => v
+        }, StringComparer.OrdinalIgnoreCase);
+
+    public static string DescribeSchedule(WorkflowNode node) =>
+        CronSchedule.DescribeChoices(
+            GetString(node, "scheduleKind"),
+            (int?)(GetDecimal(node, "everyMinutes")),
+            GetString(node, "time"),
+            (int?)(GetDecimal(node, "weekday")));
 
     /// <summary>Published CRUD workflows matching entity/operation/timing, latest version per name.</summary>
     public async Task<List<(WorkflowDefinition Definition, WorkflowGraph Graph)>> PublishedCrudWorkflowsAsync(
@@ -477,7 +575,17 @@ public sealed class DynamicWorkflowEngine(AppDbContext db)
               : null
             : null;
 
+    public static bool GetBool(WorkflowNode node, string key) =>
+        node.Config.TryGetValue(key, out JsonElement v) &&
+        (v.ValueKind == JsonValueKind.True ||
+         (v.ValueKind == JsonValueKind.String &&
+          bool.TryParse(v.GetString(), out bool b) && b));
+
     public static decimal? GetDecimal(WorkflowNode node, string key) =>
-        node.Config.TryGetValue(key, out JsonElement v) && v.ValueKind == JsonValueKind.Number
-            ? v.GetDecimal() : null;
+        node.Config.TryGetValue(key, out JsonElement v)
+            ? v.ValueKind == JsonValueKind.Number ? v.GetDecimal()
+              : v.ValueKind == JsonValueKind.String &&
+                decimal.TryParse(v.GetString(), NumberStyles.Any, CultureInfo.InvariantCulture, out decimal d)
+                ? d : null
+            : null;
 }

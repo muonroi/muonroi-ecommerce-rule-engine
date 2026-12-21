@@ -18,7 +18,8 @@ namespace MuonroiRuleEngine.Api.Pdf;
 /// designer (controls stack inside bands), not pixel-absolute positioning.
 /// Page size/orientation/margins are real PdfRenderOptions.
 /// </summary>
-public sealed partial class StudioPdfRenderer(IMPdfService pdf)
+public sealed partial class StudioPdfRenderer(IMPdfService pdf,
+    Muonroi.Logging.Abstractions.IMLog<StudioPdfRenderer>? log = null)
 {
     public static readonly string[] KnownBlockTypes =
     [
@@ -55,7 +56,13 @@ public sealed partial class StudioPdfRenderer(IMPdfService pdf)
             TemplateId = "studio-" + template.DocumentType
         };
         using var ms = new MemoryStream();
+        var stopwatch = System.Diagnostics.Stopwatch.StartNew();
         PdfRenderResult result = await pdf.RenderAsync(html, ms, options, ct);
+        stopwatch.Stop();
+        log?.Info("PDF rendered: template {TemplateName} type {DocumentType}, {PageCount} pages, " +
+                  "{ByteCount} bytes, {DurationMs}ms",
+            template.Name, template.DocumentType, result.PageCount, ms.Length,
+            Math.Round(stopwatch.Elapsed.TotalMilliseconds, 1));
         return (ms.ToArray(), result);
     }
 

@@ -19,6 +19,9 @@
     <!-- OSS license governance (verifier). Commercial .Web packages are only
          registered at startup when a valid license + MUONROI_ENABLE_LICENSED_WEB=true. -->
     <PackageReference Include="Muonroi.Governance" Version="3.0.0" />
+    <!-- Muonroi structured logging: IMLog<T> + ECS console formatter + masking. -->
+    <PackageReference Include="Muonroi.Logging" Version="3.0.0" />
+    <PackageReference Include="Muonroi.Logging.Console" Version="3.0.0" />
     <PackageReference Include="Muonroi.RuleEngine.Runtime.Web" Version="3.0.0" />
     <PackageReference Include="Muonroi.RuleEngine.DecisionTable.Web" Version="3.0.0" />
     <PackageReference Include="Muonroi.RuleEngine.SourceGenerators" Version="3.0.0"
