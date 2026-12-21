@@ -2,8 +2,11 @@ using System.Diagnostics;
 using System.Globalization;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
+using Muonroi.RuleEngine.DecisionTable;
+using Muonroi.RuleEngine.DecisionTable.Models;
 using MuonroiRuleEngine.Api.Data;
 using MuonroiRuleEngine.Api.Domain;
+using MuonroiRuleEngine.Api.Pdf;
 
 namespace MuonroiRuleEngine.Api.Services;
 
@@ -52,7 +55,8 @@ public static class DynamicSchemas
 /// persisted and effects are reported as "sẽ ..." (will happen).
 /// Notification/campaign sending is outbox-only by design (no real email/SMS).
 /// </summary>
-public sealed class DynamicWorkflowEngine(AppDbContext db, HttpNodeExecutor? httpExecutor = null)
+public sealed class DynamicWorkflowEngine(AppDbContext db, HttpNodeExecutor? httpExecutor = null,
+    IDecisionTableExecutor? tableExecutor = null, StudioPdfRenderer? pdfRenderer = null)
 {
     public static readonly string[] GenericTypes =
     [
@@ -175,7 +179,7 @@ public sealed class DynamicWorkflowEngine(AppDbContext db, HttpNodeExecutor? htt
                 {
                     bool matched = EvaluateCondition(current, record);
                     branch = matched ? "true" : "false";
-                    effect = $"Điều kiện {DescribeCondition(current)} → {(matched ? "ĐÚNG" : "SAI")}.";
+                    effect = $"Điều kiện {DescribeCondition(current, record)} → {(matched ? "ĐÚNG" : "SAI")}.";
                     ok = matched;
                     break;
                 }
@@ -221,13 +225,15 @@ public sealed class DynamicWorkflowEngine(AppDbContext db, HttpNodeExecutor? htt
                 }
                 case "approval":
                 {
-                    string subject = GetString(current, "message") ?? "Yêu cầu duyệt";
+                    // {fact} placeholders render like notification messages.
+                    string subject = RenderTemplate(
+                        GetString(current, "message") ?? "Yêu cầu duyệt", record);
                     if (record.ContainsKey("status")) record["status"] = "pending-approval";
                     effect = ctx.DryRun
                         ? $"Sẽ tạo yêu cầu duyệt: {subject}."
                         : $"Đã tạo yêu cầu duyệt: {subject}.";
                     if (!ctx.DryRun) await AddOutboxAsync(ctx, "approval", "approver", subject,
-                        $"Entity {ctx.Entity} ({ctx.Operation}): {JsonSerializer.Serialize(record)}", ct);
+                        $"Entity {ctx.Entity} ({ctx.Operation}): {WorkflowRunService.MaskedJson(record)}", ct);
                     result.Actions.Add(effect);
                     break;
                 }
@@ -282,20 +288,32 @@ public sealed class DynamicWorkflowEngine(AppDbContext db, HttpNodeExecutor? htt
                 }
                 case "generatePdf":
                 {
-                    string docType = GetString(current, "documentType") ?? "invoice";
-                    effect = ctx.DryRun
-                        ? $"Sẽ xếp hàng tạo PDF ({docType}) vào outbox."
-                        : $"Đã xếp hàng tạo PDF ({docType}) vào outbox — tải từ PDF Studio.";
-                    if (!ctx.DryRun)
-                        await AddOutboxAsync(ctx, "pdf", ctx.Entity, $"PDF {docType}",
-                            JsonSerializer.Serialize(record), ct);
-                    result.Actions.Add(effect);
+                    (effect, ok, stepError) = await RunGeneratePdfAsync(current, record, ctx, ct);
+                    if (!ok)
+                    {
+                        status = "error";
+                        result.HasErrors = true;
+                        result.Failed = true;
+                        result.ErrorMessage = stepError;
+                        stopRun = true;
+                    }
+                    else result.Actions.Add(effect);
                     break;
                 }
                 case "decisionTable":
-                    effect = $"Bảng quyết định '{GetString(current, "tableId") ?? "discount-pricing"}' " +
-                             "(chạy đầy đủ trong template Pricing).";
+                {
+                    (effect, ok, stepError) = await RunDecisionTableAsync(current, record, ctx, ct);
+                    if (!ok)
+                    {
+                        status = "error";
+                        result.HasErrors = true;
+                        result.Failed = true;
+                        result.ErrorMessage = stepError;
+                        stopRun = true;
+                    }
+                    else result.Actions.Add(effect);
                     break;
+                }
                 case "end":
                     effect = "Kết thúc quy trình.";
                     break;
@@ -318,6 +336,227 @@ public sealed class DynamicWorkflowEngine(AppDbContext db, HttpNodeExecutor? htt
         }
         AppendSkipped(result, nodes, visited);
         return result;
+    }
+
+    /// <summary>
+    /// Real FEEL decision-table lookup (also in dry-run: read-only).
+    /// Inputs come from inputMapping lines "column=fact" (empty mapping =
+    /// same-named facts); outputs are written back to the record by output
+    /// column name, plus decisionTableMatched / decisionTableRow.
+    /// Tenant table wins, "default" tenant is the fallback.
+    /// </summary>
+    private async Task<(string Effect, bool Ok, string? Error)> RunDecisionTableAsync(
+        WorkflowNode node, Dictionary<string, object?> record, Context ctx, CancellationToken ct)
+    {
+        string tableId = (GetString(node, "tableId") ?? "").Trim();
+        if (tableId.Length == 0)
+        {
+            string msg = "Bước bảng quyết định chưa chọn bảng. Hãy bấm vào bước và chọn bảng quyết định.";
+            return (msg, false, msg);
+        }
+        if (tableExecutor is null)
+        {
+            string msg = "Bảng quyết định chưa sẵn sàng trên máy chủ này.";
+            return (msg, false, msg);
+        }
+        DecisionTableRecord? tableRecord =
+            await db.DecisionTables.AsNoTracking()
+                .FirstOrDefaultAsync(t => t.TenantId == ctx.TenantId && t.TableId == tableId, ct)
+            ?? await db.DecisionTables.AsNoTracking()
+                .FirstOrDefaultAsync(t => t.TenantId == "default" && t.TableId == tableId, ct);
+        if (tableRecord is null)
+        {
+            string msg = $"Không tìm thấy bảng quyết định '{tableId}'. " +
+                         "Hãy kiểm tra lại bảng đã chọn trong bước này.";
+            return (msg, false, msg);
+        }
+        try
+        {
+            DecisionTable table = JsonSerializer.Deserialize<DecisionTable>(
+                    tableRecord.TableJson, SeedData.JsonOptions)
+                ?? throw new InvalidOperationException("Bảng quyết định bị hỏng dữ liệu.");
+            var mapping = ParseInputMapping(GetString(node, "inputMapping"));
+            var inputs = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase);
+            foreach (DecisionTableColumn column in table.InputColumns)
+            {
+                string factName = mapping.GetValueOrDefault(column.Name, column.Name);
+                record.TryGetValue(factName, out object? value);
+                inputs[column.Name] = NormalizeFactValue(value);
+            }
+            DecisionTableExecutionResult exec =
+                await tableExecutor.ExecuteAsync(table, inputs, ct);
+            record["decisionTableMatched"] = exec.Matched;
+            record["decisionTableRow"] = exec.MatchedRowIds.FirstOrDefault();
+            if (!exec.Matched || exec.Outputs.Count == 0)
+                return ($"Bảng quyết định '{tableRecord.Name}' không khớp dòng nào " +
+                        "với dữ liệu hiện tại.", true, null);
+            var written = new List<string>();
+            foreach (var rowOutput in exec.Outputs)
+                foreach ((string key, object? value) in rowOutput.Outputs)
+                {
+                    object? normalized = NormalizeFactValue(value);
+                    record[key] = normalized;
+                    string text = $"{key} = {FormatValue(normalized)}";
+                    if (!written.Contains(text)) written.Add(text);
+                }
+            string row = exec.MatchedRowIds.FirstOrDefault() ?? "-";
+            return ($"Bảng quyết định '{tableRecord.Name}' khớp dòng '{row}': " +
+                    $"{string.Join(", ", written)}.", true, null);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            string msg = $"Bảng quyết định '{tableRecord.Name}' chạy lỗi: {ex.Message}";
+            return (msg, false, msg);
+        }
+    }
+
+    /// <summary>Parse "column=fact" lines (newline or ';' separated).</summary>
+    public static Dictionary<string, string> ParseInputMapping(string? mapping)
+    {
+        var result = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        if (string.IsNullOrWhiteSpace(mapping)) return result;
+        foreach (string line in mapping.Split(['\n', ';'],
+                     StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            int eq = line.IndexOf('=');
+            if (eq <= 0) continue;
+            string column = line[..eq].Trim();
+            string fact = line[(eq + 1)..].Trim();
+            if (column.Length > 0 && fact.Length > 0) result[column] = fact;
+        }
+        return result;
+    }
+
+    /// <summary>Normalize fact/output values for FEEL and the record:
+    /// JsonElement unwrapped, floating point becomes decimal (0.05 stays 0.05).</summary>
+    public static object? NormalizeFactValue(object? value) => value switch
+    {
+        null => null,
+        JsonElement je => je.ValueKind switch
+        {
+            JsonValueKind.Number => je.GetDecimal(),
+            JsonValueKind.String => je.GetString(),
+            JsonValueKind.True => true,
+            JsonValueKind.False => false,
+            JsonValueKind.Null => null,
+            _ => je.GetRawText()
+        },
+        double d => Convert.ToDecimal(d, CultureInfo.InvariantCulture),
+        float f => Convert.ToDecimal(f, CultureInfo.InvariantCulture),
+        int i => (decimal)i,
+        long l => (decimal)l,
+        _ => value
+    };
+
+    /// <summary>
+    /// Real PDF generation from current facts. Template chosen by templateId
+    /// (numeric id or name, tenant first then "default" fallback); empty or
+    /// unknown falls back to the default template for documentType.
+    /// Dry-run renders for real (to report size) but stores nothing.
+    /// Real runs store the file and expose pdfFileId/pdfDownloadUrl/pdfBytes.
+    /// </summary>
+    private async Task<(string Effect, bool Ok, string? Error)> RunGeneratePdfAsync(
+        WorkflowNode node, Dictionary<string, object?> record, Context ctx, CancellationToken ct)
+    {
+        string docType = (GetString(node, "documentType") ?? "invoice").Trim();
+        if (docType.Length == 0) docType = "invoice";
+        string templateId = (GetString(node, "templateId") ?? "").Trim();
+        if (pdfRenderer is null)
+        {
+            string msg = "Tạo PDF chưa sẵn sàng trên máy chủ này.";
+            return (msg, false, msg);
+        }
+        try
+        {
+            PdfTemplate template;
+            string templateName;
+            bool usedFallback = false;
+            PdfTemplateDefinition? def = null;
+            if (templateId.Length > 0)
+            {
+                bool numeric = int.TryParse(templateId, out int templateNumericId);
+                var candidates = await db.PdfTemplates.AsNoTracking()
+                    .Where(t => (t.TenantId == ctx.TenantId || t.TenantId == "default") &&
+                                (numeric ? t.Id == templateNumericId : t.Name == templateId))
+                    .OrderByDescending(t => t.Version).ToListAsync(ct);
+                def = candidates.FirstOrDefault(t => t.TenantId == ctx.TenantId)
+                      ?? candidates.FirstOrDefault();
+            }
+            if (def is not null)
+            {
+                template = JsonSerializer.Deserialize<PdfTemplate>(
+                        def.TemplateJson, SeedData.JsonOptions)
+                    ?? StudioDefaults.DefaultPdfTemplate(docType);
+                templateName = def.Name;
+                if (string.IsNullOrWhiteSpace(template.DocumentType))
+                    template.DocumentType = docType;
+            }
+            else
+            {
+                template = StudioDefaults.DefaultPdfTemplate(docType);
+                templateName = template.Name;
+                usedFallback = templateId.Length > 0;
+            }
+
+            Shop? shop = await db.Shops.AsNoTracking()
+                .FirstOrDefaultAsync(s => s.TenantId == ctx.TenantId, ct)
+                ?? await db.Shops.AsNoTracking()
+                    .FirstOrDefaultAsync(s => s.TenantId == "default", ct);
+            var shopSettings = shop is null
+                ? new ShopSettings(ctx.TenantId, "Muonroi Store", "#0c6b6b", "USD",
+                    1000m, 0.40m, 60)
+                : new ShopSettings(shop.TenantId, shop.ShopName, shop.BrandColor,
+                    shop.Currency, shop.HighValueThreshold, shop.MaxDiscountRate,
+                    shop.ReviewRiskScoreThreshold);
+
+            (byte[] bytes, _) = await pdfRenderer.RenderFromFactsAsync(
+                template, record, shopSettings, ct);
+            string sizeKb = (bytes.Length / 1024.0).ToString("0.#", CultureInfo.InvariantCulture);
+            string fallbackNote = usedFallback
+                ? " (không tìm thấy mẫu đã chọn nên dùng mẫu mặc định)" : "";
+            if (ctx.DryRun)
+                return ($"Sẽ tạo PDF {PdfTypeLabel(docType)} theo mẫu '{templateName}'" +
+                        $"{fallbackNote}, dung lượng khoảng {sizeKb} KB. " +
+                        "Chạy thử nên chưa lưu file.", true, null);
+
+            var file = new GeneratedPdfFile
+            {
+                TenantId = ctx.TenantId,
+                FileName = $"{SanitizeFilePart(docType)}-{DateTime.UtcNow:yyyyMMddHHmmss}.pdf",
+                TemplateName = templateName,
+                DocumentType = docType,
+                Bytes = bytes
+            };
+            db.GeneratedPdfFiles.Add(file);
+            await db.SaveChangesAsync(ct);
+            string downloadUrl = $"/api/studio/pdf-files/{file.Id}";
+            record["pdfFileId"] = file.Id.ToString();
+            record["pdfDownloadUrl"] = downloadUrl;
+            record["pdfBytes"] = bytes.Length;
+            await AddOutboxAsync(ctx, "pdf", ctx.Entity,
+                $"PDF {PdfTypeLabel(docType)} — {templateName}",
+                $"Đã tạo PDF theo mẫu '{templateName}' ({sizeKb} KB). Tải tại: {downloadUrl}", ct);
+            return ($"Đã tạo PDF {PdfTypeLabel(docType)} theo mẫu '{templateName}'" +
+                    $"{fallbackNote} ({sizeKb} KB). Tải tại: {downloadUrl}", true, null);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            string msg = $"Tạo PDF lỗi: {ex.Message}";
+            return (msg, false, msg);
+        }
+    }
+
+    private static string PdfTypeLabel(string docType) => docType switch
+    {
+        "quotation" => "báo giá",
+        "decision-report" => "báo cáo quyết định",
+        _ => "hoá đơn"
+    };
+
+    private static string SanitizeFilePart(string value)
+    {
+        string cleaned = new(value.Where(c => char.IsLetterOrDigit(c) || c == '-').ToArray());
+        return cleaned.Length > 0 ? cleaned : "document";
     }
 
     private static void AppendSkipped(
@@ -378,7 +617,9 @@ public sealed class DynamicWorkflowEngine(AppDbContext db, HttpNodeExecutor? htt
     {
         string field = GetString(node, "field") ?? "";
         string op = GetString(node, "operator") ?? "eq";
-        string rawValue = GetString(node, "value") ?? "";
+        // {{fact}} in the comparison value resolves against current facts,
+        // so a condition can compare two fields (total >= {{minTotal}}).
+        string rawValue = ResolveDoubleBrace(GetString(node, "value") ?? "", record);
         record.TryGetValue(field, out object? actual);
 
         if (op is "isEmpty") return actual is null || actual.ToString()!.Length == 0;
@@ -407,7 +648,8 @@ public sealed class DynamicWorkflowEngine(AppDbContext db, HttpNodeExecutor? htt
         };
     }
 
-    public static string DescribeCondition(WorkflowNode node)
+    public static string DescribeCondition(WorkflowNode node,
+        IReadOnlyDictionary<string, object?>? record = null)
     {
         string opLabel = (GetString(node, "operator") ?? "eq") switch
         {
@@ -415,8 +657,31 @@ public sealed class DynamicWorkflowEngine(AppDbContext db, HttpNodeExecutor? htt
             "contains" => "chứa", "in" => "thuộc", "isEmpty" => "trống", "notEmpty" => "không trống",
             var o => o
         };
-        return $"{GetString(node, "field")} {opLabel} {GetString(node, "value")}";
+        string value = GetString(node, "value") ?? "";
+        if (record is not null) value = ResolveDoubleBrace(value, record);
+        return $"{GetString(node, "field")} {opLabel} {value}";
     }
+
+    /// <summary>Replace {{fact}} placeholders with current fact values.</summary>
+    public static string ResolveDoubleBrace(string template,
+        IReadOnlyDictionary<string, object?> record)
+    {
+        string result = template;
+        foreach ((string key, object? value) in record)
+            result = result.Replace("{{" + key + "}}", FormatFactForTemplate(value),
+                StringComparison.OrdinalIgnoreCase);
+        return result;
+    }
+
+    private static string FormatFactForTemplate(object? value) => value switch
+    {
+        null => "",
+        decimal d => d.ToString(CultureInfo.InvariantCulture),
+        double db => db.ToString(CultureInfo.InvariantCulture),
+        JsonElement je => je.ValueKind == JsonValueKind.String
+            ? je.GetString() ?? "" : je.GetRawText(),
+        _ => value.ToString() ?? ""
+    };
 
     private static string DescribeTrigger(WorkflowNode node)
     {
@@ -552,11 +817,13 @@ public sealed class DynamicWorkflowEngine(AppDbContext db, HttpNodeExecutor? htt
         await db.SaveChangesAsync(ct);
     }
 
-    private static string RenderTemplate(string template, IReadOnlyDictionary<string, object?> record)
+    /// <summary>Render {fact} (and {{fact}}) placeholders in messages.</summary>
+    public static string RenderTemplate(string template,
+        IReadOnlyDictionary<string, object?> record)
     {
-        string result = template;
+        string result = ResolveDoubleBrace(template, record);
         foreach ((string key, object? value) in record)
-            result = result.Replace("{" + key + "}", value?.ToString() ?? "",
+            result = result.Replace("{" + key + "}", FormatFactForTemplate(value),
                 StringComparison.OrdinalIgnoreCase);
         return result;
     }

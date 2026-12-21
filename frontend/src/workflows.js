@@ -94,7 +94,7 @@ export async function loadMyWorkflows() {
   try {
     const list = await client().workflows.list();
     $('myWorkflows').innerHTML = list.length
-      ? `<table><tr><th>Tên</th><th>Bắt đầu bằng</th><th>Trạng thái</th><th>Phiên bản</th><th>Cập nhật</th><th></th></tr>
+      ? `<div class="table-wrap"><table><tr><th>Tên</th><th>Bắt đầu bằng</th><th>Trạng thái</th><th>Phiên bản</th><th>Cập nhật</th><th></th></tr>
         ${list.map(w => `<tr>
           <td><strong>${esc(w.name)}</strong>
             ${w.createdBy === 'agent' ? `<span class="agent-badge" title="Do agent ${esc(w.agentName || '')} tạo — bạn duyệt rồi xuất bản">${icon('bot', 13)} Agent tạo</span>` : ''}
@@ -109,7 +109,7 @@ export async function loadMyWorkflows() {
             <button class="btn secondary small" data-wf-dup="${w.id}">Nhân bản</button>
             <button class="btn secondary small" data-wf-rename="${w.id}" data-wf-name="${esc(w.name)}">Đổi tên</button>
             <button class="btn secondary small" data-wf-del="${w.id}" data-wf-name="${esc(w.name)}">Xoá</button>
-          </td></tr>`).join('')}</table>`
+          </td></tr>`).join('')}</table></div>`
       : '<p class="muted">Chưa có workflow nào. Bấm “＋ Tạo workflow mới” để dựng cái đầu tiên.</p>';
     $('myWorkflows').querySelectorAll('[data-wf-open]').forEach(b =>
       b.addEventListener('click', () => openSavedWorkflow(Number(b.dataset.wfOpen))));

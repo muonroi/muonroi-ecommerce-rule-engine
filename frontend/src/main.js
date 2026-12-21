@@ -3,7 +3,7 @@
 import { S } from './state.js';
 import { api, initApiKeyField, loadUiActivation } from './api.js';
 import { initAuth } from './auth.js';
-import { fitToView, initWorkflowEditor, refreshWorkflow, renderWizard } from './workflow-editor.js';
+import { fitToView, initWorkflowEditor, refreshUiOptions, refreshWorkflow, renderWizard } from './workflow-editor.js';
 import { loadData, loadSchemas, renderDataForm, saveDataRecord } from './data.js';
 import { cart, loadUiContract, snapshot } from './workflow-utils.js';
 import { BAND_LABELS, loadSavedPdfTemplates, renderBands, renderFieldList, renderPdfPreview, renderPdfProps, savePdfTemplate, schedulePdfPreview } from './pdf-designer.js';
@@ -24,6 +24,7 @@ export function switchTab(name) {
   // The initial template load fits while the workflow tab is hidden; refit
   // once with the real canvas size when the user first opens the tab.
   if (name === 'workflow' && !workflowFitted) { workflowFitted = true; fitToView(); }
+  if (name === 'workflow') refreshUiOptions(true); // fresh table/template options
   if (name === 'dashboard') loadDashboard();
   if (name === 'admin') loadAdmin();
   if (name === 'outbox') loadOutbox();

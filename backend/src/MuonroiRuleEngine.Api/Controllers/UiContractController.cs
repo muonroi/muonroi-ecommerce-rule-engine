@@ -1,6 +1,8 @@
 using System.Text;
+using System.Text.Json;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
+using Muonroi.RuleEngine.DecisionTable.Models;
 using MuonroiRuleEngine.Api.Data;
 using MuonroiRuleEngine.Api.Services;
 
@@ -48,13 +50,18 @@ public sealed class UiContractController(
     [HttpPost("activation-token")]
     public async Task<IActionResult> ActivationToken(CancellationToken ct)
     {
-        UserAuthService.SessionUser? user = auth.Resolve(HttpContext);
-        if (user is null)
-            return Unauthorized(new
+        // Fresh DB check so role/permission changes and suspensions apply
+        // immediately; the token embeds current permissions, not stale claims.
+        UserAuthService.FreshSession fresh = await auth.ResolveFreshAsync(db, HttpContext, ct);
+        if (!fresh.Ok)
+            return StatusCode(fresh.Status, new
             {
-                error = "Bạn cần đăng nhập trước khi kích hoạt giao diện. " +
-                        "Hãy đăng nhập ở Muonroi Studio (có sẵn tài khoản demo để thử ngay)."
+                error = fresh.Status == StatusCodes.Status401Unauthorized
+                    ? "Bạn cần đăng nhập trước khi kích hoạt giao diện. " +
+                      "Hãy đăng nhập ở Muonroi Studio (có sẵn tài khoản demo để thử ngay)."
+                    : fresh.Error
             });
+        UserAuthService.SessionUser user = fresh.User!;
         string? edition = await db.Shops
             .Where(s => s.TenantId == user.TenantId)
             .Select(s => s.Edition).FirstOrDefaultAsync(ct);
@@ -72,6 +79,74 @@ public sealed class UiContractController(
             features = result.Features,
             scope = result.Scope,
             limited = result.Limited
+        });
+    }
+
+    /// <summary>Dynamic dropdown options for config fields with an
+    /// optionsSource in the contract (decisionTables / pdfTemplates), plus
+    /// editions and the permission catalog. Public read, names only: tenant
+    /// rows win over the "default" tenant fallback, deduped by table id /
+    /// template name (latest template version).</summary>
+    [HttpGet("options")]
+    public async Task<IActionResult> Options(
+        [FromQuery] string tenantId = "default", CancellationToken ct = default)
+    {
+        tenantId = string.IsNullOrWhiteSpace(tenantId) ? "default" : tenantId.Trim();
+        var tableRecords = await db.DecisionTables.AsNoTracking()
+            .Where(t => t.TenantId == tenantId || t.TenantId == "default")
+            .OrderBy(t => t.TableId).ToListAsync(ct);
+        var decisionTables = tableRecords
+            .GroupBy(t => t.TableId, StringComparer.OrdinalIgnoreCase)
+            .Select(g => g.FirstOrDefault(t => t.TenantId == tenantId) ?? g.First())
+            .Select(r =>
+            {
+                DecisionTable? table = null;
+                try
+                {
+                    table = JsonSerializer.Deserialize<DecisionTable>(
+                        r.TableJson, SeedData.JsonOptions);
+                }
+                catch (JsonException) { /* name-only fallback below */ }
+                return new
+                {
+                    value = r.TableId,
+                    label = r.Name,
+                    inputs = (table?.InputColumns ?? []).Select(c => new
+                    {
+                        name = c.Name,
+                        label = string.IsNullOrWhiteSpace(c.Label) ? c.Name : c.Label
+                    }),
+                    outputs = (table?.OutputColumns ?? []).Select(c => new
+                    {
+                        name = c.Name,
+                        label = string.IsNullOrWhiteSpace(c.Label) ? c.Name : c.Label
+                    })
+                };
+            }).ToList();
+
+        var templateRecords = await db.PdfTemplates.AsNoTracking()
+            .Where(t => t.TenantId == tenantId || t.TenantId == "default")
+            .OrderByDescending(t => t.Version).ToListAsync(ct);
+        var pdfTemplates = templateRecords
+            .GroupBy(t => t.Name, StringComparer.OrdinalIgnoreCase)
+            .Select(g => g.FirstOrDefault(t => t.TenantId == tenantId) ?? g.First())
+            .OrderBy(t => t.Name)
+            .Select(t => new
+            {
+                value = t.Id.ToString(),
+                label = $"{t.Name} (v{t.Version})",
+                documentType = t.DocumentType
+            }).ToList();
+
+        return Ok(new
+        {
+            decisionTables,
+            pdfTemplates,
+            editions = Permissions.Editions,
+            permissions = Permissions.Catalog.Select(c => new
+            {
+                key = c.Key, labelVi = c.LabelVi
+            })
         });
     }
 

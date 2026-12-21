@@ -13,7 +13,7 @@ export async function loadRuns(selectRunId) {
   try {
     const runs = await client().runs.list({tenantId: 'default', take: 50});
     $('runsList').innerHTML = runs.length
-      ? `<table><tr><th>Thời gian</th><th>Workflow</th><th>Kích hoạt</th><th>Kết quả</th><th>Thời lượng</th></tr>
+      ? `<div class="table-wrap"><table><tr><th>Thời gian</th><th>Workflow</th><th>Kích hoạt</th><th>Kết quả</th><th>Thời lượng</th></tr>
         ${runs.map(r => {
           const [cls, label] = RUN_STATUS_LABELS[r.status] || ['skipped', r.status];
           return `<tr class="run-row" data-run-id="${r.id}">
@@ -23,7 +23,7 @@ export async function loadRuns(selectRunId) {
             <td>${esc(RUN_TRIGGER_LABELS[r.triggerType] || r.triggerType)}</td>
             <td><span class="run-badge ${cls}">${label}</span></td>
             <td>${r.durationMs >= 1000 ? (r.durationMs / 1000).toFixed(1) + ' giây' : Math.round(r.durationMs) + ' ms'}</td></tr>`;
-        }).join('')}</table>`
+        }).join('')}</table></div>`
       : '<p class="muted">Chưa có lần chạy thật nào. Xuất bản workflow webhook rồi gửi thử, ' +
         'hoặc bấm “Chạy thật ngay” ở cột chạy thử của workflow.</p>';
     $('runsList').querySelectorAll('[data-run-id]').forEach(row =>
@@ -42,15 +42,18 @@ export async function loadRunDetail(runId) {
         ${r.durationMs >= 1000 ? (r.durationMs / 1000).toFixed(1) + ' giây' : Math.round(r.durationMs) + ' ms'}</p>
       ${r.error ? `<div class="issue error" style="background:#fde8e8;border-radius:10px;padding:11px">${icon('ban', 15)} ${esc(r.error)}</div>` : ''}
       <details><summary><strong>Dữ liệu đầu vào</strong></summary>
-        <pre style="background:#f4f7f7;border-radius:8px;padding:9px;overflow:auto;font-size:12px">${esc(JSON.stringify(r.input, null, 2))}</pre></details>
+        <pre class="json-pre">${esc(JSON.stringify(r.input, null, 2))}</pre></details>
+      ${r.output?.pdfDownloadUrl ? `<p><a class="btn primary" href="${esc(r.output.pdfDownloadUrl)}" download>${icon('download', 15)} Tải PDF đã tạo</a></p>` : ''}
       <ol class="step-timeline">
         ${r.steps.map(st => `<li class="${esc(st.status)}">
           <strong>${st.status === 'skipped' ? 'Bỏ qua' : st.status === 'error' ? 'Lỗi' : 'Đã chạy'} — ${esc(st.label)}</strong>
           ${st.durationMs ? `<span class="muted">(${Math.round(st.durationMs)} ms)</span>` : ''}
           <br/>${esc(st.effectText)}
           ${st.error && st.status === 'error' ? `<br/><span style="color:var(--bad)">${esc(st.error)}</span>` : ''}
+          ${st.output?.pdfDownloadUrl
+            ? `<br/><a class="btn small primary" href="${esc(st.output.pdfDownloadUrl)}" download>${icon('download', 14)} Tải PDF đã tạo</a>` : ''}
           ${st.output && Object.keys(st.output).length
-            ? `<details><summary class="muted">Dữ liệu sau bước này</summary><pre>${esc(JSON.stringify(st.output, null, 2))}</pre></details>` : ''}
+            ? `<details><summary class="muted">Dữ liệu sau bước này</summary><pre class="json-pre">${esc(JSON.stringify(st.output, null, 2))}</pre></details>` : ''}
         </li>`).join('')}
       </ol>`;
   } catch (e) { $('runDetail').textContent = e.message; }
@@ -66,7 +69,7 @@ export async function loadLogs() {
     const levelBadge = lvl => lvl === 'Error' || lvl === 'Critical' ? 'error'
       : lvl === 'Warning' ? 'partial' : lvl === 'Debug' ? 'skipped' : 'ok';
     $('logsList').innerHTML = data.entries.length
-      ? `<table class="log-table"><tr><th>Thời gian</th><th>Mức</th><th>Nội dung</th></tr>
+      ? `<div class="table-wrap"><table class="log-table"><tr><th>Thời gian</th><th>Mức</th><th>Nội dung</th></tr>
         ${data.entries.map(e => `<tr>
           <td style="white-space:nowrap">${esc(new Date(e.timeUtc).toLocaleTimeString('vi-VN'))}</td>
           <td><span class="run-badge ${levelBadge(e.level)}">${esc(e.level)}</span></td>
@@ -74,7 +77,7 @@ export async function loadLogs() {
             <br/><span class="muted">${esc(e.category.split('.').pop())}${
               e.properties?.CorrelationId ? ' · mã truy vết ' + esc(String(e.properties.CorrelationId).slice(0, 8)) : ''}${
               e.properties?.WorkflowRunId ? ' · lần chạy ' + esc(String(e.properties.WorkflowRunId).slice(0, 8)) : ''}</span></td>
-        </tr>`).join('')}</table>`
+        </tr>`).join('')}</table></div>`
       : '<p class="muted">Chưa có dòng log nào khớp. Hãy chạy thử một workflow hoặc tính giá rồi quay lại.</p>';
   } catch (e) {
     $('logsList').innerHTML = `<div class="issue warning" style="background:#fff3cd;border-radius:10px;padding:11px">
@@ -88,10 +91,10 @@ export async function loadOutbox() {
   try {
     const items = await api('/api/studio/outbox?tenantId=default&take=50');
     $('outboxList').innerHTML = items.length
-      ? `<table><tr><th>Thời gian</th><th>Loại</th><th>Người nhận</th><th>Nội dung</th></tr>
+      ? `<div class="table-wrap"><table><tr><th>Thời gian</th><th>Loại</th><th>Người nhận</th><th>Nội dung</th></tr>
          ${items.map(o => `<tr><td>${esc(new Date(o.createdAt).toLocaleString('vi-VN'))}</td>
            <td>${esc(o.kind)}</td><td>${esc(o.recipient)}</td>
-           <td><strong>${esc(o.subject)}</strong><br/><span class="muted">${esc(String(o.body).slice(0, 180))}</span></td></tr>`).join('')}</table>`
+           <td><strong>${esc(o.subject)}</strong><br/><span class="muted">${esc(String(o.body).slice(0, 180))}</span></td></tr>`).join('')}</table></div>`
       : '<p class="muted">Hộp thư đi đang trống. Chạy campaign hoặc xuất bản quy tắc thông báo để thấy nội dung tại đây.</p>';
   } catch (e) { $('outboxList').textContent = e.message; }
 }

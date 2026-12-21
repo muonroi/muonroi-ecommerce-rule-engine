@@ -121,9 +121,10 @@
         <h2>Quản trị người dùng &amp; shop</h2>
         <button class="btn secondary small" id="adminRefresh" type="button">Tải lại</button>
       </div>
-      <p class="muted">Quản trị shop xem người dùng trong shop của mình; quản trị hệ thống (host)
-        xem mọi shop (tenant) và người dùng của từng shop. Mục nào bạn không có quyền,
-        hệ thống sẽ nói rõ bằng tiếng Việt — dữ liệu luôn được máy chủ kiểm tra lại.</p>
+      <p class="muted">Quản trị shop tạo/mời người dùng, đổi vai trò, cấp quyền theo tính năng,
+        tạm khoá tài khoản và đặt lại mật khẩu trong shop của mình; quản trị hệ thống (host)
+        còn tạo shop mới, đổi gói và tạm khoá shop. Mật khẩu tạm chỉ hiện một lần sau khi tạo/đặt lại.
+        Mục nào bạn không có quyền, hệ thống sẽ nói rõ bằng tiếng Việt — dữ liệu luôn được máy chủ kiểm tra lại.</p>
       <div id="adminBody"><p class="muted">Đang kiểm tra đăng nhập…</p></div>
     </div>
   </section>
@@ -322,8 +323,8 @@
       <div class="toolbar-group">
         <label class="inline">Mức độ
           <select id="logLevel">
-            <option value="">Tất cả</option><option>Information</option>
-            <option>Warning</option><option>Error</option><option>Debug</option>
+            <option value="">Tất cả</option><option value="Information">Thông tin</option>
+            <option value="Warning">Cảnh báo</option><option value="Error">Lỗi</option><option value="Debug">Gỡ lỗi</option>
           </select></label>
         <input id="logSearch" type="search" placeholder="Tìm trong log… (vd: Pricing, webhook, agent)"
           aria-label="Tìm trong log" style="min-width:260px"/>

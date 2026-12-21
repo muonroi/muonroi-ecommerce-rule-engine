@@ -5,6 +5,7 @@
    CRUD, campaigns, pricing simulation, AI builder). User-facing strings
    stay Vietnamese. */
 import { createMuonroiClient } from '@muonroi/ui-engine-client';
+import { S } from './state.js';
 import { $, toast } from './util.js';
 
 /** User session (login) storage: sessionStorage only, cleared on logout. */
@@ -49,6 +50,33 @@ export async function api(path, options = {}) {
     if (e && e.data === undefined) e.data = e.body ?? null;
     throw e;
   }
+}
+
+function sessionTenantId() {
+  try {
+    return JSON.parse(sessionStorage.getItem('muonroi-auth-user') || 'null')?.tenantId || undefined;
+  } catch { return undefined; }
+}
+
+/**
+ * Dynamic panel/admin options (decision tables, PDF templates, editions,
+ * permissions) from client().uiOptions(tenantId), cached in S.uiOptions.
+ * Silent fallback: an older SDK without uiOptions, or a failed request,
+ * keeps the previous cache (or null) and the UI uses built-in options.
+ */
+export async function loadUiOptions(tenantId, {force = false} = {}) {
+  const tid = tenantId ?? sessionTenantId();
+  if (!force && S.uiOptions && S.uiOptionsTenantId === (tid || null)) return S.uiOptions;
+  try {
+    const sdk = client();
+    if (typeof sdk.uiOptions !== 'function') return S.uiOptions;
+    const options = await sdk.uiOptions(tid || undefined);
+    if (options) {
+      S.uiOptions = options;
+      S.uiOptionsTenantId = tid || null;
+    }
+  } catch { /* keep cache / built-in fallbacks */ }
+  return S.uiOptions;
 }
 
 /** Headers for the blob downloads that still use fetch directly

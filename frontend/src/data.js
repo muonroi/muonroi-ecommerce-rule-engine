@@ -2,7 +2,7 @@
    Split from the former wwwroot/studio.js; user-facing strings stay Vietnamese. */
 import { S } from './state.js';
 import { api } from './api.js';
-import { fieldHtml } from './workflow-utils.js';
+import { fieldHtml, optionLabel } from './workflow-utils.js';
 import { icon } from './icons.js';
 import { loadOutbox } from './runs-logs.js';
 import { $, esc, toast } from './util.js';
@@ -20,11 +20,11 @@ export async function loadData() {
   const schema = S.schemas.find(s => s.entity === S.currentEntity);
   if (!schema) return;
   const records = await api(`/api/dynamic/${S.currentEntity}?tenantId=default`);
-  $('dataTable').innerHTML = records.length ? `<table><tr>${schema.fields.map(f => `<th>${esc(f.label)}</th>`).join('')}<th></th></tr>
+  $('dataTable').innerHTML = records.length ? `<div class="table-wrap"><table><tr>${schema.fields.map(f => `<th>${esc(f.label)}</th>`).join('')}<th></th></tr>
     ${records.map(r => `<tr>${schema.fields.map(f => `<td>${esc(r.data[f.name] ?? '')}</td>`).join('')}
       <td style="white-space:nowrap">
         <button class="btn secondary small" data-edit-record="${r.id}">Sửa</button>
-        <button class="btn secondary small" data-del-record="${r.id}">Xoá</button></td></tr>`).join('')}</table>`
+        <button class="btn secondary small" data-del-record="${r.id}">Xoá</button></td></tr>`).join('')}</table></div>`
     : '<p class="muted">Chưa có dữ liệu. Hãy thêm bản ghi đầu tiên bằng form bên cạnh.</p>';
   $('dataTable').querySelectorAll('[data-edit-record]').forEach(b =>
     b.addEventListener('click', () => {
@@ -49,7 +49,7 @@ export function renderDataForm(data) {
   $('dataForm').innerHTML = schema.fields.map(f => fieldHtml(f.label,
     f.type === 'select'
       ? `<select data-field="${f.name}">${(f.options || []).map(o =>
-          `<option ${String(data[f.name] ?? '') === o ? 'selected' : ''}>${esc(o)}</option>`).join('')}</select>`
+          `<option value="${esc(o)}" ${String(data[f.name] ?? '') === o ? 'selected' : ''}>${esc(optionLabel(o))}</option>`).join('')}</select>`
       : f.type === 'bool'
         ? `<select data-field="${f.name}"><option value="true" ${data[f.name] ? 'selected' : ''}>Bật</option>
            <option value="false" ${!data[f.name] ? 'selected' : ''}>Tắt</option></select>`

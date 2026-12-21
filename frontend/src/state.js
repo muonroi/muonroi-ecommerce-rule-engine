@@ -27,5 +27,9 @@ export const S = {
   selectedControlId: null,
   pdfBlobUrl: null,
   pdfPreviewAbort: null,
-  wizardState: null
+  wizardState: null,
+  // GET ui-options cache (decision tables, PDF templates, editions,
+  // permissions) shared by the editor panel and the admin tab.
+  uiOptions: null,
+  uiOptionsTenantId: null
 };

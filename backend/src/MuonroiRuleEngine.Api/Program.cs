@@ -167,15 +167,8 @@ using (IServiceScope scope = app.Services.CreateScope())
 {
     AppDbContext db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
     await SeedData.SeedAsync(db);
-    // Tenant edition follows the verified license tier (Enterprise on the
-    // public demo); billing/subscription lifecycle comes later.
-    if (preVerifiedLicense.IsValid && preVerifiedLicense.TrustedTier != LicenseTier.Free)
-    {
-        string edition = preVerifiedLicense.TrustedTier.ToString();
-        foreach (Shop shop in db.Shops.Where(s => s.Edition != edition))
-            shop.Edition = edition;
-        await db.SaveChangesAsync();
-    }
+    // Shop editions are host-assigned via the admin API and must survive
+    // restarts; the dashboard falls back to the license tier for Free shops.
     var startupLog = scope.ServiceProvider.GetRequiredService<IMLog<Program>>();
     startupLog.Info(
         "Muonroi Rule Engine started: version {Version}, environment {Environment}, " +
@@ -239,17 +232,25 @@ if (!string.IsNullOrWhiteSpace(apiKey) || requireUserForMutations)
             string.Equals(context.Request.Headers["X-Api-Key"], apiKey, StringComparison.Ordinal);
         if (isAdminMutation && !apiKeyOk)
         {
-            UserAuthService.SessionUser? sessionUser = userAuth.Resolve(context);
-            if (sessionUser is null)
+            // Fresh DB check: role/permission changes and suspensions apply
+            // immediately to already-issued session tokens.
+            using IServiceScope scope = context.RequestServices.CreateScope();
+            AppDbContext gateDb = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+            UserAuthService.FreshSession fresh =
+                await userAuth.ResolveFreshAsync(gateDb, context, context.RequestAborted);
+            if (!fresh.Ok)
             {
-                context.Response.StatusCode = StatusCodes.Status401Unauthorized;
+                context.Response.StatusCode = fresh.Status;
                 await context.Response.WriteAsJsonAsync(new
                 {
-                    error = "Bạn cần đăng nhập (hoặc gửi khoá ApiKey) để thực hiện thao tác này. " +
-                            "Hãy đăng nhập ở Muonroi Studio — có sẵn tài khoản demo để thử ngay."
+                    error = fresh.Status == StatusCodes.Status401Unauthorized
+                        ? "Bạn cần đăng nhập (hoặc gửi khoá ApiKey) để thực hiện thao tác này. " +
+                          "Hãy đăng nhập ở Muonroi Studio — có sẵn tài khoản demo để thử ngay."
+                        : fresh.Error
                 });
                 return;
             }
+            UserAuthService.SessionUser sessionUser = fresh.User!;
             // Role/permission check per Studio feature (Admin: all;
             // User: workflows/pdf only — campaigns/users/settings are Admin).
             string requiredPermission =

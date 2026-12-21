@@ -58,6 +58,31 @@ public static class SeedData
 #pragma warning restore EF1002
         await EnsurePhase3SchemaAsync(db, postgres, id, dt, ct);
         await EnsureAuthSchemaAsync(db, postgres, dt, ct);
+        await EnsureRoadmapSchemaAsync(db, postgres, id, dt, ct);
+    }
+
+    /// <summary>Roadmap additive schema: admin write ops (suspend flags,
+    /// explicit permissions, audit trail) + generated PDF files. Idempotent
+    /// CREATE/ALTER IF NOT EXISTS so the live Postgres upgrades in place.</summary>
+    private static async Task EnsureRoadmapSchemaAsync(
+        AppDbContext db, bool postgres, string id, string dt, CancellationToken ct)
+    {
+        string guid = postgres ? "UUID" : "TEXT";
+        string blob = postgres ? "BYTEA" : "BLOB";
+#pragma warning disable EF1002
+        await db.Database.ExecuteSqlRawAsync($"""
+            CREATE TABLE IF NOT EXISTS "AuditLogs" (
+                {id}, "ActorUserId" INTEGER NOT NULL, "ActorEmail" TEXT NOT NULL,
+                "Action" TEXT NOT NULL, "TargetType" TEXT NOT NULL,
+                "TargetId" TEXT NOT NULL, "TenantId" TEXT NOT NULL,
+                "Details" TEXT NOT NULL, "CreatedAt" {dt} NOT NULL);
+            CREATE TABLE IF NOT EXISTS "GeneratedPdfFiles" (
+                "Id" {guid} PRIMARY KEY, "TenantId" TEXT NOT NULL,
+                "FileName" TEXT NOT NULL, "TemplateName" TEXT NOT NULL,
+                "DocumentType" TEXT NOT NULL, "Bytes" {blob} NOT NULL,
+                "CreatedAt" {dt} NOT NULL);
+            """, ct);
+#pragma warning restore EF1002
     }
 
     /// <summary>Phase 3 additive schema: webhook/schedule columns on Workflows +
@@ -144,7 +169,13 @@ public static class SeedData
                 postgres ? "BOOLEAN NOT NULL DEFAULT FALSE" : "INTEGER NOT NULL DEFAULT 0"),
             ("Shops", "Edition", "TEXT NOT NULL DEFAULT 'Free'"),
             ("Shops", "SubscriptionStatus", "TEXT NOT NULL DEFAULT 'active'"),
-            ("Shops", "SubscriptionEndsAt", $"{dt} NULL")
+            ("Shops", "SubscriptionEndsAt", $"{dt} NULL"),
+            // Roadmap admin write ops: suspend flags + explicit permissions.
+            ("Shops", "IsActive",
+                postgres ? "BOOLEAN NOT NULL DEFAULT TRUE" : "INTEGER NOT NULL DEFAULT 1"),
+            ("Users", "IsActive",
+                postgres ? "BOOLEAN NOT NULL DEFAULT TRUE" : "INTEGER NOT NULL DEFAULT 1"),
+            ("Users", "PermissionsJson", "TEXT NULL")
         ];
 #pragma warning disable EF1002
         if (postgres)

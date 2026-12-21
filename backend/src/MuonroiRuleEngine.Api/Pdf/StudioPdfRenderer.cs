@@ -35,11 +35,130 @@ public sealed partial class StudioPdfRenderer(IMPdfService pdf,
     public static readonly string[] KnownBands =
         ["reportHeader", "pageHeader", "detail", "reportFooter", "pageFooter"];
 
-    public async Task<(byte[] Bytes, PdfRenderResult Result)> RenderAsync(
+    public Task<(byte[] Bytes, PdfRenderResult Result)> RenderAsync(
         PdfTemplate template, PricingRequest req, PricingResponse res, ShopSettings shop,
-        CancellationToken ct)
+        CancellationToken ct) =>
+        RenderCoreAsync(template, req, res, shop, extraVariables: null, ct);
+
+    /// <summary>
+    /// Render a template from generic workflow facts (generatePdf node).
+    /// Facts map onto the template variables: every fact is available as
+    /// {{factName}}, plus friendly aliases {{name}}, {{total}},
+    /// {{customer.name}}, {{order.total}}... Items/totals are derived from
+    /// facts (name/productName, price/subtotal, quantity, discount...).
+    /// All values are HTML-escaped exactly like the pricing path.
+    /// </summary>
+    public Task<(byte[] Bytes, PdfRenderResult Result)> RenderFromFactsAsync(
+        PdfTemplate template, IReadOnlyDictionary<string, object?> facts,
+        ShopSettings shop, CancellationToken ct)
     {
-        string html = BuildHtml(template, req, res, shop);
+        string Fact(string[] keys, string fallback = "")
+        {
+            foreach (string key in keys)
+                if (facts.TryGetValue(key, out object? v) && v is not null &&
+                    v.ToString() is { Length: > 0 } s)
+                    return s;
+            return fallback;
+        }
+        decimal? Num(string[] keys)
+        {
+            foreach (string key in keys)
+                if (facts.TryGetValue(key, out object? v) && v is not null &&
+                    decimal.TryParse(v.ToString(), NumberStyles.Any,
+                        CultureInfo.InvariantCulture, out decimal d))
+                    return d;
+            return null;
+        }
+
+        string currency = Fact(["currency"], shop.Currency);
+        string customerName = Fact(["customerName", "name", "customer.name"], "Khách hàng");
+        string tier = Fact(["tier", "customerTier"], "standard");
+        decimal quantity = Math.Max(1m, Num(["quantity", "qty"]) ?? 1m);
+        decimal subtotal = Num(["subtotal", "orderSubtotal"]) ??
+            Num(["total", "grandTotal", "orderTotal", "amount"]) ??
+            (Num(["price", "unitPrice"]) ?? 0m) * quantity;
+        decimal discount = Num(["discountAmount", "discount"]) ??
+            subtotal * (Num(["extraDiscountRate"]) ??
+                        (Num(["discountPercent"]) ?? 0m) / 100m);
+        decimal coupon = Num(["couponDiscountAmount", "couponAmount"]) ?? 0m;
+        decimal shipping = Num(["shippingFee", "shipping"]) ?? 0m;
+        decimal taxRate = Num(["taxRate"]) ?? 0m;
+        decimal tax = Num(["taxAmount", "tax"]) ??
+            Math.Max(0m, subtotal - discount - coupon) * taxRate;
+        decimal grandTotal = Num(["total", "grandTotal", "orderTotal", "amount"]) ??
+            Math.Max(0m, subtotal - discount - coupon + shipping + tax);
+        string decision = Fact(["decision", "status"], "approve");
+
+        var req = new PricingRequest
+        {
+            TenantId = shop.TenantId,
+            Customer = new CustomerInput
+            {
+                Id = Fact(["customerId", "id"], ""),
+                Name = customerName,
+                Tier = tier
+            },
+            Items =
+            [
+                new CartItemInput
+                {
+                    Sku = Fact(["sku"], ""),
+                    Name = Fact(["productName", "itemName", "name"], "Sản phẩm / dịch vụ"),
+                    UnitPrice = quantity == 0 ? subtotal : subtotal / quantity,
+                    Quantity = (int)quantity
+                }
+            ],
+            CouponCode = Fact(["couponCode", "coupon"], "") is { Length: > 0 } cc ? cc : null,
+            Region = Fact(["region"], ""),
+            Country = Fact(["country"], "")
+        };
+        var res = new PricingResponse
+        {
+            Currency = currency,
+            Decision = decision,
+            Subtotal = subtotal,
+            TotalDiscountRate = subtotal > 0 ? discount / subtotal : 0m,
+            DiscountAmount = discount,
+            CouponDiscountAmount = coupon,
+            MerchandiseTotal = Math.Max(0m, subtotal - discount - coupon),
+            ShippingFee = shipping,
+            TaxRate = taxRate,
+            TaxAmount = tax,
+            GrandTotal = grandTotal,
+            RequiresReview = decision is "review" or "pending-approval",
+            RiskScore = (int)(Num(["riskScore"]) ?? 0m),
+            EvaluatedAt = DateTimeOffset.UtcNow
+        };
+
+        var extra = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach ((string key, object? value) in facts)
+            extra[key] = FormatFact(value);
+        // Friendly aliases win over raw facts of the same name.
+        extra["name"] = customerName;
+        extra["total"] = Money(grandTotal, currency);
+        extra["subtotal"] = Money(subtotal, currency);
+        extra["customer.name"] = customerName;
+        extra["customer.tier"] = tier;
+        extra["order.total"] = Money(grandTotal, currency);
+        extra["order.subtotal"] = Money(subtotal, currency);
+        extra["shop.name"] = shop.ShopName;
+        return RenderCoreAsync(template, req, res, shop, extra, ct);
+    }
+
+    private static string FormatFact(object? value) => value switch
+    {
+        null => "",
+        decimal d => d.ToString("0.##", CultureInfo.InvariantCulture),
+        double db => db.ToString("0.##", CultureInfo.InvariantCulture),
+        bool b => b ? "true" : "false",
+        _ => value.ToString() ?? ""
+    };
+
+    private async Task<(byte[] Bytes, PdfRenderResult Result)> RenderCoreAsync(
+        PdfTemplate template, PricingRequest req, PricingResponse res, ShopSettings shop,
+        IReadOnlyDictionary<string, string>? extraVariables, CancellationToken ct)
+    {
+        string html = BuildHtml(template, req, res, shop, extraVariables);
         var options = new PdfRenderOptions
         {
             PageSize = string.Equals(template.Page?.Size, "Letter", StringComparison.OrdinalIgnoreCase)
@@ -151,9 +270,13 @@ public sealed partial class StudioPdfRenderer(IMPdfService pdf,
                 : m.Value); // unknown variable stays visible so the designer notices
     }
 
-    public static string BuildHtml(PdfTemplate template, PricingRequest req, PricingResponse res, ShopSettings shop)
+    public static string BuildHtml(PdfTemplate template, PricingRequest req, PricingResponse res,
+        ShopSettings shop, IReadOnlyDictionary<string, string>? extraVariables = null)
     {
         var vars = Variables(req, res, shop);
+        if (extraVariables is not null)
+            foreach ((string key, string value) in extraVariables)
+                vars[key] = value;
         string brand = SafeColor(shop.BrandColor, "#0c6b6b");
         var sb = new StringBuilder();
         sb.Append($$"""

@@ -3,7 +3,7 @@
 import { S } from './state.js';
 import { api, apiHeaders, client } from './api.js';
 import { highlightNode, renderWizard, syncNodeStates } from './workflow-editor.js';
-import { cart, entityFields, fieldHtml, selectInput, validateClient } from './workflow-utils.js';
+import { cart, entityFields, fieldHtml, optionLabel, selectInput, validateClient } from './workflow-utils.js';
 import { icon } from './icons.js';
 import { switchTab } from './main.js';
 import { loadOutbox, loadRuns } from './runs-logs.js';
@@ -204,7 +204,7 @@ export function renderGenericSim() {
     ${fields.map(f => fieldHtml(f.label,
       f.type === 'select'
         ? `<select data-sample="${f.name}">${(f.options || []).map(o =>
-            `<option ${String(sample[f.name]) === o ? 'selected' : ''}>${esc(o)}</option>`).join('')}</select>`
+            `<option value="${esc(o)}" ${String(sample[f.name]) === o ? 'selected' : ''}>${esc(optionLabel(o))}</option>`).join('')}</select>`
         : f.type === 'bool'
           ? `<select data-sample="${f.name}"><option value="true">Bật</option><option value="false">Tắt</option></select>`
           : `<input data-sample="${f.name}" type="${f.type === 'number' ? 'number' : 'text'}" value="${esc(sample[f.name] ?? '')}"/>`
@@ -248,15 +248,33 @@ export function renderAutomationSim() {
   });
   $('manualRunBtn').addEventListener('click', runManualReal);
 }
+function factValueHtml(value) {
+  if (value === null || value === undefined || value === '') return '<span class="muted">(trống)</span>';
+  if (typeof value === 'boolean') return value ? 'Đúng' : 'Sai';
+  if (typeof value === 'number') return esc(value.toLocaleString('vi-VN'));
+  if (typeof value === 'object') return esc(JSON.stringify(value));
+  return esc(value);
+}
 export function genericResultHtml() {
   const r = S.genericResult;
+  const record = r.record || {};
+  const pdfUrl = record.pdfDownloadUrl
+    || (r.trace || []).map(t => t.output?.pdfDownloadUrl).find(Boolean);
+  const entries = Object.entries(record);
   return `${r.rejected
       ? `<div class="issue error" style="background:#fde8e8;border-radius:10px;padding:11px">${icon('ban', 15)} <strong>Bị chặn:</strong> ${esc(r.rejectMessage)}</div>`
-      : `<div class="issue" style="background:#e9f7ee;border-radius:10px;padding:11px">${icon('checkCircle', 15)} <strong>Được lưu.</strong> Dữ liệu sau quy tắc: ${esc(JSON.stringify(r.record))}</div>`}
-    <ul class="trace">${r.trace.map(t =>
+      : `<div class="issue" style="background:#e9f7ee;border-radius:10px;padding:11px">${icon('checkCircle', 15)} <strong>Được lưu.</strong> Dữ liệu sau quy tắc ở bảng bên dưới.</div>`}
+    ${pdfUrl ? `<p><a class="btn primary" href="${esc(pdfUrl)}" download>${icon('download', 15)} Tải PDF đã tạo</a></p>` : ''}
+    ${entries.length ? `<h3>Dữ liệu sau quy tắc</h3>
+      <dl class="result-kv">${entries.map(([key, value]) =>
+        `<div class="result-kv-row"><dt>${esc(key)}</dt><dd>${key === 'pdfDownloadUrl' && value
+          ? `<a href="${esc(value)}" download>Tải file PDF</a>` : factValueHtml(value)}</dd></div>`).join('')}</dl>` : ''}
+    <ul class="trace">${(r.trace || []).map(t =>
       `<li class="${t.status === 'skipped' ? 'skipped' : t.status === 'error' || !t.isSuccess ? 'bad' : 'ok'}">
         <strong>${icon(t.status === 'skipped' ? 'skip' : t.status === 'error' ? 'ban' : 'checkCircle', 15)} ${esc(t.label)}:</strong>
-        ${esc(t.effectText)}${t.durationMs ? ` <span class="muted">(${Math.round(t.durationMs)} ms)</span>` : ''}</li>`).join('')}</ul>`;
+        ${esc(t.effectText)}${t.durationMs ? ` <span class="muted">(${Math.round(t.durationMs)} ms)</span>` : ''}</li>`).join('')}</ul>
+    <details class="json-details"><summary>Nâng cao: dữ liệu JSON</summary>
+      <pre class="json-pre">${esc(JSON.stringify(r.record, null, 2))}</pre></details>`;
 }
 
 export function renderCampaignSim() {
@@ -296,9 +314,9 @@ export function campaignResultHtml() {
     <p>Coupon <strong>${esc(r.couponCodePreview || r.couponCode)}</strong> giảm ${r.discountPercent}% ·
     chi phí ước tính <strong>${money(r.estimatedCost)}</strong>
     ${r.outboxCreated != null ? `· đã ghi ${r.outboxCreated} thông báo vào hộp thư đi` : ''}</p>
-    ${r.matched ? `<table><tr><th>Khách</th><th>Hạng</th><th class="num">Đã chi</th></tr>
+    ${r.matched ? `<div class="table-wrap"><table><tr><th>Khách</th><th>Hạng</th><th class="num">Đã chi</th></tr>
       ${r.matched.map(m => `<tr><td>${esc(m.name)}<br/><span class="muted">${esc(m.email)}</span></td>
-        <td>${esc(m.tier)}</td><td class="num">${money(m.totalSpent)}</td></tr>`).join('')}</table>` : ''}
+        <td>${esc(optionLabel(m.tier))}</td><td class="num">${money(m.totalSpent)}</td></tr>`).join('')}</table></div>` : ''}
     <p class="muted">${esc(r.note || '')}</p>
     ${r.trace ? `<ul class="trace">${r.trace.map(t =>
       `<li class="${t.isSuccess ? 'ok' : 'bad'}"><strong>${esc(t.label)}:</strong> ${esc(t.effectText)}</li>`).join('')}</ul>` : ''}`;

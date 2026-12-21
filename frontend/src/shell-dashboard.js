@@ -4,6 +4,7 @@
    menu ẩn/khoá theo quyền của người dùng (máy chủ vẫn kiểm tra lại).
    Chuỗi hiển thị tiếng Việt cho end user. */
 import { defineMuComponents } from '@muonroi/ui-engine-components';
+import { loadAdminPanel } from './admin.js';
 import { client } from './api.js';
 import { $, esc, toast } from './util.js';
 
@@ -147,12 +148,12 @@ export async function loadDashboard() {
          <span class="stat-label">${esc(label)}</span>
        </button>`).join('');
     const runs = (stats.recentRuns || []).length
-      ? `<table><tr><th>Lần chạy</th><th>Quy trình</th><th>Trạng thái</th><th>Thời gian</th></tr>
+      ? `<div class="table-wrap"><table><tr><th>Lần chạy</th><th>Quy trình</th><th>Trạng thái</th><th>Thời gian</th></tr>
          ${stats.recentRuns.map(r => `<tr><td>#${esc(r.id ?? '')}</td>
            <td>${esc(r.workflowName ?? r.workflowId ?? '')}</td>
            <td>${esc(r.status ?? '')}</td>
            <td>${esc(r.startedAt ? new Date(r.startedAt).toLocaleString('vi-VN') : '')}</td></tr>`).join('')}
-         </table>`
+         </table></div>`
       : '<p class="muted">Chưa có lần chạy thật nào. Xuất bản một quy trình rồi bấm “Chạy thật ngay”, hoặc gửi webhook thử — lần chạy sẽ hiện tại đây và ở tab Lịch sử chạy.</p>';
     body.innerHTML = `
       <div class="dash-head">
@@ -174,71 +175,14 @@ export async function loadDashboard() {
   }
 }
 
-function usersTable(users) {
-  if (!users.length) return '<p class="muted">Shop này chưa có người dùng nào.</p>';
-  return `<table><tr><th>Người dùng</th><th>Email</th><th>Vai trò</th><th>Quyền</th><th>Ngày tạo</th></tr>
-    ${users.map(u => `<tr>
-      <td><strong>${esc(u.displayName || u.email || '')}</strong>${u.isHostAdmin ? ' <span class="edition-badge">Host</span>' : ''}</td>
-      <td>${esc(u.email || '')}</td>
-      <td>${esc(u.role || 'User')}</td>
-      <td class="muted">${esc((u.permissions || []).join(', '))}</td>
-      <td>${esc(u.createdAt ? new Date(u.createdAt).toLocaleDateString('vi-VN') : '')}</td>
-    </tr>`).join('')}</table>`;
-}
-
-function tenantsTable(tenants) {
-  if (!tenants.length) return '<p class="muted">Chưa có shop (tenant) nào.</p>';
-  return `<table><tr><th>Shop</th><th>Mã tenant</th><th>Gói (edition)</th><th>Đăng ký</th><th>Người dùng</th></tr>
-    ${tenants.map(t => `<tr>
-      <td><strong>${esc(t.shopName || t.tenantId)}</strong></td>
-      <td><code>${esc(t.tenantId)}</code></td>
-      <td>${esc(t.edition || 'Free')}</td>
-      <td>${esc(t.subscriptionStatus || '—')}</td>
-      <td>${esc(t.userCount ?? 0)}</td>
-    </tr>`).join('')}</table>`;
-}
-
-export async function loadAdmin(tenantId) {
-  const body = $('adminBody');
-  if (!body) return;
-  if (!currentUser) {
-    body.innerHTML = loginPromptHtml('quản trị người dùng/shop');
-    wireLoginDemo(body);
-    return;
-  }
-  if (!hasPermission('users.manage') && !currentUser.isHostAdmin) {
-    body.innerHTML = `<div class="locked-panel">
-      <strong>Mục này dành cho quản trị shop.</strong>
-      <p class="muted">Tài khoản của bạn (vai trò ${esc(currentUser.role || 'User')}) chưa có quyền
-        “users.manage” nên không xem được danh sách người dùng. Bạn vẫn dùng được Quy trình,
-        Dữ liệu, PDF và Tổng quan. Hãy nhờ quản trị shop cấp quyền nếu cần.</p></div>`;
-    return;
-  }
-  body.innerHTML = '<p class="muted">Đang tải danh sách thật từ máy chủ…</p>';
-  try {
-    const sdk = client();
-    let html = '';
-    if (currentUser.isHostAdmin) {
-      const tenants = await sdk.admin.tenants();
-      if (shellEl) shellEl.tenants = tenants;
-      html += `<h3>Các shop (tenant) trong hệ thống</h3>${tenantsTable(tenants)}`;
-      const chosen = tenantId || tenants[0]?.tenantId;
-      const users = await sdk.admin.users(chosen);
-      html += `<h3 style="margin-top:18px">Người dùng của shop “${esc(chosen || '')}”</h3>
-        <p class="muted">Đổi shop ở hộp chọn tenant trên sidebar để xem người dùng của shop khác.</p>
-        ${usersTable(users)}`;
-    } else {
-      const users = await sdk.admin.users();
-      html += `<h3>Người dùng trong shop của bạn</h3>
-        <p class="muted">Người dùng mới tự đăng ký sẽ vào shop này với vai trò User.
-          Việc mời người dùng, đổi vai trò và khoá tài khoản sẽ có ở đợt sau.</p>
-        ${usersTable(users)}`;
-    }
-    body.innerHTML = html;
-  } catch (e) {
-    body.innerHTML = `<div class="locked-panel"><strong>Chưa tải được dữ liệu quản trị.</strong>
-      <p class="muted">${esc(e.status === 403
-        ? 'Máy chủ từ chối: tài khoản của bạn chưa có quyền cho mục này.'
-        : (e.message || 'Máy chủ chưa phản hồi. Hãy thử lại sau ít phút.'))}</p></div>`;
-  }
+/* Admin write ops (tenant/user CRUD, permissions, audit) live in
+   admin.js; the shell only supplies the session context. */
+export function loadAdmin(tenantId) {
+  return loadAdminPanel({
+    currentUser,
+    hasPermission,
+    loginPromptHtml,
+    wireLoginDemo,
+    onTenants: tenants => { if (shellEl) shellEl.tenants = tenants; }
+  }, tenantId);
 }

@@ -44,7 +44,7 @@ public sealed class AuthController(AppDbContext db, UserAuthService auth) : Cont
                 id = user.Id, email = user.Email,
                 displayName = user.DisplayName, tenantId = user.TenantId,
                 role = user.Role, isHostAdmin = user.IsHostAdmin,
-                permissions = Permissions.For(user.Role, user.IsHostAdmin)
+                permissions = UserAuthService.FromUser(user).PermissionsList
             }
         });
     }
@@ -58,8 +58,16 @@ public sealed class AuthController(AppDbContext db, UserAuthService auth) : Cont
         if ((request.Password?.Length ?? 0) < 8)
             return BadRequest(new { error = "Mật khẩu cần ít nhất 8 ký tự." });
         string tenantId = string.IsNullOrWhiteSpace(request.TenantId) ? "default" : request.TenantId.Trim();
-        if (!await db.Shops.AnyAsync(s => s.TenantId == tenantId, ct))
+        Shop? shop = await db.Shops.AsNoTracking()
+            .FirstOrDefaultAsync(s => s.TenantId == tenantId, ct);
+        if (shop is null)
             return BadRequest(new { error = $"Chưa có shop (tenant) '{tenantId}'." });
+        if (!shop.IsActive)
+            return StatusCode(StatusCodes.Status403Forbidden, new
+            {
+                error = "Shop (tenant) này đang bị tạm ngưng nên chưa đăng ký được. " +
+                        "Hãy liên hệ quản trị hệ thống."
+            });
         if (await db.Users.AnyAsync(u => u.Email == email, ct))
             return Conflict(new { error = "Email này đã có tài khoản. Hãy đăng nhập thay vì đăng ký." });
 
@@ -84,6 +92,21 @@ public sealed class AuthController(AppDbContext db, UserAuthService auth) : Cont
         bool ok = PasswordHasher.Verify(request.Password ?? "", user?.PasswordHash ?? DummyHash);
         if (user is null || !ok)
             return Unauthorized(new { error = "Email hoặc mật khẩu chưa đúng. Hãy kiểm tra lại nhé." });
+        if (!user.IsActive)
+            return StatusCode(StatusCodes.Status403Forbidden, new
+            {
+                error = "Tài khoản của bạn đã bị tạm khoá. Hãy liên hệ quản trị shop để được mở lại."
+            });
+        if (!user.IsHostAdmin)
+        {
+            Shop? shop = await db.Shops.AsNoTracking()
+                .FirstOrDefaultAsync(s => s.TenantId == user.TenantId, ct);
+            if (shop is { IsActive: false })
+                return StatusCode(StatusCodes.Status403Forbidden, new
+                {
+                    error = "Shop (tenant) của bạn đang bị tạm ngưng. Hãy liên hệ quản trị hệ thống."
+                });
+        }
         return SessionResult(user);
     }
 
@@ -94,12 +117,15 @@ public sealed class AuthController(AppDbContext db, UserAuthService auth) : Cont
         return Ok(new { ok = true });
     }
 
+    /// <summary>Current user, resolved fresh from DB so role/permission
+    /// changes and suspensions apply immediately to existing tokens.</summary>
     [HttpGet("me")]
-    public IActionResult Me()
+    public async Task<IActionResult> Me(CancellationToken ct)
     {
-        UserAuthService.SessionUser? user = auth.Resolve(HttpContext);
-        if (user is null)
-            return Unauthorized(new { error = "Bạn chưa đăng nhập." });
+        UserAuthService.FreshSession fresh = await auth.ResolveFreshAsync(db, HttpContext, ct);
+        if (!fresh.Ok)
+            return StatusCode(fresh.Status, new { error = fresh.Error });
+        UserAuthService.SessionUser user = fresh.User!;
         return Ok(new
         {
             user = new
@@ -107,7 +133,7 @@ public sealed class AuthController(AppDbContext db, UserAuthService auth) : Cont
                 id = user.Id, email = user.Email,
                 displayName = user.DisplayName, tenantId = user.TenantId,
                 role = user.Role, isHostAdmin = user.IsHostAdmin,
-                permissions = Permissions.For(user.Role, user.IsHostAdmin)
+                permissions = user.PermissionsList
             }
         });
     }

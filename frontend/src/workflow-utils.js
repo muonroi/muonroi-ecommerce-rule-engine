@@ -39,9 +39,13 @@ export const NODE_DEFS = {
   end:          {icon:'flag', label:'Kết thúc', group:'Bắt đầu', desc:'Điểm kết thúc quy trình', generic:true}
 };
 export const LOCKED_TYPES = new Set(['cart','stock','generatedDiscount','final']);
-export const OPERATORS = [['eq','bằng'],['ne','khác'],['gt','lớn hơn'],['gte','lớn hơn hoặc bằng'],
-  ['lt','nhỏ hơn'],['lte','nhỏ hơn hoặc bằng'],['contains','chứa chữ'],['in','thuộc danh sách'],
-  ['isEmpty','đang trống'],['notEmpty','không trống']];
+/* Operator values are codes (eq/gte/…); labels are always friendly
+   Vietnamese so a combobox never shows the raw code. The BE contract also
+   carries vi/en option labels — this override mirrors them for the
+   built-in fallback contract. */
+export const OPERATORS = [['eq','Bằng'],['ne','Khác'],['gt','Lớn hơn'],['gte','Lớn hơn hoặc bằng'],
+  ['lt','Nhỏ hơn'],['lte','Nhỏ hơn hoặc bằng'],['contains','Chứa'],['in','Nằm trong danh sách'],
+  ['isEmpty','Trống'],['notEmpty','Không trống']];
 export const TRIGGER_TYPES = new Set(['trigger', 'webhook-trigger', 'schedule-trigger', 'cart']);
 export const BRANCH_TYPES = new Set(['condition', 'segment']);
 export const NO_OUTPUT_TYPES = new Set(['end', 'pdfOutput']);
@@ -75,7 +79,8 @@ export const CONFIG_FIELDS = {
   setField: [F('field','Trường cần đặt','string','price',[],true),
     F('formula','Công thức','string','price * 1.05',[],true)],
   decisionTable: [F('tableId','Bảng quyết định','string','discount-pricing',
-    ['discount-pricing','shipping-pricing','tax-pricing'])],
+      ['discount-pricing','shipping-pricing','tax-pricing']),
+    F('inputMapping','Ánh xạ dữ liệu đầu vào (mỗi dòng: đầu-vào=dữ-liệu, vd subtotal=total)')],
   discount: [F('percent','Giảm (%)','number',15), F('assumedBasket','Giỏ hàng giả định để ước tính','number',200)],
   'http-request': [F('method','Cách gọi','string','GET',['GET','POST','PUT','DELETE'],true),
     F('url','Địa chỉ API (URL)','string','https://example.com/',[],true),
@@ -87,8 +92,10 @@ export const CONFIG_FIELDS = {
     F('maxDiscount','Giảm tối đa','number',100)],
   notification: [F('channel','Kênh','string','email',['email','sms','zalo']),
     F('message','Nội dung','string','Xin chào {name}!')],
-  generatePdf: [F('documentType','Loại PDF','string','invoice',['invoice','quotation','decision-report'])],
-  pdfOutput: [F('documentType','Loại PDF','string','invoice',['invoice','quotation','decision-report'])],
+  generatePdf: [F('templateId','Mẫu PDF đã lưu'),
+    F('documentType','Loại PDF','string','invoice',['invoice','quotation','decision-report'])],
+  pdfOutput: [F('templateId','Mẫu PDF đã lưu'),
+    F('documentType','Loại PDF','string','invoice',['invoice','quotation','decision-report'])],
   tier: [F('tierOverride','Coi khách như hạng')],
   coupon: [F('code','Mã coupon','string','WELCOME10')],
   customDiscount: [F('mode','Kiểu giảm','string','percent',['percent','fixed']),
@@ -178,13 +185,13 @@ export function defaultConfig(type) {
     segment:{field:'tier', operator:'eq', value:'vip'},
     validation:{field:'price', operator:'lte', value:'0', message:'Giá phải lớn hơn 0.'},
     setField:{field:'price', formula:'price * 1.05'},
-    decisionTable:{tableId:'discount-pricing'},
+    decisionTable:{tableId:'discount-pricing', inputMapping:''},
     coupon:{code:'WELCOME10'}, customDiscount:{mode:'percent', value:10, minSubtotal:0, requiredTier:''},
     shipping:{mode:'threshold', freeShippingThreshold:300, flatFee:0},
     tax:{taxRatePercent:null}, risk:{reviewThreshold:null}, tier:{tierOverride:''},
     discount:{percent:15, assumedBasket:200}, createCoupon:{code:'STUDIO10', percent:10, maxDiscount:100},
     approval:{message:'Đơn cần duyệt'}, notification:{channel:'email', message:'Xin chào {name}!'},
-    generatePdf:{documentType:'invoice'}, pdfOutput:{documentType:'invoice'},
+    generatePdf:{templateId:'', documentType:'invoice'}, pdfOutput:{templateId:'', documentType:'invoice'},
     'webhook-trigger':{secret:''},
     'schedule-trigger':{scheduleKind:'daily', time:'09:00', everyMinutes:30, weekday:1,
       cron:'0 9 * * *', timezone:'Asia/Bangkok'},
@@ -199,7 +206,7 @@ export function defaultConfig(type) {
 
 export function sentenceFor(node) {
   const c = node.config || {};
-  const op = (OPERATORS.find(o => o[0] === c.operator) || [,'bằng'])[1];
+  const op = ((OPERATORS.find(o => o[0] === c.operator) || [,'Bằng'])[1]).toLowerCase();
   switch (node.type) {
     case 'trigger': return c.triggerKind === 'schedule' ? `Khi campaign bắt đầu (${c.schedule || 'thủ công'})`
       : c.triggerKind === 'manual' ? 'Khi bấm chạy thủ công'
@@ -209,7 +216,7 @@ export function sentenceFor(node) {
     case 'stock': return 'Kiểm tra tồn kho, hết hàng thì từ chối';
     case 'tier': return c.tierOverride ? `Coi khách như hạng ${c.tierOverride} để tính giảm` : 'Giảm giá theo hạng khách';
     case 'generatedDiscount': return 'Áp giảm thân thiết/mùa vụ/đơn đầu (rule tự sinh)';
-    case 'decisionTable': return `Tra bảng quyết định “${c.tableId || 'discount-pricing'}”`;
+    case 'decisionTable': return `Tra bảng quyết định “${decisionTables().find(t => t.value === c.tableId)?.label || c.tableId || 'discount-pricing'}”${c.inputMapping ? ` (ánh xạ ${c.inputMapping})` : ''}`;
     case 'coupon': return `Áp coupon ${c.code || '(chưa nhập mã)'}`;
     case 'customDiscount': return Number(c.value) > 0
       ? `Giảm thêm ${c.mode === 'fixed' ? money(c.value) : c.value + '%'}${c.minSubtotal ? ` cho đơn từ ${money(c.minSubtotal)}` : ''}${c.requiredTier ? `, chỉ hạng ${c.requiredTier}` : ''}`
@@ -362,12 +369,121 @@ export const COMMON_FACTS = [
   {name:'price',label:'Giá'},{name:'httpStatus',label:'Mã HTTP trả về'},
   {name:'scheduledAt',label:'Thời điểm chạy lịch'}];
 export function availableFacts() {
-  const names = new Map(COMMON_FACTS.map(f => [f.name, f.label]));
-  for (const f of S.sampleFacts) if (f.key.trim()) names.set(f.key.trim(), f.key.trim());
-  return [...names.entries()].map(([name, label]) => ({name, label}));
+  const names = new Map(COMMON_FACTS.map(f => [f.name, {name:f.name, label:f.label, source:'Thường dùng'}]));
+  for (const f of S.sampleFacts) if (f.key.trim())
+    names.set(f.key.trim(), {name:f.key.trim(), label:f.key.trim(), source:'Dữ liệu mẫu'});
+  return [...names.values()];
 }
-/* Options for a condition/setField "field" picker, as panel fieldOptions. */
-export function fieldOptionList(selected) {
+
+/* ── Dynamic options from S.uiOptions (client().uiOptions cache) ────────
+   Entries may be plain strings or {value|key|id, label|labelVi|name};
+   inputs/outputs may be strings or {name|key, label}. Normalise here so
+   the panel/admin never render a raw code when a label exists. */
+const optValue = o => typeof o === 'string' ? o : (o?.value ?? o?.key ?? o?.id ?? o?.name ?? '');
+const optLabel = o => typeof o === 'string' ? o
+  : (o?.labelVi || o?.label?.vi || o?.label || o?.name || optValue(o));
+export const FALLBACK_DECISION_TABLES = [
+  {value:'discount-pricing', label:'Giảm giá theo hạng & giá trị đơn', inputs:[], outputs:[]},
+  {value:'shipping-pricing', label:'Phí vận chuyển theo khu vực', inputs:[], outputs:[]},
+  {value:'tax-pricing', label:'Thuế theo quốc gia', inputs:[], outputs:[]}];
+export function decisionTables() {
+  const list = S.uiOptions?.decisionTables;
+  if (!Array.isArray(list) || !list.length) return FALLBACK_DECISION_TABLES;
+  return list.map(t => ({value:optValue(t), label:optLabel(t),
+    inputs:(t.inputs || []).map(optValue).filter(Boolean),
+    outputs:(t.outputs || []).map(optValue).filter(Boolean)}));
+}
+export function pdfTemplateOptions() {
+  const list = S.uiOptions?.pdfTemplates;
+  if (!Array.isArray(list)) return [];
+  return list.map(t => ({value:optValue(t), label:optLabel(t),
+    documentType:t?.documentType || ''})).filter(t => t.value !== '');
+}
+export function editionOptions() {
+  const list = S.uiOptions?.editions;
+  if (!Array.isArray(list) || !list.length) return [];
+  return list.map(e => ({value:optValue(e), label:optLabel(e)})).filter(e => e.value !== '');
+}
+export function permissionOptions() {
+  const list = S.uiOptions?.permissions;
+  if (!Array.isArray(list)) return [];
+  return list.map(p => ({key:optValue(p), label:optLabel(p)})).filter(p => p.key !== '');
+}
+
+/* ── Data picker (host side) ────────────────────────────────────────────
+   Facts a node can use, grouped by source for the properties panel:
+   outputs of earlier steps in the graph (nearest first) > trigger entity
+   fields > sample data > common facts. Dedupe by name keeps the nearest
+   source. */
+function nodeOutputFacts(node) {
+  const c = node.config || {};
+  switch (node.type) {
+    case 'setField':
+      return c.field ? [{name:c.field, label:`Trường ${c.field} sau khi đặt`}] : [];
+    case 'discount':
+      return [{name:'discountPercent', label:'Phần trăm giảm của campaign'}];
+    case 'http-request':
+      return [{name:'httpStatus', label:'Mã HTTP trả về'},
+        {name:'httpBody', label:'Nội dung API trả về (trường JSON thành http_<tên>, vd http_id)'}];
+    case 'decisionTable': {
+      const table = decisionTables().find(t => t.value === c.tableId);
+      return [...(table?.outputs || []).map(name => ({name, label:`Kết quả bảng: ${name}`})),
+        {name:'decisionTableMatched', label:'Bảng có dòng khớp hay không'}];
+    }
+    case 'generatePdf': case 'pdfOutput':
+      return [{name:'pdfDownloadUrl', label:'Địa chỉ tải PDF đã tạo'},
+        {name:'pdfBytes', label:'Dung lượng PDF (byte)'}];
+    case 'createCoupon':
+      return [{name:'code', label:'Mã coupon đã tạo'}];
+    default: // condition/validation/segment/triggers/actions: no new facts
+      return [];
+  }
+}
+function ancestorNodes(node) {
+  // Walk edges backwards; distance = steps away (1 = direct predecessor).
+  const byId = new Map((S.graph?.nodes || []).map(n => [n.id, n]));
+  const distance = new Map([[node.id, 0]]);
+  const queue = [node.id];
+  while (queue.length) {
+    const id = queue.shift();
+    for (const e of S.graph?.edges || []) {
+      if (e.to !== id || distance.has(e.from) || !byId.has(e.from)) continue;
+      distance.set(e.from, distance.get(id) + 1);
+      queue.push(e.from);
+    }
+  }
+  return [...distance.entries()].filter(([id]) => id !== node.id)
+    .sort((a, b) => a[1] - b[1]).map(([id]) => byId.get(id));
+}
+export function availableFactsForNode(node) {
+  if (!node) return availableFacts();
+  const byName = new Map();
+  const add = (fact, source) => { if (fact.name && !byName.has(fact.name)) byName.set(fact.name, {...fact, source}); };
+  // Nearest source wins: earlier-step outputs first, then the rest.
+  for (const prev of ancestorNodes(node))
+    for (const fact of nodeOutputFacts(prev)) add(fact, `Từ bước trước: ${prev.label || prev.type}`);
+  const trigger = S.graph?.nodes.find(n => n.type === 'trigger');
+  const entity = S.templateType === 'campaign' || trigger?.config?.triggerKind === 'schedule'
+    ? 'customers' : (trigger?.config?.entity || null);
+  if (entity) for (const f of entityFields(entity))
+    add({name:f.name, label:f.label || f.name}, 'Dữ liệu đầu vào');
+  for (const f of S.sampleFacts) if (f.key.trim())
+    add({name:f.key.trim(), label:f.key.trim()}, 'Dữ liệu mẫu');
+  for (const f of COMMON_FACTS) add(f, 'Thường dùng');
+  return [...byName.values()];
+}
+
+/* Friendly Vietnamese label for a raw data value in a <select> (tier,
+   category, status…); unknown values keep their own text. */
+const VALUE_LABELS = {standard:'Thường (standard)', silver:'Silver', gold:'Gold', vip:'VIP',
+  new:'Mới', paid:'Đã thanh toán', shipped:'Đã giao', cancelled:'Đã huỷ', active:'Đang hoạt động',
+  inactive:'Tạm khoá', electronics:'Điện tử', fashion:'Thời trang', general:'Chung',
+  true:'Bật', false:'Tắt'};
+export const optionLabel = value => VALUE_LABELS[String(value)] || String(value);
+
+/* Options for a condition/setField "field" picker, as panel fieldOptions.
+   With a node, earlier-step outputs join the list (data picker). */
+export function fieldOptionList(selected, node) {
   const trigger = S.graph?.nodes.find(n => n.type === 'trigger');
   const entity = trigger?.config?.entity || 'products';
   const fields = S.templateType === 'campaign' ? entityFields('customers')
@@ -376,6 +492,8 @@ export function fieldOptionList(selected) {
       ? [{name:'tier',label:'Hạng khách'},{name:'subtotal',label:'Tạm tính'},{name:'region',label:'Khu vực'}]
       : [...availableFacts()];
   const names = new Set(fields.map(f => f.name));
+  if (node) for (const f of availableFactsForNode(node))
+    if (!names.has(f.name)) { names.add(f.name); fields.push({name:f.name, label:f.label}); }
   if (selected && !names.has(selected)) fields.push({name:selected, label:selected});
   return fields.map(f => ({value:f.name, label:`${f.label} (${f.name})`}));
 }

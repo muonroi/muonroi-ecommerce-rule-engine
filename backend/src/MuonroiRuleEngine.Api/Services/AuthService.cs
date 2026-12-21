@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using Microsoft.EntityFrameworkCore;
 using MuonroiRuleEngine.Api.Data;
 
 namespace MuonroiRuleEngine.Api.Services;
@@ -80,10 +81,56 @@ public sealed class UserAuthService
     }
 
     public sealed record SessionUser(int Id, string Email, string DisplayName, string TenantId,
-        string Role = Permissions.RoleUser, bool IsHostAdmin = false)
+        string Role = Permissions.RoleUser, bool IsHostAdmin = false,
+        string[]? ExplicitPermissions = null)
     {
-        public string[] PermissionsList => Permissions.For(Role, IsHostAdmin);
+        public string[] PermissionsList => Permissions.For(Role, IsHostAdmin, ExplicitPermissions);
         public bool Has(string permission) => PermissionsList.Contains(permission);
+    }
+
+    /// <summary>SessionUser built from the current DB row (fresh role /
+    /// explicit permissions), not from possibly stale token claims.</summary>
+    public static SessionUser FromUser(AppUser user) => new(
+        user.Id, user.Email, user.DisplayName, user.TenantId, user.Role,
+        user.IsHostAdmin, Permissions.ParseExplicit(user.PermissionsJson));
+
+    /// <summary>Result of a fresh (DB-backed) session check: either the
+    /// current user, or an HTTP status + Vietnamese error to return as-is.</summary>
+    public sealed record FreshSession(SessionUser? User, int Status, string? Error)
+    {
+        public bool Ok => User is not null;
+    }
+
+    /// <summary>
+    /// "Ăn ngay" permission check: validate the token, then reload the user
+    /// (and tenant) from DB so role/permission changes and suspensions apply
+    /// immediately to already-issued tokens. Suspended user/tenant -> 403
+    /// with a clear message; host admin is never blocked by a tenant.
+    /// </summary>
+    public async Task<FreshSession> ResolveFreshAsync(
+        AppDbContext db, HttpContext context, CancellationToken ct = default)
+    {
+        SessionUser? claims = Resolve(context);
+        if (claims is null)
+            return new FreshSession(null, StatusCodes.Status401Unauthorized,
+                "Bạn cần đăng nhập để thực hiện thao tác này.");
+        AppUser? user = await db.Users.AsNoTracking()
+            .FirstOrDefaultAsync(u => u.Id == claims.Id, ct);
+        if (user is null)
+            return new FreshSession(null, StatusCodes.Status401Unauthorized,
+                "Tài khoản không còn tồn tại. Hãy đăng nhập lại.");
+        if (!user.IsActive)
+            return new FreshSession(null, StatusCodes.Status403Forbidden,
+                "Tài khoản của bạn đã bị tạm khoá. Hãy liên hệ quản trị shop để được mở lại.");
+        if (!user.IsHostAdmin)
+        {
+            Shop? shop = await db.Shops.AsNoTracking()
+                .FirstOrDefaultAsync(s => s.TenantId == user.TenantId, ct);
+            if (shop is { IsActive: false })
+                return new FreshSession(null, StatusCodes.Status403Forbidden,
+                    "Shop (tenant) của bạn đang bị tạm ngưng. Hãy liên hệ quản trị hệ thống.");
+        }
+        return new FreshSession(FromUser(user), StatusCodes.Status200OK, null);
     }
     public sealed record IssuedSession(string Token, DateTimeOffset ExpiresAt);
 
@@ -101,7 +148,7 @@ public sealed class UserAuthService
             tenant = user.TenantId,
             role = user.Role,
             hostAdmin = user.IsHostAdmin,
-            permissions = Permissions.For(user.Role, user.IsHostAdmin),
+            permissions = FromUser(user).PermissionsList,
             iss = UiActivationTokenService.Issuer,
             scope = SessionScope,
             iat = now.ToUnixTimeSeconds(),
@@ -195,5 +242,32 @@ public sealed class UserAuthService
         string base64 = value.Replace('-', '+').Replace('_', '/');
         base64 = base64.PadRight(base64.Length + (4 - base64.Length % 4) % 4, '=');
         return Convert.FromBase64String(base64);
+    }
+}
+
+/// <summary>Strong one-time temporary password for admin-created/reset
+/// accounts. Returned once in the admin API response; only its PBKDF2 hash
+/// is stored and it is never written to audit/log.</summary>
+public static class TemporaryPassword
+{
+    private const string Alphabet =
+        "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789";
+
+    public static string Generate(int length = 16)
+    {
+        // Guarantee character-class mix, then shuffle with a CSPRNG.
+        char[] chars = new char[length];
+        chars[0] = "ABCDEFGHJKLMNPQRSTUVWXYZ"[RandomNumberGenerator.GetInt32(24)];
+        chars[1] = "abcdefghijkmnpqrstuvwxyz"[RandomNumberGenerator.GetInt32(24)];
+        chars[2] = "23456789"[RandomNumberGenerator.GetInt32(8)];
+        chars[3] = "!@#$%"[RandomNumberGenerator.GetInt32(5)];
+        for (int i = 4; i < length; i++)
+            chars[i] = Alphabet[RandomNumberGenerator.GetInt32(Alphabet.Length)];
+        for (int i = length - 1; i > 0; i--)
+        {
+            int j = RandomNumberGenerator.GetInt32(i + 1);
+            (chars[i], chars[j]) = (chars[j], chars[i]);
+        }
+        return new string(chars);
     }
 }

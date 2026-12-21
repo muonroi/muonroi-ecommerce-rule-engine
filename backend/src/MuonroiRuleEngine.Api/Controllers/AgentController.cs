@@ -151,7 +151,19 @@ public sealed class AgentController(
                 {
                     key = f.Key, type = f.Type, required = f.Required,
                     description = f.Description, @default = f.Default,
-                    example = f.Example, options = f.Options
+                    example = f.Example,
+                    // Labeled options: send `value`, show label to humans.
+                    options = (f.Options ?? []).Select(o => new
+                    {
+                        value = o.Value, labelVi = o.LabelVi, labelEn = o.LabelEn
+                    }),
+                    optionsSource = f.OptionsSource,
+                    expression = f.Expression is null ? null : new
+                    {
+                        format = f.Expression.Format,
+                        operators = f.Expression.Operators
+                    },
+                    secret = f.Secret
                 })
             }),
             examples = new object[]

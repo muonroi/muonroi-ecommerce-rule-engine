@@ -47,17 +47,22 @@ features (billing, impersonation, audit UI) slot in without a rewrite.
 - **Dashboard home:** real stats from `GET /api/admin/dashboard` (workflow /
   PDF template / user counts, runs, edition + license tier, recent runs),
   Vietnamese login/locked states for anonymous and under-permissioned users.
-- **Admin UI (read-only):** tenant admin sees own-tenant users
-  (`/api/admin/users`); host admin sees all tenants (`/api/admin/tenants`)
-  plus per-tenant users via the shell tenant switcher. Server still
-  enforces (403), UI hides/locks what the permission set cannot do.
+- **Admin UI (read + write):** host admin creates tenants (with first admin
+  + one-time temporary password), changes edition, suspends/activates
+  tenants; tenant admin creates users, changes role, grants/revokes
+  per-feature permissions, suspends/activates users, resets passwords.
+  Every write is audit-logged (`GET /api/admin/audit`, IMLog) and
+  role/permission/suspend changes take effect immediately (fresh DB check).
+  See `docs/ADMIN-AND-WORKFLOW-NODES.md`.
+- **Real decisionTable / generatePdf nodes** in generic workflows (FEEL
+  execution with input mapping; PDF rendered from facts, stored, downloadable
+  from run history) and a **data/expression picker** in the properties panel
+  (facts from sample data, entity fields and upstream node outputs).
 
 ## Next (in order)
 
-1. **Admin mutations:** invite users by email, change roles, suspend users;
-   create/suspend tenants from the host UI (API + UI).
-2. **Tenant lifecycle:** create/suspend tenant, invite users by email,
-   password reset, email verification, login rate-limiting/lockout.
+1. **Tenant lifecycle:** invite users by email (real email), email
+   verification, login rate-limiting/lockout.
 3. **Editions as data:** `Edition` entity (name, feature flags, limits —
    workflows/users/runs), tenant ↔ edition assignment, feature checks
    driven by edition + license tier together.

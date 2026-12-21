@@ -39,4 +39,35 @@ for (const m of main.matchAll(/\$\('([A-Za-z0-9]+)'\)(?!\?)/g)) {
     console.error(`MISSING ID #${m[1]} used in main.js but absent from studio.html`);
   }
 }
+// Regression: generic run result must not dump raw JSON in the result line
+// (it overflowed/cut the panel column); JSON belongs inside the
+// "Nâng cao: dữ liệu JSON" <details> only.
+const simulation = readFileSync(join(frontendDir, 'src', 'simulation.js'), 'utf8');
+const genericFn = simulation.slice(simulation.indexOf('export function genericResultHtml'),
+  simulation.indexOf('export function renderCampaignSim'));
+const jsonAt = genericFn.indexOf('JSON.stringify(r.record');
+if (jsonAt === -1 || jsonAt < genericFn.indexOf('<details')
+    || !genericFn.includes('Nâng cao: dữ liệu JSON')) {
+  failed = true;
+  console.error('GENERIC RESULT: raw record JSON must live inside the <details> block only');
+}
+// Regression: operator combobox labels are friendly Vietnamese, never the
+// raw codes (gte/lte/…); values stay codes.
+const utils = readFileSync(join(frontendDir, 'src', 'workflow-utils.js'), 'utf8');
+for (const label of ['Bằng', 'Lớn hơn hoặc bằng', 'Nhỏ hơn hoặc bằng', 'Nằm trong danh sách', 'Không trống'])
+  if (!utils.includes(`'${label}'`)) {
+    failed = true;
+    console.error(`OPERATOR LABEL missing friendly Vietnamese label: ${label}`);
+  }
+if (/\['(eq|ne|gt|gte|lt|lte|contains|in|isEmpty|notEmpty)','\1'\]/.test(utils)) {
+  failed = true;
+  console.error('OPERATOR LABEL: a raw operator code is used as its own label');
+}
+// Regression: panel column clamp + horizontal table scroll wrappers.
+const css = readFileSync(join(frontendDir, 'src', 'studio.css'), 'utf8');
+for (const needle of ['clamp(340px,27vw,430px)', '.table-wrap{overflow-x:auto', '.json-pre{white-space:pre-wrap'])
+  if (!css.includes(needle)) {
+    failed = true;
+    console.error(`CSS missing layout guard: ${needle}`);
+  }
 process.exit(failed ? 1 : 0);

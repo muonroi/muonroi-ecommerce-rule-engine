@@ -81,16 +81,27 @@ public static class StudioDefaults
         Id = id, Type = type, Text = text, Condition = condition, Style = style ?? new()
     };
 
-    public static PdfTemplate DefaultPdfTemplate() => new()
+    /// <summary>Default template for a document type (invoice when unknown).</summary>
+    public static PdfTemplate DefaultPdfTemplate(string? documentType = null)
     {
-        Name = "Hoá đơn mặc định",
-        DocumentType = "invoice",
+        string type = documentType is "quotation" or "decision-report"
+            ? documentType : "invoice";
+        (string name, string title) = type switch
+        {
+            "quotation" => ("Báo giá mặc định", "BÁO GIÁ / QUOTATION"),
+            "decision-report" => ("Báo cáo quyết định mặc định", "BÁO CÁO QUYẾT ĐỊNH / DECISION REPORT"),
+            _ => ("Hoá đơn mặc định", "HÓA ĐƠN / INVOICE")
+        };
+        return new PdfTemplate
+        {
+        Name = name,
+        DocumentType = type,
         Blocks =
         [
             Block("brand", "brandHeader", "{{shop.name}}",
                 style: new PdfBlockStyle { FontSize = 20, Bold = true }),
             Block("shop", "shopInfo", "Shop: {{shop.name}} ({{shop.tenantId}}) — {{order.date}}"),
-            Block("title", "heading", "HÓA ĐƠN / INVOICE",
+            Block("title", "heading", title,
                 style: new PdfBlockStyle { FontSize = 16, Bold = true }),
             Block("customer", "customerInfo",
                 "Khách hàng: {{customer.name}} ({{customer.id}}) — hạng {{customer.tier}}"),
@@ -110,7 +121,8 @@ public static class StudioDefaults
             Block("signature", "signature", "Người bán ký tên"),
             Block("terms", "terms", "Điều khoản: hàng đã bán được đổi trả trong 7 ngày nếu còn nguyên vẹn.")
         ]
-    };
+        };
+    }
 
     /// <summary>Supported {{variable}} chips for the PDF Studio editor.</summary>
     public static readonly string[] PdfVariables =

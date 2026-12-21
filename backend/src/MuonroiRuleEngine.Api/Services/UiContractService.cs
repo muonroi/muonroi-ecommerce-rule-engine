@@ -74,7 +74,24 @@ public sealed class UiContractService
                 type = f.Type,
                 required = f.Required,
                 @default = f.Default,
-                options = f.Options ?? [],
+                // Labeled enum options: value is the stored technical code,
+                // label is what the UI shows (never the raw code).
+                options = (f.Options ?? []).Select(o => new
+                {
+                    value = o.Value,
+                    label = I18n(o.LabelVi, o.LabelEn)
+                }),
+                // Dynamic dropdown source resolved via GET /api/ui/options
+                // (decisionTables | pdfTemplates), null for static options.
+                optionsSource = f.OptionsSource,
+                // Expression-picker metadata: fact reference format +
+                // operator chips (null when the field is not an expression).
+                expression = f.Expression is null ? null : new
+                {
+                    format = f.Expression.Format,
+                    operators = f.Expression.Operators
+                },
+                secret = f.Secret,
                 label = I18n(f.LabelVi, f.LabelEn),
                 description = I18n(f.Description, f.DescriptionEn),
                 example = f.Example
@@ -114,6 +131,24 @@ public sealed class UiContractService
                 message = I18n(
                     "Sau node http-request: httpStatus, httpBody, và http_<trường> nếu API trả JSON.",
                     "After an http-request node: httpStatus, httpBody, and http_<field> when the API returns JSON.")
+            },
+            new
+            {
+                code = "decision-table-outputs",
+                message = I18n(
+                    "Sau node decisionTable: mỗi cột kết quả của bảng thành một fact cùng tên, " +
+                    "kèm decisionTableMatched (có khớp dòng nào không) và decisionTableRow (dòng khớp đầu tiên).",
+                    "After a decisionTable node: each table output column becomes a fact of the same name, " +
+                    "plus decisionTableMatched and decisionTableRow (first matched row).")
+            },
+            new
+            {
+                code = "pdf-outputs",
+                message = I18n(
+                    "Sau node generatePdf chạy thật: pdfFileId, pdfDownloadUrl (liên kết tải file) và pdfBytes. " +
+                    "Chạy thử chỉ báo dung lượng dự kiến, không lưu file.",
+                    "After a real generatePdf run: pdfFileId, pdfDownloadUrl and pdfBytes. " +
+                    "Dry runs only report the expected size and store nothing.")
             }
         },
         // Mirrors WorkflowValidator issue codes/messages (errors block
@@ -214,7 +249,11 @@ public sealed class UiContractService
             "(read from server environment, never stored in the workflow/history). " +
             "Notifications insert {factName}. End users never need this syntax.",
         "http-outputs: After an http-request node: httpStatus, httpBody, and http_<field> " +
-            "when the API returns JSON."
+            "when the API returns JSON.",
+        "decision-table-outputs: After a decisionTable node: each table output column " +
+            "becomes a fact of the same name, plus decisionTableMatched and decisionTableRow.",
+        "pdf-outputs: After a real generatePdf run: pdfFileId, pdfDownloadUrl and pdfBytes. " +
+            "Dry runs only report the expected size and store nothing."
     ];
 
     private static readonly string[] ValidationRuleStrings =

@@ -5,15 +5,26 @@ namespace MuonroiRuleEngine.Api.Services;
 /// group, description and config fields. Used by the Agent API manifest,
 /// graph validation and the AI builder system prompt, so an external agent
 /// (or the in-app AI) builds exactly what the engine/UI understand.
-/// The browser palette mirrors these definitions in frontend/src/palette-config.js NODE_DEFS,
-/// and GET /api/ui/contract (UiContractService) publishes them bilingual
+/// GET /api/ui/contract (UiContractService) publishes them bilingual
 /// (vi/en) with ports so FE/agent share this single source of truth.
+///
+/// Enum config fields carry labeled options ({value, label vi/en}): the
+/// stored value stays the technical code, the UI shows the friendly label.
+/// Descriptions are plain sentences — never raw "a|b|c" code lists.
 /// </summary>
 public static class NodeCatalog
 {
+    /// <summary>One enum choice: technical value + friendly bilingual label.</summary>
+    public sealed record OptionDef(string Value, string LabelVi, string LabelEn);
+
+    /// <summary>Expression-picker metadata for a config field: how fact
+    /// references are written (format) and which operator chips to offer.</summary>
+    public sealed record ExpressionDef(string Format, string[] Operators);
+
     public sealed record ConfigField(
         string Key, string Type, bool Required, string Description,
-        object? Default = null, string? Example = null, string[]? Options = null)
+        object? Default = null, string? Example = null, OptionDef[]? Options = null,
+        string? OptionsSource = null, ExpressionDef? Expression = null, bool Secret = false)
     {
         /// <summary>Vietnamese field label for generated forms (contract).</summary>
         public string LabelVi => ConfigMeta.TryGetValue(Key, out var m) ? m.LabelVi : Key;
@@ -36,16 +47,13 @@ public static class NodeCatalog
         public string DescriptionEn => NodeEn.TryGetValue(Type, out var m) ? m.Description : DescriptionVi;
 
         /// <summary>Input ports: trigger types start a workflow, so none;
-        /// every other node takes one normal input. Mirrors frontend/src/palette-config.js
-        /// TRIGGER_TYPES port rendering.</summary>
+        /// every other node takes one normal input.</summary>
         public PortDef[] InputPorts => TriggerTypes.Contains(Type)
             ? []
             : [new PortDef("in", "Đầu vào", "Input")];
 
-        /// <summary>Output ports: end/pdfOutput terminate (frontend/src/palette-config.js
-        /// NO_OUTPUT_TYPES, even though pdfOutput lists dependsOn in
-        /// BranchKinds for graph compat); condition/segment expose the
-        /// Đúng/Sai branch ports; everything else one normal output.</summary>
+        /// <summary>Output ports: end/pdfOutput terminate; condition/segment
+        /// expose the Đúng/Sai branch ports; everything else one output.</summary>
         public PortDef[] OutputPorts =>
             NoOutputTypes.Contains(Type) ? []
             : BranchKinds.Contains("true") && BranchKinds.Contains("false")
@@ -56,155 +64,296 @@ public static class NodeCatalog
     }
 
     private static ConfigField F(string key, string type, bool required, string desc,
-        object? def = null, string? example = null, string[]? options = null) =>
-        new(key, type, required, desc, def, example, options);
+        object? def = null, string? example = null, OptionDef[]? options = null,
+        string? optionsSource = null, ExpressionDef? expression = null, bool secret = false) =>
+        new(key, type, required, desc, def, example, options, optionsSource, expression, secret);
+
+    private static OptionDef O(string value, string labelVi, string labelEn) =>
+        new(value, labelVi, labelEn);
 
     private static readonly string[] Next = ["dependsOn"];
     private static readonly string[] Branches = ["true", "false"];
+
+    // Expression formats the engine understands (see DynamicWorkflowEngine).
+    private static readonly ExpressionDef FactFormula =
+        new("fact", [" + ", " - ", " * ", " / ", "(", ")"]);
+    private static readonly ExpressionDef DoubleBraceFact = new("{{fact}}", []);
+    private static readonly ExpressionDef SingleBraceFact = new("{fact}", []);
+
+    private static OptionDef[] OperatorOptions(bool includeEmptyChecks) =>
+    [
+        O("eq", "Bằng", "Equals"),
+        O("ne", "Khác", "Not equals"),
+        O("gt", "Lớn hơn", "Greater than"),
+        O("gte", "Lớn hơn hoặc bằng", "Greater than or equal"),
+        O("lt", "Nhỏ hơn", "Less than"),
+        O("lte", "Nhỏ hơn hoặc bằng", "Less than or equal"),
+        O("contains", "Chứa", "Contains"),
+        O("in", "Nằm trong danh sách", "In list"),
+        .. includeEmptyChecks
+            ? new[]
+            {
+                O("isEmpty", "Trống", "Is empty"),
+                O("notEmpty", "Không trống", "Is not empty")
+            }
+            : []
+    ];
+
+    private static readonly OptionDef[] TierOptions =
+    [
+        O("standard", "Khách thường", "Standard"),
+        O("silver", "Hạng Bạc", "Silver"),
+        O("gold", "Hạng Vàng", "Gold"),
+        O("vip", "Khách VIP", "VIP")
+    ];
+
+    private static readonly OptionDef[] DocumentTypeOptions =
+    [
+        O("invoice", "Hoá đơn", "Invoice"),
+        O("quotation", "Báo giá", "Quotation"),
+        O("decision-report", "Báo cáo quyết định", "Decision report")
+    ];
 
     public static readonly NodeDef[] All =
     [
         new("trigger", "Bắt đầu / Kích hoạt", "Bắt đầu",
             "Chạy khi dữ liệu thay đổi (CRUD), chạy tay, hoặc campaign bắt đầu.",
             [
-                F("triggerKind", "string", true, "crud | manual | schedule", "crud", "crud",
-                    ["crud", "manual", "schedule"]),
-                F("entity", "string", false, "Loại dữ liệu khi triggerKind=crud", "products", "products",
-                    ["products", "customers", "orders", "promotions"]),
-                F("operation", "string", false, "Create | Update | Delete", "Create", "Create",
-                    ["Create", "Update", "Delete"]),
-                F("timing", "string", false, "Before (chặn/sửa được) | After (thông báo)", "Before", "Before",
-                    ["Before", "After"])
+                F("triggerKind", "string", true, "Quy trình bắt đầu khi nào?", "crud", "crud",
+                    [
+                        O("crud", "Khi dữ liệu thay đổi", "When data changes"),
+                        O("manual", "Chạy tay", "Run manually"),
+                        O("schedule", "Theo lịch / campaign", "On schedule / campaign")
+                    ]),
+                F("entity", "string", false, "Loại dữ liệu sẽ kích hoạt quy trình.", "products", "products",
+                    [
+                        O("products", "Sản phẩm", "Products"),
+                        O("customers", "Khách hàng", "Customers"),
+                        O("orders", "Đơn hàng", "Orders"),
+                        O("promotions", "Khuyến mãi", "Promotions")
+                    ]),
+                F("operation", "string", false, "Thao tác dữ liệu nào sẽ kích hoạt quy trình?", "Create", "Create",
+                    [
+                        O("Create", "Khi tạo mới", "On create"),
+                        O("Update", "Khi cập nhật", "On update"),
+                        O("Delete", "Khi xoá", "On delete")
+                    ]),
+                F("timing", "string", false,
+                    "Chạy trước khi lưu để chặn/sửa dữ liệu, hoặc sau khi lưu để thông báo.",
+                    "Before", "Before",
+                    [
+                        O("Before", "Trước khi lưu (chặn/sửa được)", "Before saving (can block/edit)"),
+                        O("After", "Sau khi lưu (thông báo)", "After saving (notify)")
+                    ])
             ], Next),
         new("webhook-trigger", "Nhận webhook", "Bắt đầu",
             "Hệ thống khác gửi JSON tới địa chỉ webhook riêng; các trường JSON thành dữ liệu đầu vào (facts). Xuất bản để nhận URL.",
             [
                 F("secret", "string", false,
-                    "Khoá bí mật tuỳ chọn; bên gửi phải kèm header X-Webhook-Secret", "", "khoa-bi-mat-123")
+                    "Khoá bí mật tuỳ chọn để chỉ hệ thống của bạn mới gọi được webhook này. " +
+                    "Bên gửi phải kèm header X-Webhook-Secret với đúng khoá này, ví dụ " +
+                    "X-Webhook-Secret: whsec_9f2Kx7Qp4Lm8... Hãy tạo khoá ngẫu nhiên dài " +
+                    "(ít nhất 24 ký tự) và không chia sẻ công khai. Để trống nếu không cần khoá.",
+                    "", "whsec_9f2Kx7Qp4Lm8Rv3Tz6Nb1Yc5", secret: true)
             ], Next),
         new("schedule-trigger", "Chạy theo lịch", "Bắt đầu",
             "Tự chạy theo lịch (giờ Việt Nam). Xuất bản để kích hoạt lịch.",
             [
-                F("scheduleKind", "string", true, "everyMinutes | hourly | daily | weekly", "daily", "daily",
-                    ["everyMinutes", "hourly", "daily", "weekly"]),
-                F("everyMinutes", "number", false, "Số phút mỗi lần chạy (khi everyMinutes)", 30, "30"),
-                F("time", "string", false, "Giờ chạy HH:mm (daily/weekly)", "09:00", "08:00"),
-                F("weekday", "number", false, "Thứ trong tuần 0=Chủ nhật..6=thứ 7 (weekly)", 1, "1"),
-                F("cron", "string", true, "Cron 5 trường phút giờ ngày tháng thứ, khớp với các lựa chọn trên",
+                F("scheduleKind", "string", true, "Lịch chạy lặp lại theo kiểu nào?", "daily", "daily",
+                    [
+                        O("everyMinutes", "Mỗi X phút", "Every X minutes"),
+                        O("hourly", "Mỗi giờ", "Hourly"),
+                        O("daily", "Mỗi ngày", "Daily"),
+                        O("weekly", "Mỗi tuần", "Weekly")
+                    ]),
+                F("everyMinutes", "number", false, "Số phút giữa hai lần chạy (khi chọn Mỗi X phút).", 30, "30"),
+                F("time", "string", false, "Giờ chạy trong ngày, dạng HH:mm (khi chạy mỗi ngày/mỗi tuần).", "09:00", "08:00"),
+                F("weekday", "string", false, "Ngày trong tuần sẽ chạy (khi chạy mỗi tuần).", "1", "1",
+                    [
+                        O("0", "Chủ nhật", "Sunday"),
+                        O("1", "Thứ hai", "Monday"),
+                        O("2", "Thứ ba", "Tuesday"),
+                        O("3", "Thứ tư", "Wednesday"),
+                        O("4", "Thứ năm", "Thursday"),
+                        O("5", "Thứ sáu", "Friday"),
+                        O("6", "Thứ bảy", "Saturday")
+                    ]),
+                F("cron", "string", true,
+                    "Lịch dạng cron 5 trường (phút giờ ngày tháng thứ), tự khớp với các lựa chọn trên.",
                     "0 9 * * *", "0 8 * * *"),
-                F("timezone", "string", false, "Múi giờ", "Asia/Bangkok", "Asia/Bangkok")
+                F("timezone", "string", false, "Múi giờ áp dụng cho lịch chạy.", "Asia/Bangkok", "Asia/Bangkok")
             ], Next),
         new("condition", "Điều kiện Đúng/Sai", "Kiểm tra & rẽ nhánh",
-            "So sánh một trường dữ liệu; đi nhánh true nếu đúng, false nếu sai.",
+            "So sánh một trường dữ liệu; đi nhánh Đúng nếu khớp, nhánh Sai nếu không.",
             [
-                F("field", "string", true, "Tên trường/fact cần so sánh", "total", "total"),
-                F("operator", "string", true, "eq|ne|gt|gte|lt|lte|contains|in|isEmpty|notEmpty", "gte", "gte",
-                    ["eq", "ne", "gt", "gte", "lt", "lte", "contains", "in", "isEmpty", "notEmpty"]),
-                F("value", "string", false, "Giá trị so sánh (số hoặc chữ)", "100", "1000000")
+                F("field", "string", true, "Tên trường dữ liệu cần so sánh.", "total", "total"),
+                F("operator", "string", true, "Cách so sánh giá trị của trường với giá trị bạn nhập.", "gte", "gte",
+                    OperatorOptions(includeEmptyChecks: true)),
+                F("value", "string", false,
+                    "Giá trị để so sánh (số hoặc chữ). Có thể chèn dữ liệu khác bằng {{tenTruong}}.",
+                    "100", "1000000", expression: DoubleBraceFact)
             ], Branches),
         new("segment", "Chọn nhóm khách", "Kiểm tra & rẽ nhánh",
-            "Giống điều kiện, dùng cho campaign (vd tier = vip).",
+            "Giống điều kiện, dùng cho campaign (ví dụ chỉ khách VIP).",
             [
-                F("field", "string", true, "Trường khách hàng", "tier", "tier"),
-                F("operator", "string", true, "eq|ne|gt|gte|lt|lte|contains|in", "eq", "eq"),
-                F("value", "string", false, "Giá trị", "vip", "vip")
+                F("field", "string", true, "Trường khách hàng cần xét.", "tier", "tier"),
+                F("operator", "string", true, "Cách so sánh giá trị của trường với giá trị bạn nhập.", "eq", "eq",
+                    OperatorOptions(includeEmptyChecks: false)),
+                F("value", "string", false,
+                    "Giá trị để so sánh. Có thể chèn dữ liệu khác bằng {{tenTruong}}.",
+                    "vip", "vip", expression: DoubleBraceFact)
             ], Branches),
         new("validation", "Kiểm tra & chặn", "Kiểm tra & rẽ nhánh",
             "Nếu điều kiện đúng thì chặn lưu dữ liệu và báo lỗi cho người dùng.",
             [
-                F("field", "string", true, "Trường cần kiểm tra", "price", "price"),
-                F("operator", "string", true, "eq|ne|gt|gte|lt|lte|contains|in|isEmpty|notEmpty", "lte", "lte"),
-                F("value", "string", false, "Giá trị so sánh", "0", "0"),
-                F("message", "string", false, "Câu báo lỗi người dùng sẽ thấy",
+                F("field", "string", true, "Trường dữ liệu cần kiểm tra.", "price", "price"),
+                F("operator", "string", true, "Cách so sánh giá trị của trường với giá trị bạn nhập.", "lte", "lte",
+                    OperatorOptions(includeEmptyChecks: true)),
+                F("value", "string", false,
+                    "Giá trị để so sánh. Có thể chèn dữ liệu khác bằng {{tenTruong}}.",
+                    "0", "0", expression: DoubleBraceFact),
+                F("message", "string", false, "Câu báo lỗi người dùng sẽ thấy khi bị chặn.",
                     "Giá phải lớn hơn 0.", "Giá sản phẩm phải lớn hơn 0.")
             ], Next),
         new("decisionTable", "Bảng quyết định", "Kiểm tra & rẽ nhánh",
-            "Tra bảng quyết định FEEL (giảm giá/vận chuyển/thuế). Chạy đầy đủ trong quy trình tính giá.",
+            "Tra bảng quyết định thật (giảm giá/vận chuyển/thuế...) bằng dữ liệu hiện tại; " +
+            "kết quả của bảng ghi vào dữ liệu để các bước sau dùng tiếp.",
             [
-                F("tableId", "string", false, "Mã bảng", "discount-pricing", "discount-pricing",
-                    ["discount-pricing", "shipping-pricing", "tax-pricing"])
+                F("tableId", "string", true, "Bảng quyết định sẽ tra cứu.",
+                    "discount-pricing", "discount-pricing", optionsSource: "decisionTables"),
+                F("inputMapping", "text", false,
+                    "Ghép cột của bảng với trường dữ liệu, mỗi dòng một cặp dạng cotBang=truongDuLieu " +
+                    "(ví dụ subtotal=total). Để trống nếu tên cột trùng tên trường dữ liệu.",
+                    "", "tier=tier\nsubtotal=total")
             ], Next),
         new("setField", "Đặt / biến đổi trường", "Xử lý dữ liệu",
-            "Đặt một trường bằng công thức an toàn (số, tên trường, + - * / ngoặc) hoặc chữ trong nháy đơn.",
+            "Đặt một trường bằng công thức an toàn (số, tên trường, cộng trừ nhân chia và ngoặc) hoặc chữ trong nháy đơn.",
             [
-                F("field", "string", true, "Trường cần đặt", "price", "price"),
-                F("formula", "string", true, "Công thức, vd price * 1.05", "price * 1.05", "total * 0.9")
+                F("field", "string", true, "Trường dữ liệu cần đặt giá trị.", "price", "price"),
+                F("formula", "string", true,
+                    "Công thức tính từ các trường dữ liệu khác, ví dụ price * 1.05.",
+                    "price * 1.05", "total * 0.9", expression: FactFormula)
             ], Next),
         new("discount", "Mức giảm campaign", "Xử lý dữ liệu",
-            "Mức giảm % cho campaign và giỏ hàng giả định để ước tính chi phí.",
+            "Mức giảm phần trăm cho campaign và giỏ hàng giả định để ước tính chi phí.",
             [
-                F("percent", "number", false, "Giảm (%)", 15, "10"),
-                F("assumedBasket", "number", false, "Giỏ hàng giả định", 200, "200")
+                F("percent", "number", false, "Mức giảm theo phần trăm.", 15, "10"),
+                F("assumedBasket", "number", false, "Giá trị giỏ hàng giả định để ước tính.", 200, "200")
             ], Next),
         new("http-request", "Gọi API bên ngoài (HTTP)", "Tích hợp",
-            "Gọi REST API thật. URL/body/header chèn dữ liệu bằng {{tenTruong}}; khoá bí mật dùng {{env:TEN_BIEN}}. Kết quả vào httpStatus, httpBody, http_<trường>. Địa chỉ nội bộ bị chặn (SSRF).",
+            "Gọi REST API thật. Địa chỉ, header và nội dung gửi đi chèn dữ liệu bằng {{tenTruong}}; " +
+            "khoá bí mật dùng {{env:TEN_BIEN}}. Kết quả vào httpStatus, httpBody và http_<trường>. " +
+            "Địa chỉ nội bộ bị chặn để bảo vệ hệ thống.",
             [
-                F("method", "string", true, "GET | POST | PUT | DELETE", "GET", "POST",
-                    ["GET", "POST", "PUT", "DELETE"]),
-                F("url", "string", true, "URL công khai http/https, chèn {{fact}} được", "",
-                    "https://hooks.slack.com/services/XXX"),
-                F("headers", "string", false, "Mỗi dòng một header 'Tên: giá trị'; bí mật: {{env:API_KEY}}",
-                    "", "Authorization: Bearer {{env:SLACK_TOKEN}}"),
-                F("body", "string", false, "Nội dung JSON gửi đi (POST/PUT), chèn {{fact}} được", "",
-                    "{\"text\":\"Đơn mới {{name}}: {{total}}\"}"),
-                F("timeoutSeconds", "number", false, "Chờ tối đa (giây, tối đa 30)", 15, "15"),
-                F("retry", "number", false, "Số lần thử lại khi lỗi mạng/5xx (0-3)", 1, "1"),
-                F("continueOnError", "boolean", false, "true = lỗi vẫn chạy tiếp (kết quả partial)", true, "true")
+                F("method", "string", true, "Cách gọi API: lấy dữ liệu, gửi mới, cập nhật hay xoá.", "GET", "POST",
+                    [
+                        O("GET", "Lấy dữ liệu (GET)", "Fetch data (GET)"),
+                        O("POST", "Gửi dữ liệu mới (POST)", "Send new data (POST)"),
+                        O("PUT", "Cập nhật dữ liệu (PUT)", "Update data (PUT)"),
+                        O("DELETE", "Xoá dữ liệu (DELETE)", "Delete data (DELETE)")
+                    ]),
+                F("url", "string", true,
+                    "Địa chỉ API công khai (bắt đầu bằng https://). Chèn dữ liệu bằng {{tenTruong}}.",
+                    "", "https://hooks.slack.com/services/XXX", expression: DoubleBraceFact),
+                F("headers", "string", false,
+                    "Mỗi dòng một header dạng Tên: giá trị. Khoá bí mật dùng {{env:TEN_BIEN}}.",
+                    "", "Authorization: Bearer {{env:SLACK_TOKEN}}", expression: DoubleBraceFact),
+                F("body", "string", false,
+                    "Nội dung JSON gửi đi khi gửi mới/cập nhật. Chèn dữ liệu bằng {{tenTruong}}.",
+                    "", "{\"text\":\"Đơn mới {{name}}: {{total}}\"}", expression: DoubleBraceFact),
+                F("timeoutSeconds", "number", false, "Thời gian chờ tối đa, tính bằng giây (tối đa 30).", 15, "15"),
+                F("retry", "number", false, "Số lần thử lại khi lỗi mạng hoặc máy chủ lỗi (0 đến 3).", 1, "1"),
+                F("continueOnError", "boolean", false,
+                    "Bật để quy trình vẫn chạy tiếp khi gọi API lỗi.", true, "true")
             ], Next),
         new("approval", "Cần duyệt", "Hành động",
-            "Tạo yêu cầu duyệt trong hộp thư đi; bản ghi có status sẽ chuyển pending-approval.",
-            [F("message", "string", false, "Nội dung yêu cầu duyệt", "Đơn cần duyệt", "Đơn lớn cần duyệt")], Next),
+            "Tạo yêu cầu duyệt trong hộp thư đi; bản ghi có trạng thái sẽ chuyển sang chờ duyệt.",
+            [
+                F("message", "string", false,
+                    "Nội dung yêu cầu duyệt. Chèn dữ liệu bằng {tenTruong}, ví dụ {name} và {total}.",
+                    "Đơn cần duyệt", "Đơn của {name} trị giá {total} cần duyệt",
+                    expression: SingleBraceFact)
+            ], Next),
         new("createCoupon", "Tạo coupon", "Hành động",
             "Tạo mã giảm giá thật trong hệ thống.",
             [
-                F("code", "string", false, "Mã coupon", "STUDIO10", "VIP10"),
-                F("percent", "number", false, "Giảm (%)", 10, "10"),
-                F("maxDiscount", "number", false, "Giảm tối đa", 100, "100")
+                F("code", "string", false, "Mã coupon khách sẽ nhập khi mua hàng.", "STUDIO10", "VIP10"),
+                F("percent", "number", false, "Mức giảm theo phần trăm.", 10, "10"),
+                F("maxDiscount", "number", false, "Số tiền giảm tối đa cho một đơn.", 100, "100")
             ], Next),
         new("notification", "Gửi thông báo", "Hành động",
-            "Ghi thông báo vào hộp thư đi (demo không gửi email/SMS thật). Chèn dữ liệu bằng {tenTruong}.",
+            "Ghi thông báo vào hộp thư đi (bản demo không gửi email/SMS thật). Chèn dữ liệu bằng {tenTruong}.",
             [
-                F("channel", "string", false, "email | sms | zalo", "email", "email",
-                    ["email", "sms", "zalo"]),
-                F("message", "string", false, "Nội dung, chèn {name} {total}…", "Xin chào {name}!",
-                    "Đơn mới từ {name}: {total}")
+                F("channel", "string", false, "Kênh gửi thông báo.", "email", "email",
+                    [
+                        O("email", "Email", "Email"),
+                        O("sms", "Tin nhắn SMS", "SMS"),
+                        O("zalo", "Zalo", "Zalo")
+                    ]),
+                F("message", "string", false,
+                    "Nội dung thông báo. Chèn dữ liệu bằng {tenTruong}, ví dụ {name} và {total}.",
+                    "Xin chào {name}!", "Đơn mới từ {name}: {total}",
+                    expression: SingleBraceFact)
             ], Next),
         new("generatePdf", "Tạo PDF", "Hành động",
-            "Xếp hàng tạo PDF vào hộp thư đi; tải từ PDF Studio.",
+            "Tạo file PDF thật từ dữ liệu hiện tại theo mẫu đã chọn; " +
+            "chạy thật sẽ có liên kết tải file, chạy thử chỉ xem trước dung lượng.",
             [
-                F("documentType", "string", false, "invoice | quotation | decision-report", "invoice",
-                    "invoice", ["invoice", "quotation", "decision-report"])
+                F("templateId", "string", false,
+                    "Mẫu PDF sẽ dùng. Để trống để dùng mẫu mặc định theo loại PDF.",
+                    "", "", optionsSource: "pdfTemplates"),
+                F("documentType", "string", false, "Loại tài liệu PDF sẽ tạo.", "invoice",
+                    "invoice", DocumentTypeOptions)
             ], Next),
         new("end", "Kết thúc", "Bắt đầu", "Điểm kết thúc quy trình.", [], []),
         // Pricing pipeline nodes (template Tính giá; compiled rules are locked in UI).
         new("cart", "Giỏ hàng", "Tính giá", "Điểm bắt đầu tính giá đơn hàng (rule hệ thống).", [], Next),
         new("stock", "Kiểm tra tồn kho", "Tính giá", "Hết hàng thì từ chối đơn (rule hệ thống).", [], Next),
-        new("tier", "Hạng khách", "Tính giá", "Giảm theo hạng khách; tierOverride để giả lập hạng.",
-            [F("tierOverride", "string", false, "standard|silver|gold|vip hoặc trống", "", "vip")], Next),
+        new("tier", "Hạng khách", "Tính giá", "Giảm theo hạng khách; có thể giả lập một hạng khác để xem thử.",
+            [
+                F("tierOverride", "string", false,
+                    "Coi khách như hạng này khi tính thử. Để trống để dùng hạng thật của khách.",
+                    "", "vip",
+                    [O("", "Theo hạng thật của khách", "Customer's actual tier"), .. TierOptions])
+            ], Next),
         new("generatedDiscount", "Giảm thân thiết/mùa vụ", "Tính giá",
             "Rule tự sinh trong engine (khoá, không sửa logic).", [], Next),
         new("coupon", "Coupon / Khuyến mãi", "Tính giá", "Áp mã giảm giá cho đơn.",
-            [F("code", "string", false, "Mã coupon", "WELCOME10", "WELCOME10")], Next),
-        new("customDiscount", "Giảm giá tùy chỉnh", "Tính giá", "Giảm thêm % hoặc số tiền cố định.",
+            [F("code", "string", false, "Mã coupon sẽ áp cho đơn.", "WELCOME10", "WELCOME10")], Next),
+        new("customDiscount", "Giảm giá tùy chỉnh", "Tính giá", "Giảm thêm theo phần trăm hoặc số tiền cố định.",
             [
-                F("mode", "string", false, "percent | fixed", "percent", "percent"),
-                F("value", "number", false, "Mức giảm", 10, "10"),
-                F("minSubtotal", "number", false, "Đơn tối thiểu", 0, "0"),
-                F("requiredTier", "string", false, "Chỉ hạng khách này (trống = mọi hạng)", "", "vip")
+                F("mode", "string", false, "Giảm theo phần trăm hay số tiền cố định?", "percent", "percent",
+                    [
+                        O("percent", "Giảm theo phần trăm", "Percentage off"),
+                        O("fixed", "Giảm số tiền cố định", "Fixed amount off")
+                    ]),
+                F("value", "number", false, "Mức giảm (phần trăm hoặc số tiền, tuỳ kiểu giảm).", 10, "10"),
+                F("minSubtotal", "number", false, "Giá trị đơn tối thiểu để được giảm.", 0, "0"),
+                F("requiredTier", "string", false,
+                    "Chỉ áp dụng cho hạng khách này. Để trống để áp cho mọi hạng.",
+                    "", "vip",
+                    [O("", "Mọi hạng khách", "All customer tiers"), .. TierOptions])
             ], Next),
-        new("shipping", "Vận chuyển", "Tính giá", "Miễn phí từ ngưỡng hoặc phí cố định.",
+        new("shipping", "Vận chuyển", "Tính giá", "Miễn phí từ ngưỡng đơn hoặc phí cố định.",
             [
-                F("mode", "string", false, "threshold | flat", "threshold", "threshold"),
-                F("freeShippingThreshold", "number", false, "Miễn phí khi đơn từ", 300, "300"),
-                F("flatFee", "number", false, "Phí cố định", 0, "0")
+                F("mode", "string", false, "Tính phí vận chuyển theo cách nào?", "threshold", "threshold",
+                    [
+                        O("threshold", "Miễn phí khi đơn đạt ngưỡng", "Free above an order threshold"),
+                        O("flat", "Phí cố định mọi đơn", "Flat fee for every order")
+                    ]),
+                F("freeShippingThreshold", "number", false, "Miễn phí vận chuyển khi đơn từ mức này.", 300, "300"),
+                F("flatFee", "number", false, "Phí vận chuyển cố định cho mỗi đơn.", 0, "0")
             ], Next),
-        new("tax", "Thuế", "Tính giá", "Thuế suất tùy chỉnh %; trống = theo quốc gia.",
-            [F("taxRatePercent", "number", false, "Thuế suất %", null, "8")], Next),
+        new("tax", "Thuế", "Tính giá", "Thuế suất tùy chỉnh theo phần trăm; để trống thì tính theo quốc gia.",
+            [F("taxRatePercent", "number", false, "Thuế suất theo phần trăm.", null, "8")], Next),
         new("risk", "Rủi ro", "Tính giá", "Điểm rủi ro từ ngưỡng thì cần duyệt tay.",
-            [F("reviewThreshold", "number", false, "Ngưỡng điểm cần duyệt", null, "60")], Next),
+            [F("reviewThreshold", "number", false, "Ngưỡng điểm rủi ro cần duyệt tay.", null, "60")], Next),
         new("final", "Tổng kết", "Tính giá", "Chốt tổng tiền và quyết định duyệt/từ chối (rule hệ thống).", [], Next),
-        new("pdfOutput", "Xuất PDF", "Hành động", "Hoá đơn / báo giá / báo cáo quyết định.",
-            [F("documentType", "string", false, "invoice | quotation | decision-report", "invoice", "invoice")], Next)
+        new("pdfOutput", "Xuất PDF", "Hành động", "Hoá đơn, báo giá hoặc báo cáo quyết định của đơn hàng.",
+            [
+                F("documentType", "string", false, "Loại tài liệu PDF sẽ xuất.", "invoice",
+                    "invoice", DocumentTypeOptions)
+            ], Next)
     ];
 
     public static NodeDef? Find(string type) =>
@@ -212,7 +361,7 @@ public static class NodeCatalog
 
     public static readonly string[] TriggerTypes = ["trigger", "webhook-trigger", "schedule-trigger", "cart"];
 
-    /// <summary>Nodes with no output port in the designer (frontend NO_OUTPUT_TYPES).</summary>
+    /// <summary>Nodes with no output port in the designer.</summary>
     public static readonly string[] NoOutputTypes = ["end", "pdfOutput"];
 
     // ── English labels/descriptions (contract i18n; Vietnamese stays primary) ──
@@ -231,72 +380,83 @@ public static class NodeCatalog
         ["trigger"] = ("Start / Trigger", "Runs when data changes (CRUD), manually, or when a campaign starts."),
         ["webhook-trigger"] = ("Receive webhook", "Another system POSTs JSON to a dedicated webhook URL; JSON fields become input facts. Publish to get the URL."),
         ["schedule-trigger"] = ("Run on schedule", "Runs automatically on a schedule (Vietnam time). Publish to activate the schedule."),
-        ["condition"] = ("True/False condition", "Compares a data field; takes the true branch when it matches, false otherwise."),
-        ["segment"] = ("Pick customer segment", "Like a condition, for campaigns (e.g. tier = vip)."),
+        ["condition"] = ("True/False condition", "Compares a data field; takes the True branch when it matches, False otherwise."),
+        ["segment"] = ("Pick customer segment", "Like a condition, for campaigns (for example VIP customers only)."),
         ["validation"] = ("Validate & block", "When the condition matches, blocks saving and shows an error to the user."),
-        ["decisionTable"] = ("Decision table", "Looks up a FEEL decision table (discount/shipping/tax). Runs fully in the pricing pipeline."),
-        ["setField"] = ("Set / transform field", "Sets a field with a safe formula (numbers, field names, + - * / parentheses) or a quoted string."),
-        ["discount"] = ("Campaign discount", "Campaign discount % and an assumed basket to estimate cost."),
-        ["http-request"] = ("Call external API (HTTP)", "Calls a real REST API. URL/body/headers insert data with {{field}}; secrets via {{env:NAME}}. Results land in httpStatus, httpBody, http_<field>. Internal addresses are blocked (SSRF)."),
-        ["approval"] = ("Needs approval", "Creates an approval request in the outbox; records with a status move to pending-approval."),
+        ["decisionTable"] = ("Decision table", "Looks up a real decision table (discount, shipping, tax...) with the current data; table outputs are written back for later steps."),
+        ["setField"] = ("Set / transform field", "Sets a field with a safe formula (numbers, field names, arithmetic and parentheses) or a quoted string."),
+        ["discount"] = ("Campaign discount", "Campaign discount percentage and an assumed basket to estimate cost."),
+        ["http-request"] = ("Call external API (HTTP)", "Calls a real REST API. URL, headers and body insert data with {{field}}; secrets via {{env:NAME}}. Results land in httpStatus, httpBody and http_<field>. Internal addresses are blocked."),
+        ["approval"] = ("Needs approval", "Creates an approval request in the outbox; records with a status move to pending approval."),
         ["createCoupon"] = ("Create coupon", "Creates a real discount code in the system."),
         ["notification"] = ("Send notification", "Writes a notification to the outbox (demo sends no real email/SMS). Insert data with {field}."),
-        ["generatePdf"] = ("Generate PDF", "Queues PDF generation into the outbox; download from PDF Studio."),
+        ["generatePdf"] = ("Generate PDF", "Generates a real PDF file from the current data using the chosen template; real runs get a download link, dry runs preview the size."),
         ["end"] = ("End", "End point of the workflow."),
         ["cart"] = ("Cart", "Pricing start point for an order (system rule)."),
         ["stock"] = ("Check stock", "Rejects the order when out of stock (system rule)."),
-        ["tier"] = ("Customer tier", "Discount by customer tier; tierOverride simulates a tier."),
+        ["tier"] = ("Customer tier", "Discount by customer tier; optionally simulate another tier to preview."),
         ["generatedDiscount"] = ("Loyalty/seasonal discount", "Rule generated inside the engine (locked, logic not editable)."),
         ["coupon"] = ("Coupon / Promotion", "Applies a discount code to the order."),
-        ["customDiscount"] = ("Custom discount", "Extra discount as % or a fixed amount."),
-        ["shipping"] = ("Shipping", "Free above a threshold or a flat fee."),
-        ["tax"] = ("Tax", "Custom tax rate %; empty = by country."),
-        ["risk"] = ("Risk", "Risk score at/above the threshold needs manual approval."),
+        ["customDiscount"] = ("Custom discount", "Extra discount as a percentage or a fixed amount."),
+        ["shipping"] = ("Shipping", "Free above an order threshold or a flat fee."),
+        ["tax"] = ("Tax", "Custom tax rate percentage; empty means by country."),
+        ["risk"] = ("Risk", "Risk score at or above the threshold needs manual approval."),
         ["final"] = ("Finalize", "Closes the total and the approve/reject decision (system rule)."),
-        ["pdfOutput"] = ("Export PDF", "Invoice / quotation / decision report.")
+        ["pdfOutput"] = ("Export PDF", "Invoice, quotation or decision report for the order.")
     };
 
     // Config field labels (vi/en) + English description, keyed by field key
     // (keys are shared across node types with the same meaning).
     private static readonly Dictionary<string, (string LabelVi, string LabelEn, string DescriptionEn)> ConfigMeta = new()
     {
-        ["triggerKind"] = ("Loại kích hoạt", "Trigger kind", "crud | manual | schedule"),
-        ["entity"] = ("Loại dữ liệu", "Entity", "Data type when triggerKind=crud"),
-        ["operation"] = ("Thao tác", "Operation", "Create | Update | Delete"),
-        ["timing"] = ("Thời điểm", "Timing", "Before (can block/edit) | After (notify)"),
-        ["secret"] = ("Khoá bí mật", "Secret", "Optional secret; sender must send header X-Webhook-Secret"),
-        ["scheduleKind"] = ("Kiểu lịch", "Schedule kind", "everyMinutes | hourly | daily | weekly"),
-        ["everyMinutes"] = ("Mỗi bao nhiêu phút", "Every X minutes", "Minutes between runs (when everyMinutes)"),
-        ["time"] = ("Giờ chạy", "Run time", "Run time HH:mm (daily/weekly)"),
-        ["weekday"] = ("Thứ trong tuần", "Weekday", "Weekday 0=Sunday..6=Saturday (weekly)"),
-        ["cron"] = ("Cron", "Cron", "5-field cron (minute hour day month weekday), matching the choices above"),
-        ["timezone"] = ("Múi giờ", "Timezone", "Timezone"),
-        ["field"] = ("Trường dữ liệu", "Field", "Field/fact name to compare or set"),
-        ["operator"] = ("So sánh", "Operator", "eq|ne|gt|gte|lt|lte|contains|in|isEmpty|notEmpty"),
-        ["value"] = ("Giá trị", "Value", "Comparison value (number or text) / discount amount"),
-        ["message"] = ("Nội dung", "Message", "Message shown to the user / sent in the notification"),
-        ["tableId"] = ("Bảng quyết định", "Decision table", "Table id"),
-        ["formula"] = ("Công thức", "Formula", "Formula, e.g. price * 1.05"),
-        ["percent"] = ("Giảm (%)", "Discount (%)", "Discount (%)"),
-        ["assumedBasket"] = ("Giỏ hàng giả định", "Assumed basket", "Assumed basket value"),
-        ["method"] = ("Cách gọi", "Method", "GET | POST | PUT | DELETE"),
-        ["url"] = ("Địa chỉ API (URL)", "API URL", "Public http/https URL, {{fact}} insertion supported"),
-        ["headers"] = ("Header", "Headers", "One header per line 'Name: value'; secrets via {{env:API_KEY}}"),
-        ["body"] = ("Nội dung gửi đi", "Request body", "JSON body to send (POST/PUT), {{fact}} insertion supported"),
-        ["timeoutSeconds"] = ("Chờ tối đa (giây)", "Timeout (seconds)", "Max wait (seconds, up to 30)"),
-        ["retry"] = ("Thử lại (lần)", "Retries", "Retries on network error/5xx (0-3)"),
-        ["continueOnError"] = ("Tiếp tục khi lỗi", "Continue on error", "true = keep running on error (partial result)"),
-        ["code"] = ("Mã coupon", "Coupon code", "Coupon code"),
-        ["maxDiscount"] = ("Giảm tối đa", "Max discount", "Maximum discount amount"),
-        ["channel"] = ("Kênh", "Channel", "email | sms | zalo"),
-        ["documentType"] = ("Loại PDF", "Document type", "invoice | quotation | decision-report"),
-        ["tierOverride"] = ("Coi khách như hạng", "Tier override", "standard|silver|gold|vip or empty"),
-        ["mode"] = ("Kiểu", "Mode", "percent | fixed (discount) or threshold | flat (shipping)"),
-        ["minSubtotal"] = ("Đơn tối thiểu", "Minimum subtotal", "Minimum order value"),
-        ["requiredTier"] = ("Chỉ hạng khách", "Required tier", "Only this customer tier (empty = all tiers)"),
-        ["freeShippingThreshold"] = ("Miễn phí khi đơn từ", "Free-shipping threshold", "Free shipping for orders from this amount"),
-        ["flatFee"] = ("Phí cố định", "Flat fee", "Flat fee"),
-        ["taxRatePercent"] = ("Thuế suất %", "Tax rate %", "Tax rate % (empty = by country)"),
-        ["reviewThreshold"] = ("Ngưỡng cần duyệt", "Review threshold", "Risk score threshold needing approval")
+        ["triggerKind"] = ("Loại kích hoạt", "Trigger kind", "When does the workflow start?"),
+        ["entity"] = ("Loại dữ liệu", "Entity", "Which data type triggers the workflow."),
+        ["operation"] = ("Thao tác", "Operation", "Which data operation triggers the workflow."),
+        ["timing"] = ("Thời điểm", "Timing", "Run before saving to block/edit, or after saving to notify."),
+        ["secret"] = ("Khoá bí mật", "Secret key",
+            "Optional secret so only your system can call this webhook. The sender must " +
+            "include header X-Webhook-Secret with this exact key, for example " +
+            "X-Webhook-Secret: whsec_9f2Kx7Qp4Lm8... Generate a long random key " +
+            "(at least 24 characters) and never share it publicly. Leave empty for no key."),
+        ["scheduleKind"] = ("Kiểu lịch", "Schedule kind", "How does the schedule repeat?"),
+        ["everyMinutes"] = ("Mỗi bao nhiêu phút", "Every X minutes", "Minutes between runs (when running every X minutes)."),
+        ["time"] = ("Giờ chạy", "Run time", "Time of day to run, as HH:mm (daily/weekly)."),
+        ["weekday"] = ("Ngày trong tuần", "Weekday", "Day of week to run (weekly)."),
+        ["cron"] = ("Cron", "Cron", "5-field cron schedule (minute hour day month weekday), matching the choices above."),
+        ["timezone"] = ("Múi giờ", "Timezone", "Timezone the schedule runs in."),
+        ["field"] = ("Trường dữ liệu", "Field", "Data field to compare or set."),
+        ["operator"] = ("So sánh", "Comparison", "How the field value is compared with the value you enter."),
+        ["value"] = ("Giá trị", "Value", "Value to compare against, or the discount amount. Insert other data with {{field}}."),
+        ["message"] = ("Nội dung", "Message", "Message shown to the user or sent. Insert data with {field}."),
+        ["tableId"] = ("Bảng quyết định", "Decision table", "Decision table to look up."),
+        ["inputMapping"] = ("Ghép cột với dữ liệu", "Map columns to data",
+            "Map table columns to data fields, one pair per line as column=field " +
+            "(for example subtotal=total). Leave empty when column names match field names."),
+        ["templateId"] = ("Mẫu PDF", "PDF template",
+            "PDF template to use. Leave empty for the default template of the document type."),
+        ["formula"] = ("Công thức", "Formula", "Formula computed from other data fields, for example price * 1.05."),
+        ["percent"] = ("Giảm (%)", "Discount (%)", "Discount percentage."),
+        ["assumedBasket"] = ("Giỏ hàng giả định", "Assumed basket", "Assumed basket value for cost estimation."),
+        ["method"] = ("Cách gọi", "Method", "Fetch, send, update or delete data via the API."),
+        ["url"] = ("Địa chỉ API (URL)", "API URL", "Public API address (starting with https://). Insert data with {{field}}."),
+        ["headers"] = ("Header", "Headers", "One header per line as Name: value. Secrets via {{env:NAME}}."),
+        ["body"] = ("Nội dung gửi đi", "Request body", "JSON body to send. Insert data with {{field}}."),
+        ["timeoutSeconds"] = ("Chờ tối đa (giây)", "Timeout (seconds)", "Maximum wait in seconds (up to 30)."),
+        ["retry"] = ("Thử lại (lần)", "Retries", "Retries on network or server errors (0 to 3)."),
+        ["continueOnError"] = ("Tiếp tục khi lỗi", "Continue on error", "Keep the workflow running when the API call fails."),
+        ["code"] = ("Mã coupon", "Coupon code", "Coupon code customers enter at checkout."),
+        ["maxDiscount"] = ("Giảm tối đa", "Max discount", "Maximum discount amount per order."),
+        ["channel"] = ("Kênh", "Channel", "Channel to send the notification on."),
+        ["documentType"] = ("Loại PDF", "Document type", "Kind of PDF document to generate."),
+        ["tierOverride"] = ("Coi khách như hạng", "Tier override",
+            "Treat the customer as this tier for the preview. Leave empty for the customer's actual tier."),
+        ["mode"] = ("Kiểu", "Mode", "How the discount or shipping fee is calculated."),
+        ["minSubtotal"] = ("Đơn tối thiểu", "Minimum subtotal", "Minimum order value to qualify."),
+        ["requiredTier"] = ("Chỉ hạng khách", "Required tier",
+            "Only applies to this customer tier. Leave empty for all tiers."),
+        ["freeShippingThreshold"] = ("Miễn phí khi đơn từ", "Free-shipping threshold", "Free shipping for orders from this amount."),
+        ["flatFee"] = ("Phí cố định", "Flat fee", "Flat shipping fee per order."),
+        ["taxRatePercent"] = ("Thuế suất %", "Tax rate %", "Tax rate percentage."),
+        ["reviewThreshold"] = ("Ngưỡng cần duyệt", "Review threshold", "Risk score threshold needing manual approval.")
     };
 }

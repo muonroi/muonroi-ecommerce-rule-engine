@@ -1,3 +1,5 @@
+using System.Text.Json;
+using System.Text.RegularExpressions;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using Muonroi.Governance.License;
@@ -7,79 +9,529 @@ using MuonroiRuleEngine.Api.Services;
 namespace MuonroiRuleEngine.Api.Controllers;
 
 /// <summary>
-/// Minimal SaaS-shell admin API (ASP.NET Zero pattern): host admin lists
-/// tenants, tenant admin lists own users, dashboard stats are tenant-scoped.
-/// All endpoints require login; wrong role/permission -> 403.
+/// SaaS-shell admin API (ASP.NET Zero pattern): host admin manages tenants,
+/// tenant admin manages own users, dashboard stats are tenant-scoped.
+/// Every endpoint resolves the caller fresh from DB (role/permissions/
+/// suspension changes apply immediately to existing tokens). All writes are
+/// recorded in AuditLogs + IMLog audit; passwords are never logged/audited
+/// and a generated temporary password is returned exactly once.
 /// </summary>
 [ApiController]
 [Route("api/admin")]
-public sealed class AdminApiController(
-    AppDbContext db, UserAuthService auth, LicenseState license) : ControllerBase
+public sealed partial class AdminApiController(
+    AppDbContext db, UserAuthService auth, LicenseState license,
+    Muonroi.Logging.Abstractions.IMLog<AdminApiController> log) : ControllerBase
 {
-    private UserAuthService.SessionUser? CurrentUser => auth.Resolve(HttpContext);
+    public sealed record CreateTenantRequest(string? TenantId, string? ShopName,
+        string? Edition, string? AdminEmail, string? AdminDisplayName, string? AdminPassword);
+    public sealed record CreateUserRequest(string? Email, string? DisplayName,
+        string? Role, string? TenantId, string? Password);
+    public sealed record ResetPasswordRequest(string? Password);
 
     private IActionResult Forbidden(string message) =>
         StatusCode(StatusCodes.Status403Forbidden, new { error = message });
+
+    private async Task<(UserAuthService.SessionUser? User, IActionResult? Error)>
+        RequireAsync(string? permission, string forbiddenMessage, CancellationToken ct)
+    {
+        UserAuthService.FreshSession fresh = await auth.ResolveFreshAsync(db, HttpContext, ct);
+        if (!fresh.Ok)
+            return (null, StatusCode(fresh.Status, new { error = fresh.Error }));
+        if (permission is not null && !fresh.User!.Has(permission))
+            return (null, Forbidden(forbiddenMessage));
+        return (fresh.User, null);
+    }
+
+    private void Audit(UserAuthService.SessionUser actor, string action, string targetType,
+        string targetId, string tenantId, string details)
+    {
+        db.AuditLogs.Add(new AuditLog
+        {
+            ActorUserId = actor.Id, ActorEmail = actor.Email, Action = action,
+            TargetType = targetType, TargetId = targetId, TenantId = tenantId,
+            Details = details
+        });
+        log.Audit(action, targetType, targetId, isSuccess: true,
+            extraData: new { actor = actor.Email, tenantId, details });
+    }
+
+    private static string NormalizeEmail(string? email) => (email ?? "").Trim().ToLowerInvariant();
+
+    private static bool LooksLikeEmail(string email) =>
+        email.Length is >= 3 and <= 254 && email.Contains('@') &&
+        email.IndexOf('@') > 0 && email[(email.IndexOf('@') + 1)..].Contains('.');
+
+    private static object TenantDto(Shop s, int userCount) => new
+    {
+        tenantId = s.TenantId, shopName = s.ShopName, currency = s.Currency,
+        edition = s.Edition, subscriptionStatus = s.SubscriptionStatus,
+        subscriptionEndsAt = s.SubscriptionEndsAt, isActive = s.IsActive,
+        userCount
+    };
+
+    private static object UserDto(AppUser u) => new
+    {
+        id = u.Id, email = u.Email, displayName = u.DisplayName,
+        tenantId = u.TenantId, role = u.Role, isHostAdmin = u.IsHostAdmin,
+        isActive = u.IsActive,
+        permissions = UserAuthService.FromUser(u).PermissionsList,
+        explicitPermissions = Permissions.ParseExplicit(u.PermissionsJson),
+        createdAt = u.CreatedAt
+    };
+
+    // ── Tenants ─────────────────────────────────────────────────────────────
 
     /// <summary>Host admin only: every tenant with edition/subscription + user count.</summary>
     [HttpGet("tenants")]
     public async Task<IActionResult> Tenants(CancellationToken ct)
     {
-        UserAuthService.SessionUser? user = CurrentUser;
-        if (user is null) return Unauthorized(new { error = "Bạn cần đăng nhập." });
-        if (!user.Has(Permissions.TenantsManage))
-            return Forbidden("Chỉ quản trị hệ thống (host admin) mới xem được danh sách tenant.");
+        var (user, error) = await RequireAsync(Permissions.TenantsManage,
+            "Chỉ quản trị hệ thống (host admin) mới xem được danh sách tenant.", ct);
+        if (error is not null) return error;
         var shops = await db.Shops.OrderBy(s => s.TenantId).ToListAsync(ct);
         var counts = await db.Users.GroupBy(u => u.TenantId)
             .Select(g => new { TenantId = g.Key, Count = g.Count() }).ToListAsync(ct);
-        return Ok(shops.Select(s => new
-        {
-            tenantId = s.TenantId, shopName = s.ShopName, currency = s.Currency,
-            edition = s.Edition, subscriptionStatus = s.SubscriptionStatus,
-            subscriptionEndsAt = s.SubscriptionEndsAt,
-            userCount = counts.FirstOrDefault(c => c.TenantId == s.TenantId)?.Count ?? 0
-        }));
+        return Ok(shops.Select(s => TenantDto(s,
+            counts.FirstOrDefault(c => c.TenantId == s.TenantId)?.Count ?? 0)));
     }
+
+    /// <summary>Host admin only: create a tenant + its first Admin user.
+    /// Without adminPassword a strong temporary password is generated and
+    /// returned once in temporaryPassword.</summary>
+    [HttpPost("tenants")]
+    public async Task<IActionResult> CreateTenant(
+        [FromBody] CreateTenantRequest request, CancellationToken ct)
+    {
+        var (actor, error) = await RequireAsync(Permissions.TenantsManage,
+            "Chỉ quản trị hệ thống (host admin) mới tạo được tenant.", ct);
+        if (error is not null) return error;
+
+        string tenantId = (request.TenantId ?? "").Trim().ToLowerInvariant();
+        if (!SlugRegex().IsMatch(tenantId) || tenantId == "host")
+            return BadRequest(new
+            {
+                error = "Mã tenant chưa hợp lệ: chỉ gồm chữ thường, số và dấu gạch ngang " +
+                        "(vd cua-hang-abc), và không được là 'host'."
+            });
+        string shopName = (request.ShopName ?? "").Trim();
+        if (shopName.Length == 0)
+            return BadRequest(new { error = "Hãy nhập tên shop." });
+        string edition = string.IsNullOrWhiteSpace(request.Edition)
+            ? "Free" : request.Edition.Trim();
+        if (!Permissions.Editions.Contains(edition, StringComparer.OrdinalIgnoreCase))
+            return BadRequest(new { error = "Gói (edition) phải là Free, Licensed hoặc Enterprise." });
+        edition = Permissions.Editions.First(
+            e => string.Equals(e, edition, StringComparison.OrdinalIgnoreCase));
+        string adminEmail = NormalizeEmail(request.AdminEmail);
+        if (!LooksLikeEmail(adminEmail))
+            return BadRequest(new { error = "Email quản trị chưa hợp lệ. Hãy nhập dạng ten@congty.com." });
+        if (request.AdminPassword is { Length: > 0 and < 8 })
+            return BadRequest(new { error = "Mật khẩu cần ít nhất 8 ký tự." });
+        if (await db.Shops.AnyAsync(s => s.TenantId == tenantId, ct))
+            return Conflict(new { error = $"Tenant '{tenantId}' đã tồn tại." });
+        if (await db.Users.AnyAsync(u => u.Email == adminEmail, ct))
+            return Conflict(new { error = "Email này đã có tài khoản." });
+
+        string? temporaryPassword = string.IsNullOrEmpty(request.AdminPassword)
+            ? TemporaryPassword.Generate() : null;
+        var shop = new Shop
+        {
+            TenantId = tenantId, ShopName = shopName, Edition = edition, IsActive = true
+        };
+        var admin = new AppUser
+        {
+            Email = adminEmail,
+            DisplayName = string.IsNullOrWhiteSpace(request.AdminDisplayName)
+                ? adminEmail[..adminEmail.IndexOf('@')] : request.AdminDisplayName.Trim(),
+            PasswordHash = PasswordHasher.Hash(temporaryPassword ?? request.AdminPassword!),
+            TenantId = tenantId, Role = Permissions.RoleAdmin, IsActive = true
+        };
+        db.Shops.Add(shop);
+        db.Users.Add(admin);
+        Audit(actor!, "tenant.create", "Tenant", tenantId, tenantId,
+            $"Tạo tenant '{tenantId}' ({shopName}, gói {edition}) với quản trị {adminEmail}.");
+        await db.SaveChangesAsync(ct);
+        return StatusCode(StatusCodes.Status201Created, new
+        {
+            tenant = TenantDto(shop, 1),
+            admin = UserDto(admin),
+            temporaryPassword
+        });
+    }
+
+    /// <summary>Host admin only: rename shop and/or change edition.</summary>
+    [HttpPatch("tenants/{tenantId}")]
+    public async Task<IActionResult> UpdateTenant(
+        string tenantId, [FromBody] JsonElement body, CancellationToken ct)
+    {
+        var (actor, error) = await RequireAsync(Permissions.TenantsManage,
+            "Chỉ quản trị hệ thống (host admin) mới sửa được tenant.", ct);
+        if (error is not null) return error;
+        Shop? shop = await db.Shops.FirstOrDefaultAsync(s => s.TenantId == tenantId, ct);
+        if (shop is null) return NotFound(new { error = $"Không tìm thấy tenant '{tenantId}'." });
+
+        var changes = new List<string>();
+        if (body.TryGetProperty("shopName", out JsonElement nameEl) &&
+            nameEl.ValueKind == JsonValueKind.String)
+        {
+            string shopName = (nameEl.GetString() ?? "").Trim();
+            if (shopName.Length == 0)
+                return BadRequest(new { error = "Tên shop không được để trống." });
+            if (shopName != shop.ShopName) changes.Add($"tên shop → {shopName}");
+            shop.ShopName = shopName;
+        }
+        if (body.TryGetProperty("edition", out JsonElement editionEl) &&
+            editionEl.ValueKind == JsonValueKind.String)
+        {
+            string edition = (editionEl.GetString() ?? "").Trim();
+            if (!Permissions.Editions.Contains(edition, StringComparer.OrdinalIgnoreCase))
+                return BadRequest(new { error = "Gói (edition) phải là Free, Licensed hoặc Enterprise." });
+            edition = Permissions.Editions.First(
+                e => string.Equals(e, edition, StringComparison.OrdinalIgnoreCase));
+            if (edition != shop.Edition) changes.Add($"gói {shop.Edition} → {edition}");
+            shop.Edition = edition;
+        }
+        Audit(actor!, "tenant.update", "Tenant", tenantId, tenantId,
+            changes.Count > 0
+                ? $"Cập nhật tenant '{tenantId}': {string.Join(", ", changes)}."
+                : $"Cập nhật tenant '{tenantId}' (không thay đổi).");
+        await db.SaveChangesAsync(ct);
+        int userCount = await db.Users.CountAsync(u => u.TenantId == tenantId, ct);
+        return Ok(new { tenant = TenantDto(shop, userCount) });
+    }
+
+    [HttpPost("tenants/{tenantId}/suspend")]
+    public Task<IActionResult> SuspendTenant(string tenantId, CancellationToken ct) =>
+        SetTenantActiveAsync(tenantId, active: false, ct);
+
+    [HttpPost("tenants/{tenantId}/activate")]
+    public Task<IActionResult> ActivateTenant(string tenantId, CancellationToken ct) =>
+        SetTenantActiveAsync(tenantId, active: true, ct);
+
+    private async Task<IActionResult> SetTenantActiveAsync(
+        string tenantId, bool active, CancellationToken ct)
+    {
+        var (actor, error) = await RequireAsync(Permissions.TenantsManage,
+            "Chỉ quản trị hệ thống (host admin) mới tạm ngưng/mở lại tenant.", ct);
+        if (error is not null) return error;
+        if (tenantId == "host" || tenantId == actor!.TenantId)
+            return BadRequest(new { error = "Không thể tạm ngưng tenant của chính quản trị hệ thống." });
+        Shop? shop = await db.Shops.FirstOrDefaultAsync(s => s.TenantId == tenantId, ct);
+        if (shop is null) return NotFound(new { error = $"Không tìm thấy tenant '{tenantId}'." });
+        shop.IsActive = active;
+        Audit(actor, active ? "tenant.activate" : "tenant.suspend", "Tenant",
+            tenantId, tenantId,
+            active ? $"Mở lại tenant '{tenantId}'." : $"Tạm ngưng tenant '{tenantId}'.");
+        await db.SaveChangesAsync(ct);
+        int userCount = await db.Users.CountAsync(u => u.TenantId == tenantId, ct);
+        return Ok(new { tenant = TenantDto(shop, userCount) });
+    }
+
+    // ── Users ───────────────────────────────────────────────────────────────
 
     /// <summary>Tenant admin (users.manage): users of own tenant.
     /// Host admin may pass ?tenantId= to inspect any tenant.</summary>
     [HttpGet("users")]
     public async Task<IActionResult> Users([FromQuery] string? tenantId, CancellationToken ct)
     {
-        UserAuthService.SessionUser? user = CurrentUser;
-        if (user is null) return Unauthorized(new { error = "Bạn cần đăng nhập." });
-        if (!user.Has(Permissions.UsersManage))
-            return Forbidden("Bạn chưa có quyền quản lý người dùng (users.manage). Hãy nhờ quản trị shop cấp quyền Admin.");
-        string scope = user.IsHostAdmin && !string.IsNullOrWhiteSpace(tenantId)
+        var (user, error) = await RequireAsync(Permissions.UsersManage,
+            "Bạn chưa có quyền quản lý người dùng (users.manage). Hãy nhờ quản trị shop cấp quyền Admin.", ct);
+        if (error is not null) return error;
+        string scope = user!.IsHostAdmin && !string.IsNullOrWhiteSpace(tenantId)
             ? tenantId : user.TenantId;
         var users = await db.Users.Where(u => u.TenantId == scope)
             .OrderBy(u => u.Email).ToListAsync(ct);
-        return Ok(users.Select(u => new
+        return Ok(users.Select(UserDto));
+    }
+
+    /// <summary>Create a user (users.manage). Tenant admin creates inside own
+    /// tenant only; host admin passes tenantId. Without password a temporary
+    /// password is generated and returned once.</summary>
+    [HttpPost("users")]
+    public async Task<IActionResult> CreateUser(
+        [FromBody] CreateUserRequest request, CancellationToken ct)
+    {
+        var (actor, error) = await RequireAsync(Permissions.UsersManage,
+            "Bạn chưa có quyền quản lý người dùng (users.manage).", ct);
+        if (error is not null) return error;
+
+        string tenantId;
+        if (actor!.IsHostAdmin)
         {
-            id = u.Id, email = u.Email, displayName = u.DisplayName,
-            tenantId = u.TenantId, role = u.Role, isHostAdmin = u.IsHostAdmin,
-            permissions = Permissions.For(u.Role, u.IsHostAdmin), createdAt = u.CreatedAt
+            tenantId = (request.TenantId ?? "").Trim();
+            if (tenantId.Length == 0 || tenantId == "host")
+                return BadRequest(new { error = "Hãy chọn tenant cho người dùng mới." });
+        }
+        else
+        {
+            tenantId = actor.TenantId;
+            if (!string.IsNullOrWhiteSpace(request.TenantId) &&
+                request.TenantId.Trim() != tenantId)
+                return Forbidden("Bạn chỉ tạo được người dùng trong shop của mình.");
+        }
+        if (!await db.Shops.AnyAsync(s => s.TenantId == tenantId, ct))
+            return BadRequest(new { error = $"Chưa có shop (tenant) '{tenantId}'." });
+
+        string email = NormalizeEmail(request.Email);
+        if (!LooksLikeEmail(email))
+            return BadRequest(new { error = "Email chưa hợp lệ. Hãy nhập dạng ten@congty.com." });
+        string role = string.IsNullOrWhiteSpace(request.Role)
+            ? Permissions.RoleUser : request.Role.Trim();
+        if (role is not (Permissions.RoleAdmin or Permissions.RoleUser))
+            return BadRequest(new { error = "Vai trò phải là Admin hoặc User." });
+        if (request.Password is { Length: > 0 and < 8 })
+            return BadRequest(new { error = "Mật khẩu cần ít nhất 8 ký tự." });
+        if (await db.Users.AnyAsync(u => u.Email == email, ct))
+            return Conflict(new { error = "Email này đã có tài khoản." });
+
+        string? temporaryPassword = string.IsNullOrEmpty(request.Password)
+            ? TemporaryPassword.Generate() : null;
+        var user = new AppUser
+        {
+            Email = email,
+            DisplayName = string.IsNullOrWhiteSpace(request.DisplayName)
+                ? email[..email.IndexOf('@')] : request.DisplayName.Trim(),
+            PasswordHash = PasswordHasher.Hash(temporaryPassword ?? request.Password!),
+            TenantId = tenantId, Role = role, IsActive = true
+        };
+        db.Users.Add(user);
+        Audit(actor, "user.create", "User", email, tenantId,
+            $"Tạo người dùng {email} (vai trò {role}) trong tenant '{tenantId}'.");
+        await db.SaveChangesAsync(ct);
+        return StatusCode(StatusCodes.Status201Created, new
+        {
+            user = UserDto(user),
+            temporaryPassword
+        });
+    }
+
+    /// <summary>Load a target user the actor may manage, enforcing tenant scope.</summary>
+    private async Task<(AppUser? Target, IActionResult? Error)> LoadManageableUserAsync(
+        UserAuthService.SessionUser actor, int id, CancellationToken ct)
+    {
+        AppUser? target = await db.Users.FirstOrDefaultAsync(u => u.Id == id, ct);
+        if (target is null)
+            return (null, NotFound(new { error = "Không tìm thấy người dùng." }));
+        if (!actor.IsHostAdmin &&
+            (target.TenantId != actor.TenantId || target.IsHostAdmin))
+            return (null, Forbidden("Bạn chỉ quản lý được người dùng trong shop của mình."));
+        return (target, null);
+    }
+
+    private async Task<bool> IsLastActiveTenantAdminAsync(AppUser target, CancellationToken ct) =>
+        target.Role == Permissions.RoleAdmin && !target.IsHostAdmin &&
+        !await db.Users.AnyAsync(u => u.TenantId == target.TenantId && u.Id != target.Id &&
+            u.Role == Permissions.RoleAdmin && !u.IsHostAdmin && u.IsActive, ct);
+
+    /// <summary>Change role and/or explicit permissions (users.manage).
+    /// permissions: absent = unchanged, null = back to role default,
+    /// array = explicit list. Guards: no self-demotion, no demoting the
+    /// last tenant Admin, tenant admin cannot grant tenants.manage.</summary>
+    [HttpPatch("users/{id:int}")]
+    public async Task<IActionResult> UpdateUser(
+        int id, [FromBody] JsonElement body, CancellationToken ct)
+    {
+        var (actor, error) = await RequireAsync(Permissions.UsersManage,
+            "Bạn chưa có quyền quản lý người dùng (users.manage).", ct);
+        if (error is not null) return error;
+        var (target, loadError) = await LoadManageableUserAsync(actor!, id, ct);
+        if (loadError is not null) return loadError;
+
+        string newRole = target!.Role;
+        if (body.TryGetProperty("role", out JsonElement roleEl) &&
+            roleEl.ValueKind == JsonValueKind.String)
+        {
+            newRole = (roleEl.GetString() ?? "").Trim();
+            if (newRole is not (Permissions.RoleAdmin or Permissions.RoleUser))
+                return BadRequest(new { error = "Vai trò phải là Admin hoặc User." });
+        }
+
+        bool permissionsPresent = body.TryGetProperty("permissions", out JsonElement permEl);
+        string[]? newExplicit = Permissions.ParseExplicit(target.PermissionsJson);
+        if (permissionsPresent)
+        {
+            if (permEl.ValueKind == JsonValueKind.Null)
+            {
+                newExplicit = null;
+            }
+            else if (permEl.ValueKind == JsonValueKind.Array)
+            {
+                var list = permEl.EnumerateArray()
+                    .Where(e => e.ValueKind == JsonValueKind.String)
+                    .Select(e => e.GetString()!.Trim()).ToList();
+                string? unknown = list.FirstOrDefault(k => !Permissions.IsKnown(k));
+                if (unknown is not null)
+                    return BadRequest(new { error = $"Quyền '{unknown}' không tồn tại." });
+                if (!actor!.IsHostAdmin &&
+                    list.Contains(Permissions.TenantsManage, StringComparer.OrdinalIgnoreCase))
+                    return Forbidden("Quyền quản lý tenant (tenants.manage) chỉ dành cho quản trị hệ thống.");
+                newExplicit = list.Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+            }
+            else
+            {
+                return BadRequest(new
+                {
+                    error = "permissions phải là danh sách quyền, hoặc null để về mặc định theo vai trò."
+                });
+            }
+        }
+
+        bool demoting = target.Role == Permissions.RoleAdmin && newRole != Permissions.RoleAdmin;
+        if (demoting && actor!.Id == target.Id && !actor.IsHostAdmin)
+            return Forbidden("Bạn không thể tự hạ vai trò của chính mình.");
+        if (demoting && await IsLastActiveTenantAdminAsync(target, ct))
+            return Conflict(new
+            {
+                error = "Đây là quản trị (Admin) cuối cùng của shop — hãy cấp Admin cho người khác trước."
+            });
+        if (actor!.Id == target.Id && !actor.IsHostAdmin)
+        {
+            string[] before = UserAuthService.FromUser(target).PermissionsList;
+            string[] after = Permissions.For(newRole, target.IsHostAdmin, newExplicit);
+            if (before.Contains(Permissions.UsersManage) &&
+                !after.Contains(Permissions.UsersManage))
+                return Forbidden("Bạn không thể tự hạ quyền quản lý người dùng của chính mình.");
+        }
+
+        var changes = new List<string>();
+        if (newRole != target.Role) changes.Add($"vai trò {target.Role} → {newRole}");
+        if (permissionsPresent)
+            changes.Add(newExplicit is null
+                ? "quyền về mặc định theo vai trò"
+                : $"quyền riêng: {string.Join(", ", newExplicit)}");
+        target.Role = newRole;
+        if (permissionsPresent)
+            target.PermissionsJson = Permissions.SerializeExplicit(newExplicit);
+        Audit(actor, "user.update", "User", target.Id.ToString(), target.TenantId,
+            changes.Count > 0
+                ? $"Cập nhật người dùng {target.Email}: {string.Join("; ", changes)}."
+                : $"Cập nhật người dùng {target.Email} (không thay đổi).");
+        await db.SaveChangesAsync(ct);
+        return Ok(new { user = UserDto(target) });
+    }
+
+    [HttpPost("users/{id:int}/suspend")]
+    public Task<IActionResult> SuspendUser(int id, CancellationToken ct) =>
+        SetUserActiveAsync(id, active: false, ct);
+
+    [HttpPost("users/{id:int}/activate")]
+    public Task<IActionResult> ActivateUser(int id, CancellationToken ct) =>
+        SetUserActiveAsync(id, active: true, ct);
+
+    private async Task<IActionResult> SetUserActiveAsync(int id, bool active, CancellationToken ct)
+    {
+        var (actor, error) = await RequireAsync(Permissions.UsersManage,
+            "Bạn chưa có quyền quản lý người dùng (users.manage).", ct);
+        if (error is not null) return error;
+        var (target, loadError) = await LoadManageableUserAsync(actor!, id, ct);
+        if (loadError is not null) return loadError;
+        if (!active)
+        {
+            if (actor!.Id == target!.Id)
+                return Forbidden("Bạn không thể tự tạm khoá tài khoản của chính mình.");
+            if (await IsLastActiveTenantAdminAsync(target, ct))
+                return Conflict(new
+                {
+                    error = "Đây là quản trị (Admin) cuối cùng của shop — hãy cấp Admin cho người khác trước khi tạm khoá."
+                });
+            if (target.IsHostAdmin &&
+                !await db.Users.AnyAsync(u => u.IsHostAdmin && u.Id != target.Id && u.IsActive, ct))
+                return Conflict(new
+                {
+                    error = "Đây là quản trị hệ thống cuối cùng — không thể tạm khoá."
+                });
+        }
+        target!.IsActive = active;
+        Audit(actor!, active ? "user.activate" : "user.suspend", "User",
+            target.Id.ToString(), target.TenantId,
+            active ? $"Mở lại tài khoản {target.Email}." : $"Tạm khoá tài khoản {target.Email}.");
+        await db.SaveChangesAsync(ct);
+        return Ok(new { user = UserDto(target) });
+    }
+
+    /// <summary>Reset a user's password (users.manage). Without a password a
+    /// temporary one is generated and returned once.</summary>
+    [HttpPost("users/{id:int}/reset-password")]
+    public async Task<IActionResult> ResetPassword(int id, CancellationToken ct)
+    {
+        // Body is optional: {} or no body at all generates a temporary password.
+        ResetPasswordRequest? request = null;
+        using (var reader = new StreamReader(Request.Body))
+        {
+            string raw = await reader.ReadToEndAsync(ct);
+            if (!string.IsNullOrWhiteSpace(raw))
+            {
+                try { request = JsonSerializer.Deserialize<ResetPasswordRequest>(
+                    raw, SeedData.JsonOptions); }
+                catch (JsonException)
+                {
+                    return BadRequest(new { error = "Dữ liệu gửi lên chưa đúng định dạng JSON." });
+                }
+            }
+        }
+        var (actor, error) = await RequireAsync(Permissions.UsersManage,
+            "Bạn chưa có quyền quản lý người dùng (users.manage).", ct);
+        if (error is not null) return error;
+        var (target, loadError) = await LoadManageableUserAsync(actor!, id, ct);
+        if (loadError is not null) return loadError;
+        if (request?.Password is { Length: > 0 and < 8 })
+            return BadRequest(new { error = "Mật khẩu cần ít nhất 8 ký tự." });
+        string? temporaryPassword = string.IsNullOrEmpty(request?.Password)
+            ? TemporaryPassword.Generate() : null;
+        target!.PasswordHash = PasswordHasher.Hash(temporaryPassword ?? request!.Password!);
+        Audit(actor!, "user.reset-password", "User", target.Id.ToString(), target.TenantId,
+            $"Đặt lại mật khẩu cho {target.Email}.");
+        await db.SaveChangesAsync(ct);
+        return Ok(new { user = UserDto(target), temporaryPassword });
+    }
+
+    /// <summary>Audit trail: host sees everything (optional ?tenantId= filter),
+    /// tenant admin only own tenant.</summary>
+    [HttpGet("audit")]
+    public async Task<IActionResult> AuditTrail(
+        [FromQuery] string? tenantId, [FromQuery] int take = 50, CancellationToken ct = default)
+    {
+        var (actor, error) = await RequireAsync(Permissions.UsersManage,
+            "Bạn chưa có quyền xem nhật ký quản trị (users.manage).", ct);
+        if (error is not null) return error;
+        string? scope = actor!.IsHostAdmin
+            ? (string.IsNullOrWhiteSpace(tenantId) ? null : tenantId.Trim())
+            : actor.TenantId;
+        var query = db.AuditLogs.AsNoTracking().OrderByDescending(a => a.Id).AsQueryable();
+        if (scope is not null) query = query.Where(a => a.TenantId == scope);
+        var items = await query.Take(Math.Clamp(take, 1, 200)).ToListAsync(ct);
+        return Ok(items.Select(a => new
+        {
+            id = a.Id, actorUserId = a.ActorUserId, actorEmail = a.ActorEmail,
+            action = a.Action, targetType = a.TargetType, targetId = a.TargetId,
+            tenantId = a.TenantId, details = a.Details, createdAt = a.CreatedAt
         }));
     }
+
+    // ── Dashboard ───────────────────────────────────────────────────────────
 
     /// <summary>Tenant-scoped dashboard counts for the Studio home/admin page.</summary>
     [HttpGet("dashboard")]
     public async Task<IActionResult> Dashboard(CancellationToken ct)
     {
-        UserAuthService.SessionUser? user = CurrentUser;
-        if (user is null) return Unauthorized(new { error = "Bạn cần đăng nhập." });
-        if (!user.Has(Permissions.DashboardView))
-            return Forbidden("Bạn chưa có quyền xem tổng quan (dashboard.view).");
-        string tenant = user.TenantId;
+        var (user, error) = await RequireAsync(Permissions.DashboardView,
+            "Bạn chưa có quyền xem tổng quan (dashboard.view).", ct);
+        if (error is not null) return error;
+        string tenant = user!.TenantId;
         bool allTenants = user.IsHostAdmin;
         DateTime weekAgo = DateTime.UtcNow.AddDays(-7);
         Shop? shop = await db.Shops.FirstOrDefaultAsync(s => s.TenantId == tenant, ct);
+        // Host-assigned edition wins; Free shops fall back to the license tier
+        // (startup no longer overwrites shop editions).
+        string edition = shop is { Edition: not "Free" }
+            ? shop.Edition : license.TrustedTier.ToString();
         return Ok(new
         {
             tenantId = tenant,
             shopName = shop?.ShopName,
-            edition = shop?.Edition ?? license.TrustedTier.ToString(),
+            edition,
             subscriptionStatus = shop?.SubscriptionStatus,
+            isActive = shop?.IsActive ?? true,
             licenseTier = license.TrustedTier.ToString(),
             licenseValid = license.IsValid,
             role = user.Role,
@@ -112,4 +564,7 @@ public sealed class AdminApiController(
                 }).ToListAsync(ct)
         });
     }
+
+    [GeneratedRegex("^[a-z0-9][a-z0-9-]{1,62}$")]
+    private static partial Regex SlugRegex();
 }

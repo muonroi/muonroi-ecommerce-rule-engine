@@ -51,10 +51,12 @@ public sealed partial class AutomationController(
         string? secret = DynamicWorkflowEngine.GetString(trigger, "secret");
         if (!string.IsNullOrEmpty(secret))
         {
+            // Constant-time compare over SHA-256 digests so neither the
+            // secret length nor a matching prefix leaks through timing.
             string provided = Request.Headers["X-Webhook-Secret"].ToString();
-            bool match = provided.Length == secret.Length &&
-                CryptographicOperations.FixedTimeEquals(
-                    Encoding.UTF8.GetBytes(provided), Encoding.UTF8.GetBytes(secret));
+            bool match = CryptographicOperations.FixedTimeEquals(
+                SHA256.HashData(Encoding.UTF8.GetBytes(provided)),
+                SHA256.HashData(Encoding.UTF8.GetBytes(secret)));
             if (!match)
                 return Unauthorized(new { error = "Thiếu hoặc sai khoá bí mật webhook (X-Webhook-Secret)." });
         }
@@ -70,15 +72,23 @@ public sealed partial class AutomationController(
             def.Name, body.Length, HttpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown");
         (WorkflowRun run, GenericRunResult result) = await runService.ExecuteAndRecordAsync(
             def, graph, def.TenantId, def.Name, "webhook", facts, "automation", "Webhook", ct);
+        // Enough for the Studio "Gửi thử" (send test) button: run id, final
+        // status, per-step trace summary and masked output facts. The
+        // webhook secret is never echoed here, in logs, or in run history.
+        var trace = result.Trace.Select(t => new
+        {
+            nodeId = t.NodeId, label = t.Label, type = t.Type,
+            status = t.Status, effectText = t.EffectText, error = t.Error
+        }).ToList();
         return Ok(new
         {
             runId = run.Id,
             workflow = def.Name,
             status = run.Status,
-            steps = result.Trace.Select(t => new
-            {
-                label = t.Label, type = t.Type, status = t.Status, effectText = t.EffectText
-            }),
+            durationMs = run.DurationMs,
+            error = run.Error,
+            trace,
+            steps = trace,
             output = JsonDocument.Parse(run.OutputJson).RootElement
         });
     }

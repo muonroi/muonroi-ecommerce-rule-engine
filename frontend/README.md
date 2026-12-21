@@ -33,7 +33,7 @@ comments are English.
 
 ```bash
 cd frontend
-npm install        # @muonroi/ui-engine-{contract ^0.2.0, client ^0.3.1, components ^0.4.0}
+npm install        # @muonroi/ui-engine-{contract ^0.3.0, client ^0.4.0, components ^0.5.0}
 npm run check
 npm run build      # -> ../backend/src/MuonroiRuleEngine.Api/wwwroot
 ```

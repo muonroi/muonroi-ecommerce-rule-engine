@@ -8,13 +8,15 @@
    canvas nodeIssues, run states/highlight, edge-kind editor, and the
    step-by-step wizard list. User-facing strings stay Vietnamese. */
 import { defineMuComponents } from '@muonroi/ui-engine-components';
+import { loadUiOptions } from './api.js';
 import { S } from './state.js';
 import { icon } from './icons.js';
-import { scheduleSimulate } from './simulation.js';
+import { factsFromRows, genericResultHtml, renderSimPanel, scheduleSimulate } from './simulation.js';
 import { $, esc, toast } from './util.js';
 import {
-  LOCKED_TYPES, NODE_DEFS, OPERATORS, WEEKDAYS_VI, availableFacts,
-  cronFromChoices, defaultConfig, fieldOptionList, mergedContract,
+  LOCKED_TYPES, NODE_DEFS, OPERATORS, WEEKDAYS_VI, availableFactsForNode,
+  cronFromChoices, decisionTables, defaultConfig, fieldOptionList, mergedContract,
+  pdfTemplateOptions,
   nextRunPreview, nodeById, sentenceFor, snapshot, topoOrder,
   validateClient, visibleTypes
 } from './workflow-utils.js';
@@ -48,10 +50,22 @@ export function initWorkflowEditor() {
   });
   canvasEl.addEventListener('connect-error', e => toast(connectErrorText(e.detail)));
   panelEl.addEventListener('change', onPanelChange);
+  panelEl.addEventListener('panel-action', onPanelAction);
   panelEl.addEventListener('label-change', e =>
     canvasEl.updateNode(e.detail.nodeId, {label: e.detail.label}));
   panelEl.addEventListener('delete-node', e => deleteNode(e.detail.nodeId));
   if (S.graph) refreshWorkflow();
+  // Dynamic options (decision tables / PDF templates) once at init, and
+  // again after login/logout changes the tenant scope.
+  refreshUiOptions();
+  window.addEventListener('muonroi-auth', () => refreshUiOptions(true));
+}
+
+/* Reload uiOptions (force when opening the workflow tab / auth change) and
+   re-sync the panel so table/template selects pick up fresh options. */
+export async function refreshUiOptions(force = false) {
+  await loadUiOptions(undefined, {force});
+  if (panelEl) syncPanelProps(nodeById(S.selectedNodeId) || null);
 }
 
 function connectErrorText({reason, fromId, toId}) {
@@ -161,13 +175,74 @@ function onPanelChange(e) {
   syncPanelProps(nodeById(nodeId));
 }
 
+/* ─────────────────── Webhook panel actions ───────────────────
+   The properties panel renders infoActions buttons and emits
+   panel-action {nodeId, actionId}; the host owns clipboard, secret
+   generation and the test POST. The secret is never logged. */
+function webhookState() {
+  const saved = S.lastSavedWorkflow;
+  const path = saved?.webhookPath;
+  const published = !!path && (!saved.status || saved.status === 'published');
+  return {published, path: path || null, url: published ? location.origin + path : null};
+}
+async function onPanelAction(e) {
+  const {nodeId, actionId} = e.detail || {};
+  const node = nodeById(nodeId) || S.graph?.nodes.find(n => n.type === 'webhook-trigger');
+  const hook = webhookState();
+  if (actionId === 'copy-webhook-url') {
+    if (!hook.url) { toast('Chưa có URL webhook — hãy bấm Xuất bản trước.'); return; }
+    try {
+      await navigator.clipboard.writeText(hook.url);
+      toast('Đã sao chép URL webhook. Đưa địa chỉ này cho hệ thống sẽ gửi dữ liệu vào.');
+    } catch { toast('Không sao chép tự động được — hãy bôi đen URL trong phần hướng dẫn và copy tay.', 7000); }
+  } else if (actionId === 'generate-webhook-secret') {
+    if (!node) return;
+    const bytes = crypto.getRandomValues(new Uint8Array(24));
+    const secret = btoa(String.fromCharCode(...bytes))
+      .replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''); // 32 ký tự base64url
+    canvasEl.updateNode(node.id, {config: {...node.config, secret}});
+    syncPanelProps(nodeById(node.id));
+    panelEl.node = nodeById(node.id); // refresh the secret field itself
+    toast(hook.published
+      ? 'Đã tạo khoá bí mật mới. Bấm Xuất bản lại để khoá mới có hiệu lực, rồi cập nhật khoá ở hệ thống gửi dữ liệu.'
+      : 'Đã tạo khoá bí mật ngẫu nhiên. Bấm Xuất bản để nhận URL webhook và kích hoạt khoá này.', 8000);
+  } else if (actionId === 'send-webhook-test') {
+    if (!hook.published) { toast('Chưa xuất bản nên chưa gửi thử được — hãy bấm Xuất bản trước.'); return; }
+    const secret = String(node?.config?.secret || '');
+    toast('Đang gửi thử dữ liệu mẫu tới webhook…');
+    try {
+      const res = await fetch(hook.path, {method: 'POST',
+        headers: {'Content-Type': 'application/json',
+          ...(secret ? {'X-Webhook-Secret': secret} : {})},
+        body: JSON.stringify(factsFromRows())});
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok)
+        throw new Error(res.status === 401 || res.status === 403
+          ? 'máy chủ từ chối vì khoá bí mật chưa khớp bản đã xuất bản — hãy xuất bản lại rồi gửi thử tiếp'
+          : (data.error || data.message || `máy chủ trả lỗi ${res.status}`));
+      S.genericResult = {rejected: !!data.rejected, rejectMessage: data.rejectMessage || '',
+        record: data.record || factsFromRows(), trace: data.trace || []};
+      const resultEl = $('genericResult');
+      if (resultEl) resultEl.innerHTML = genericResultHtml();
+      else renderSimPanel();
+      toast(`Gửi thử xong: ${data.status === 'success' ? 'chạy thành công'
+        : data.status === 'partial' ? 'chạy xong nhưng có bước lỗi'
+        : data.status || 'đã nhận dữ liệu'}${data.runId ? ` (lần chạy #${data.runId})` : ''}. ` +
+        'Xem từng bước ở tab Lịch sử chạy.', 8000);
+    } catch (err) {
+      toast('Gửi thử không được: ' + err.message + '. Kiểm tra lại URL/khoá rồi thử tiếp; ' +
+        'lần chạy (nếu có) nằm ở tab Lịch sử chạy.', 8000);
+    }
+  }
+}
+
 /* ───────────────────────── Panel host wiring ───────────────────────── */
 const opt = pairs => pairs.map(([value, label]) => ({value, label}));
 function panelProps(node) {
   const c = node?.config || {};
   const props = {
-    facts: availableFacts(), factFields: [], factFormats: null, extraChips: [],
-    fieldOptions: null, fieldVisibility: null, infoText: null,
+    facts: availableFactsForNode(node), factFields: [], factFormats: null, extraChips: [],
+    fieldOptions: null, fieldVisibility: null, infoText: null, infoActions: [],
     lockedMessage: node && LOCKED_TYPES.has(node.type)
       ? `Đây là rule hệ thống chạy thật trong engine (${node.metadata?.ruleCode || node.type}). ` +
         'Bạn có thể di chuyển/nối lại, nhưng không sửa logic trực tiếp để tránh phá vỡ tính giá.'
@@ -188,23 +263,43 @@ function panelProps(node) {
       props.infoText = 'Lịch chạy (campaign): ví dụ “9h sáng thứ 2 hằng tuần”. Bản demo chạy khi bạn bấm nút.';
       break;
     case 'condition': case 'segment': case 'validation':
-      props.fieldOptions = {field: fieldOptionList(c.field), operator: opt(OPERATORS)};
-      props.infoText = node.type === 'validation'
-        ? 'Người dùng sẽ thấy thông báo này khi dữ liệu bị chặn. Giá trị ví dụ: vip, 0, 1000; danh sách cách nhau bằng dấu phẩy khi chọn “thuộc danh sách”.'
-        : 'Giá trị ví dụ: vip, 0, 1000. Danh sách cách nhau bằng dấu phẩy khi chọn “thuộc danh sách”.';
+      // Operator labels are friendly Vietnamese (never the raw gte code);
+      // the BE contract carries the same vi labels, this override mirrors
+      // them for the built-in fallback contract.
+      props.fieldOptions = {field: fieldOptionList(c.field, node), operator: opt(OPERATORS)};
+      props.factFields = ['value'];
+      props.factFormats = {value: '{{fact}}'}; // compare against another fact
+      props.infoText = (node.type === 'validation'
+        ? 'Người dùng sẽ thấy thông báo này khi dữ liệu bị chặn. '
+        : '') +
+        'Giá trị ví dụ: vip, 0, 1000; danh sách cách nhau bằng dấu phẩy khi chọn “Nằm trong danh sách”. ' +
+        'Bấm chip dữ liệu để so sánh với dữ liệu khác (kể cả kết quả của bước trước) thay vì gõ tay.';
       break;
     case 'setField':
-      props.fieldOptions = {field: fieldOptionList(c.field)};
+      props.fieldOptions = {field: fieldOptionList(c.field, node)};
       props.factFields = ['formula'];
       props.factFormats = {formula: 'fact'}; // bare fact name in expressions
       props.infoText = 'Bấm tên dữ liệu để chèn vào công thức. Ví dụ: price * 1.05, totalSpent + 100, hoặc chữ trong dấu nháy đơn.';
       break;
-    case 'decisionTable':
-      props.fieldOptions = {tableId: opt([
-        ['discount-pricing','Giảm giá theo hạng & giá trị đơn'],
-        ['shipping-pricing','Phí vận chuyển theo khu vực'],
-        ['tax-pricing','Thuế theo quốc gia']])};
+    case 'decisionTable': {
+      const tables = decisionTables(); // uiOptions, fallback 3 built-in tables
+      const options = tables.map(t => ({value:t.value, label:t.label}));
+      if (c.tableId && !options.some(o => o.value === c.tableId))
+        options.push({value:c.tableId, label:c.tableId});
+      props.fieldOptions = {tableId: options};
+      props.factFields = ['inputMapping'];
+      props.factFormats = {inputMapping: 'fact'}; // chip inserts the fact name after "="
+      const table = tables.find(t => t.value === c.tableId);
+      props.infoText = table && (table.inputs.length || table.outputs.length)
+        ? `Bảng “${table.label}” cần đầu vào: ${table.inputs.join(', ') || '(không khai báo)'}; ` +
+          `trả kết quả: ${table.outputs.join(', ') || '(không khai báo)'} (kèm decisionTableMatched). ` +
+          'Nếu dữ liệu của bạn tên khác, ánh xạ mỗi dòng một cặp đầu-vào=dữ-liệu, ví dụ subtotal=total — ' +
+          'bấm chip dữ liệu để chèn tên sau dấu =. Để trống nếu tên đã trùng.'
+        : 'Chọn bảng quyết định. Nếu dữ liệu của bạn tên khác đầu vào của bảng, ánh xạ mỗi dòng một cặp ' +
+          'đầu-vào=dữ-liệu, ví dụ subtotal=total — bấm chip dữ liệu để chèn tên sau dấu =. ' +
+          'Kết quả của bảng thành dữ liệu cho các bước sau.';
       break;
+    }
     case 'coupon':
       props.infoText = 'Ví dụ WELCOME10, SALE20, FREESHIP, VIPONLY.';
       break;
@@ -227,18 +322,68 @@ function panelProps(node) {
       props.factFormats = {message: '{fact}'};
       props.infoText = 'Bấm chip để chèn dữ liệu vào nội dung. Demo ghi vào hộp thư đi, không gửi thật.';
       break;
-    case 'generatePdf': case 'pdfOutput':
-      props.fieldOptions = {documentType: opt([['invoice','Hoá đơn'],['quotation','Báo giá'],
-        ['decision-report','Báo cáo quyết định giá']])};
+    case 'approval':
+      props.factFields = ['message'];
+      props.factFormats = {message: '{fact}'};
+      props.infoText = 'Bấm chip để chèn dữ liệu (kể cả kết quả bước trước) vào nội dung yêu cầu duyệt.';
       break;
-    case 'webhook-trigger':
-      props.infoText = 'Hệ thống khác gửi dữ liệu (JSON) tới địa chỉ riêng của workflow này. ' +
-        'Các trường trong JSON thành dữ liệu để các bước sau dùng (ví dụ total, name). ' +
-        'Nếu đặt khoá bí mật, bên gửi phải kèm header X-Webhook-Secret đúng khoá này. ' +
-        'Bấm Xuất bản để nhận địa chỉ webhook kèm nút sao chép và gửi thử.' +
-        (S.lastSavedWorkflow?.webhookPath
-          ? ` Địa chỉ hiện tại: ${location.origin + S.lastSavedWorkflow.webhookPath}` : '');
+    case 'generatePdf': case 'pdfOutput': {
+      const templates = pdfTemplateOptions(); // uiOptions; empty = default only
+      const options = [{value:'', label:'Mẫu mặc định theo loại PDF'},
+        ...templates.map(t => ({value:t.value,
+          label: t.documentType ? `${t.label} (${{invoice:'hoá đơn',quotation:'báo giá','decision-report':'báo cáo quyết định'}[t.documentType] || t.documentType})` : t.label}))];
+      if (c.templateId && !options.some(o => String(o.value) === String(c.templateId)))
+        options.push({value:c.templateId, label:`Mẫu đã lưu #${c.templateId}`});
+      props.fieldOptions = {
+        templateId: options,
+        documentType: opt([['invoice','Hoá đơn'],['quotation','Báo giá'],
+          ['decision-report','Báo cáo quyết định giá']])};
+      props.infoText = templates.length
+        ? 'Chọn mẫu PDF đã lưu ở tab Thiết kế PDF, hoặc để “Mẫu mặc định theo loại PDF”. ' +
+          'Khi chạy thật, file PDF tạo ra có nút tải ở kết quả chạy và Lịch sử chạy.'
+        : 'Chưa có mẫu PDF đã lưu cho shop này — hệ thống dùng mẫu mặc định theo loại PDF. ' +
+          'Tạo mẫu riêng ở tab Thiết kế PDF rồi quay lại chọn tại đây. ' +
+          'Khi chạy thật, file PDF tạo ra có nút tải ở kết quả chạy và Lịch sử chạy.';
       break;
+    }
+    case 'webhook-trigger': {
+      const hook = webhookState();
+      const secret = String(c.secret || '');
+      const sample = factsFromRows();
+      const factNames = Object.keys(sample);
+      const secretWarning = !secret
+        ? 'Cảnh báo: khoá bí mật đang trống — ai có URL cũng gửi dữ liệu vào được. ' +
+          'Hãy bấm “Tạo khoá ngẫu nhiên” bên dưới rồi xuất bản lại.'
+        : secret.length < 16 || ['secret', 'password', 'changeme', '123456', 'test', 'webhook-secret'].includes(secret.toLowerCase())
+          ? 'Cảnh báo: khoá bí mật đang yếu/ngắn (dưới 16 ký tự hoặc là giá trị mẫu dễ đoán). ' +
+            'Hãy bấm “Tạo khoá ngẫu nhiên” bên dưới rồi xuất bản lại.'
+          : 'Khoá bí mật đã đặt. Chỉ chia sẻ khoá cho hệ thống gửi dữ liệu, không đăng công khai.';
+      props.infoText = [
+        hook.published
+          ? `Đã xuất bản. Địa chỉ webhook riêng của workflow này:\n${hook.url}\n` +
+            'Đưa địa chỉ này cho hệ thống khác để họ gửi dữ liệu (JSON) vào; mỗi lần gửi, quy trình chạy thật một lần.'
+          : 'Chưa xuất bản nên chưa có địa chỉ webhook. Bấm “Xuất bản” ở thanh công cụ phía trên ' +
+            'để nhận URL riêng của workflow này, rồi quay lại đây để sao chép URL và gửi thử.',
+        secretWarning,
+        'Bên gửi kèm khoá trong header:\nX-Webhook-Secret: <khoá bí mật ở ô phía trên>',
+        `Ví dụ gửi bằng curl:\ncurl -X POST ${hook.published ? hook.url : '<URL webhook sau khi xuất bản>'} \\\n` +
+          '  -H "Content-Type: application/json" \\\n  -H "X-Webhook-Secret: <khoá bí mật>" \\\n' +
+          `  -d '${JSON.stringify(sample)}'`,
+        `Ví dụ dữ liệu JSON gửi vào (dựng từ dữ liệu mẫu ở cột chạy thử):\n${JSON.stringify(sample, null, 2)}`,
+        factNames.length
+          ? `Các bước sau sẽ nhận dữ liệu: ${factNames.join(', ')}. ` +
+            'Ở bước sau, bấm chip dữ liệu (data picker) để chèn các tên này thay vì gõ tay. ' +
+            'Hệ thống gửi thêm trường nào thì trường đó cũng thành dữ liệu dùng được.'
+          : 'Các trường trong JSON gửi vào thành dữ liệu cho các bước sau; ' +
+            'ở bước sau hãy bấm chip dữ liệu (data picker) để chèn thay vì gõ tay.'
+      ].join('\n\n');
+      props.infoActions = hook.published
+        ? [{id: 'copy-webhook-url', label: 'Sao chép URL webhook', kind: 'primary'},
+           {id: 'generate-webhook-secret', label: 'Tạo khoá ngẫu nhiên'},
+           {id: 'send-webhook-test', label: 'Gửi thử ngay'}]
+        : [{id: 'generate-webhook-secret', label: 'Tạo khoá ngẫu nhiên'}];
+      break;
+    }
     case 'schedule-trigger':
       props.fieldOptions = {
         scheduleKind: opt([['everyMinutes','Mỗi X phút'],['hourly','Mỗi giờ'],
