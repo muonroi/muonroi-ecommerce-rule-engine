@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <RootNamespace>MuonroiRuleEngine.Api</RootNamespace>
+    <!-- Muonroi CodeStandards analyzers ride along with SourceGenerators; this app
+         does not adopt MGuard/IMJsonSerializeService conventions in phase 1. -->
+    <NoWarn>$(NoWarn);MBB001;MBB002;MBB003;MBB010;MRG005</NoWarn>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Sqlite" Version="8.0.24" />
+    <PackageReference Include="Npgsql.EntityFrameworkCore.PostgreSQL" Version="8.0.11" />
+    <PackageReference Include="Swashbuckle.AspNetCore" Version="6.9.0" />
+    <!-- Muonroi OSS packages (Apache 2.0). Versions aligned at 3.0.0 on NuGet. -->
+    <PackageReference Include="Muonroi.RuleEngine.Core" Version="3.0.0" />
+    <PackageReference Include="Muonroi.RuleEngine.DecisionTable" Version="3.0.0" />
+    <PackageReference Include="Muonroi.Pdf" Version="3.0.0" />
+    <PackageReference Include="Muonroi.RuleEngine.SourceGenerators" Version="3.0.0"
+                      OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
+  </ItemGroup>
+</Project>

@@ -1,0 +1,7 @@
+{
+  "tenantId": "default",
+  "customer": {"id": "c3", "name": "Risky Buyer", "tier": "standard",
+               "ordersLastHour": 12, "failedPayments24h": 4, "couponUses24h": 9},
+  "items": [{"sku": "SKU2", "name": "Watch", "category": "fashion", "unitPrice": 800, "quantity": 1, "stock": 3}],
+  "couponCode": "SALE20", "region": "INTL", "country": "US"
+}

@@ -1,0 +1,6 @@
+{
+  "tenantId": "fashion-shop",
+  "customer": {"id": "c4", "name": "Chi Le", "tier": "gold", "loyaltyYears": 3, "isFirstOrder": true},
+  "items": [{"sku": "DRS1", "name": "Summer Dress", "category": "fashion", "unitPrice": 180, "quantity": 2, "stock": 10}],
+  "couponCode": "FASHION15", "region": "VN-HCM", "country": "VN", "isCampaignPeriod": true
+}

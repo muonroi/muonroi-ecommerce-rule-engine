@@ -1,0 +1,6 @@
+{
+  "tenantId": "default",
+  "customer": {"id": "c2", "name": "Binh Tran", "tier": "standard"},
+  "items": [{"sku": "SKU9", "name": "Phone", "category": "electronics", "unitPrice": 300, "quantity": 2, "stock": 1}],
+  "region": "VN-HN", "country": "VN"
+}

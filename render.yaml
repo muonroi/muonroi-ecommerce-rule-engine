@@ -1,0 +1,30 @@
+# Render Blueprint — demo miễn phí (free web service, Docker).
+# Repo: muonroi/muonroi-ecommerce-rule-engine — Render tự deploy khi push lên main
+# sau khi bạn connect repo trong Render Dashboard (New > Blueprint).
+# Giới hạn free (kiểm tra 2026-12-21): 512 MB RAM, 0.1 CPU, spin down sau
+# 15 phút không có traffic, wake ~1 phút, filesystem ephemeral (không persistent
+# disk), 750 instance-hours/tháng. SQLite ở /tmp sẽ reset khi spin down/redeploy;
+# app tự seed lại dữ liệu demo khi khởi động.
+services:
+  - type: web
+    name: muonroi-ecommerce-rule-engine
+    runtime: docker
+    plan: free
+    region: singapore
+    branch: main
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /health
+    autoDeploy: true
+    envVars:
+      - key: ConnectionStrings__AppDb
+        value: "Data Source=/tmp/muonroi-rule-engine.db"
+      - key: PdfConfigs__Policy__AllowModernLayout
+        value: "true"
+      - key: Logging__LogLevel__Default
+        value: "Warning"
+      - key: ApiKey
+        generateValue: true   # khóa endpoint admin; xem giá trị trong Render Dashboard
+      # Nâng cấp DB bền: bỏ comment và đặt Postgres connection string
+      # (Render Postgres free hết hạn sau 30 ngày; Neon/Supabase free là lựa chọn khác).
+      # - key: ConnectionStrings__AppDb
+      #   value: "Host=...;Database=...;Username=...;Password=...;SSL Mode=Require"

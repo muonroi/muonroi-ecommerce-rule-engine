@@ -1,0 +1,6 @@
+{
+  "tenantId": "default",
+  "customer": {"id": "c1", "name": "An Nguyen", "tier": "vip", "loyaltyYears": 6},
+  "items": [{"sku": "SKU1", "name": "Laptop", "category": "electronics", "unitPrice": 600, "quantity": 1, "stock": 5}],
+  "couponCode": "WELCOME10", "region": "VN-HCM", "country": "VN"
+}
