@@ -519,27 +519,34 @@ public sealed class Phase3IntegrationTests(Phase3Factory factory) : IClassFixtur
         Assert.Contains("Tạo workflow mới", html);
         Assert.Contains("Lịch sử chạy", html);
         Assert.Contains("Mô tả bằng lời", html);
-        Assert.Contains("Vừa khung", html);
+        // Studio editor is the OSS Web Components from ui-engine, no
+        // hand-written canvas/palette/config modules anymore.
+        Assert.Contains("<mu-workflow-canvas", html);
+        Assert.Contains("<mu-node-palette", html);
+        Assert.Contains("<mu-properties-panel", html);
+        Assert.Contains("<mu-app-shell", html);
+        Assert.DoesNotContain("canvas.js", html);
         // Frontend is ES modules built from frontend/src into wwwroot;
         // the @muonroi/ui-engine-* SDK resolves via importmap to /vendor.
         Assert.Contains("type=\"importmap\"", html);
         Assert.Contains("@muonroi/ui-engine-client", html);
         Assert.Contains("/vendor/ui-engine-client/index.js", html);
+        Assert.Contains("@muonroi/ui-engine-components", html);
         Assert.Contains("/main.js", html);
-        string palette = await _client.GetStringAsync("/palette-config.js");
-        Assert.Contains("webhook-trigger", palette);
-        Assert.Contains("http-request", palette);
-        Assert.Contains("TRIGGER_TYPES", palette);
-        Assert.Contains("NO_OUTPUT_TYPES", palette);
+        string utils = await _client.GetStringAsync("/workflow-utils.js");
+        Assert.Contains("webhook-trigger", utils);
+        Assert.Contains("http-request", utils);
+        Assert.Contains("TRIGGER_TYPES", utils);
+        Assert.Contains("NO_OUTPUT_TYPES", utils);
         // Phase 0: Studio loads the shared contract via the contract package.
-        Assert.Contains("@muonroi/ui-engine-contract", palette);
-        Assert.Contains("loadContract", palette);
-        string canvas = await _client.GetStringAsync("/canvas.js");
-        // n8n-style port model: visible input ports, Đúng/Sai branch ports,
-        // no input on triggers, no output on end.
-        Assert.Contains("data-port-in", canvas);
-        Assert.Contains("port-true", canvas);
-        Assert.Contains("port-false", canvas);
+        Assert.Contains("@muonroi/ui-engine-contract", utils);
+        Assert.Contains("loadContract", utils);
+        string editor = await _client.GetStringAsync("/workflow-editor.js");
+        Assert.Contains("mu-workflow-canvas", editor);
+        Assert.Contains("lockedTypes", editor);
+        string vendorCanvas = await _client.GetStringAsync("/vendor/ui-engine-components/mu-workflow-canvas.js");
+        Assert.Contains("lockedTypes", vendorCanvas);
+        Assert.Contains("nodeStates", vendorCanvas);
         // Phase 3: activation/license go through the client SDK.
         string api = await _client.GetStringAsync("/api.js");
         Assert.Contains("createMuonroiClient", api);
