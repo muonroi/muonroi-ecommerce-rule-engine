@@ -1,7 +1,7 @@
 /* Muonroi Studio — Templates, save/publish, My Workflows.
    Split from the former wwwroot/studio.js; user-facing strings stay Vietnamese. */
 import { S } from './state.js';
-import { client, handleApiKeyError, currentTenantId } from './api.js';
+import { api, client, handleApiKeyError, currentTenantId } from './api.js';
 import { ensureNodesVisible, fitToView, refreshWorkflow } from './workflow-editor.js';
 import { icon } from './icons.js';
 import { switchTab } from './main.js';
@@ -32,6 +32,14 @@ export async function loadTemplate(key, name) {
   $('wfName').value = name || tpl.title;
   S.currentDescription = '';
   S.lastSavedWorkflow = null;
+  // Mở mẫu chỉ dựng trên canvas: chưa tạo/lưu quy trình, chưa tính
+  // hạn mức. Chỉ khi bấm Lưu nháp/Xuất bản mới tính một quy trình.
+  const note = $('wfTemplateNote');
+  if (note) {
+    note.textContent = `Đang mở mẫu “${name || tpl.title}” trên canvas — chưa lưu nên chưa tính vào hạn mức quy trình. ` +
+      'Chỉ khi bạn bấm Lưu nháp hoặc Xuất bản, quy trình mới được tạo và tính hạn mức.';
+    note.hidden = false;
+  }
   S.loadedWorkflowVersion = null;
   $('publishInfo').hidden = true;
   $('aiBanner').hidden = true;
@@ -46,7 +54,32 @@ export async function loadSavedWorkflows() {
       list.map(w => `<option value="${w.id}">${esc(w.name)} · v${w.version} · ${w.status === 'published' ? 'đã xuất bản' : 'nháp'}</option>`).join('');
   } catch { /* optional */ }
 }
+async function warnQuotaBeforeCreate(actionLabel) {
+  // Cảnh báo TRƯỚC khi tạo quy trình mới khi hạn mức sắp hết/đã hết;
+  // lỗi đọc gói (host/chưa đăng nhập) thì không chặn thao tác.
+  try {
+    const me = await api('/api/billing/me');
+    const max = me.plan?.maxWorkflows;
+    const used = me.usage?.workflows ?? 0;
+    if (max == null || used < max - 1) return true;
+    return await confirmDialog({
+      title: used >= max ? 'Đã hết hạn mức quy trình' : 'Sắp hết hạn mức quy trình',
+      message: used >= max
+        ? `Shop đã dùng ${used}/${max} quy trình của gói ${me.plan?.nameVi || ''}. ` +
+          `${actionLabel} sẽ bị máy chủ chặn. Hãy nâng gói ở mục Gói & thanh toán, ` +
+          'hoặc xoá/đổi tên quy trình cũ. Lưu phiên bản mới của quy trình đã có thì không tính thêm.'
+        : `Shop đã dùng ${used}/${max} quy trình của gói ${me.plan?.nameVi || ''}. ` +
+          `${actionLabel} sẽ dùng suất cuối cùng.`,
+      confirmLabel: used >= max ? 'Vẫn thử' : 'Tiếp tục',
+      cancelLabel: 'Huỷ'});
+  } catch { return true; }
+}
+
 export async function saveWorkflow(status) {
+  const name = $('wfName').value.trim() || 'Quy trình của tôi';
+  const isNewWorkflow = !S.lastSavedWorkflow || S.lastSavedWorkflow.name !== name;
+  if (isNewWorkflow && !await warnQuotaBeforeCreate(
+      status === 'published' ? 'Xuất bản quy trình mới này' : 'Lưu quy trình mới này')) return;
   try {
     const saved = await client().workflows.save({
       tenantId: currentTenantId(), name: $('wfName').value.trim() || 'Quy trình của tôi',
@@ -56,6 +89,8 @@ export async function saveWorkflow(status) {
   notifyPresence();
     notifyPresence(); // island: shell hiện đúng workflow đang sửa
     S.loadedWorkflowVersion = saved.version;
+    const note = $('wfTemplateNote');
+    if (note) note.hidden = true;
     toast(status === 'published'
       ? `Đã xuất bản “${saved.name}” (phiên bản ${saved.version}). Quy tắc bắt đầu áp dụng thật.`
       : `Đã lưu nháp “${saved.name}” (phiên bản ${saved.version}).`);
@@ -149,6 +184,7 @@ export async function loadMyWorkflows() {
       b.addEventListener('click', () => openSavedWorkflow(Number(b.dataset.wfOpen))));
     $('myWorkflows').querySelectorAll('[data-wf-dup]').forEach(b =>
       b.addEventListener('click', async () => {
+        if (!await warnQuotaBeforeCreate('Nhân bản quy trình này')) return;
         try {
           const copy = await client().workflows.duplicate(b.dataset.wfDup);
           toast(`Đã nhân bản thành “${copy.name}” (bản nháp).` + (copy.secretCleared
@@ -191,6 +227,8 @@ export async function openSavedWorkflow(id) {
   S.selectedNodeId = null; S.selectedEdgeIdx = -1;
   S.simResult = null; S.genericResult = null; S.campaignResult = null; S.undoStack = [];
   $('wfName').value = saved.name;
+  const note = $('wfTemplateNote');
+  if (note) note.hidden = true;
   $('aiBanner').hidden = true;
   renderSimPanel();
   refreshWorkflow();

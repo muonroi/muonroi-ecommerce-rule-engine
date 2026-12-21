@@ -37,8 +37,10 @@ export function switchTab(name) {
   if (name === 'workflow') { fitToView(); refreshUiOptions(true); }
   if (name === 'dashboard') loadDashboard();
   if (name === 'credentials') { loadCredentials(); loadPlanFeatures(); }
-  // Kiểm soát phát hành (nâng cao) chỉ tải khi người dùng mở mục đó.
   if (name === 'admin') loadAdmin();
+  // /app/nang-cao (tab advanced): trang Ruleset động & phân quyền riêng,
+  // tải dữ liệu ngay khi mở — không rơi về Tổng quan.
+  if (name === 'advanced') loadRuleDepth();
   if (name === 'billing') loadBilling();
   if (name === 'outbox') { loadOutbox(); initDataExchange(); loadNotifyChannels(); }
   if (name === 'runs') loadRuns();
@@ -186,11 +188,7 @@ export async function init() {
     $('guidePanel').hidden = false;
     $('guidePanel').scrollIntoView({behavior:'smooth'});
   });
-  // Mục nâng cao trong Quản trị: tải dữ liệu lần đầu khi mở.
-  let ruleDepthLoaded = false;
-  $('ruleDepthCard')?.addEventListener('toggle', e => {
-    if (e.target.open && !ruleDepthLoaded) { ruleDepthLoaded = true; loadRuleDepth(); }
-  });
+  // Trang Ruleset động & phân quyền (tab advanced) tải khi switchTab mở.
 
   document.querySelectorAll('[data-start]').forEach(b =>
     b.addEventListener('click', () => startChoice(b.dataset.start)));

@@ -73,6 +73,14 @@ public sealed class BillingService(
     public static bool IsProOrAbove(string? edition) =>
         PlanFor(edition).Key is "Pro" or "Enterprise";
 
+    /// <summary>Thứ hạng gói để phân biệt nâng/hạ (Free &lt; Pro &lt; Enterprise).</summary>
+    public static int PlanRank(string? edition) => PlanFor(edition).Key switch
+    {
+        "Enterprise" => 2,
+        "Pro" => 1,
+        _ => 0
+    };
+
     public async Task<Plan> CurrentPlanAsync(string tenantId, CancellationToken ct) =>
         PlanFor((await db.Shops.AsNoTracking()
             .FirstOrDefaultAsync(s => s.TenantId == tenantId, ct))?.Edition);

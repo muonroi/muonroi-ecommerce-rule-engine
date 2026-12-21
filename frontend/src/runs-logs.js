@@ -75,10 +75,13 @@ export async function loadLogs() {
           <td><span class="run-badge ${levelBadge(e.level)}">${esc(e.level)}</span></td>
           <td><span class="log-msg">${esc(e.message)}</span>
             <br/><span class="muted">${esc(e.category.split('.').pop())}${
+              e.tenantId ? ' · mã shop ' + esc(e.tenantId) : ''}${
               e.properties?.CorrelationId ? ' · mã truy vết ' + esc(String(e.properties.CorrelationId).slice(0, 8)) : ''}${
               e.properties?.WorkflowRunId ? ' · lượt chạy ' + esc(String(e.properties.WorkflowRunId).slice(0, 8)) : ''}</span></td>
         </tr>`).join('')}</table></div>`
-      : '<p class="muted">Chưa có dòng log nào khớp. Hãy chạy thử một quy trình hoặc tính giá rồi quay lại.</p>';
+      : `<p class="muted">${q
+          ? `Không có dòng log nào khớp “${esc(q)}” trong phạm vi tìm (nội dung, mức, nguồn, mã shop, mã truy vết, mã lượt chạy). Hãy thử từ khoá khác.`
+          : 'Chưa có dòng log nào. Hãy chạy thử một quy trình hoặc tính giá rồi quay lại.'}</p>`;
   } catch (e) {
     $('logsList').innerHTML = `<div class="issue warning" style="background:#fff3cd;border-radius:10px;padding:11px">
       Không đọc được nhật ký: ${esc(e.message)}.

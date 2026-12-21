@@ -180,7 +180,12 @@ public sealed class StudioController(
         if (errors.Count > 0) return BadRequest(new { errors });
         BillingService.QuotaCheck quota = await billing.CheckAsync(input.TenantId, "run", ct);
         if (!quota.Allowed)
+        {
+            await audit.RecordAsync(input.TenantId, scope.User?.Email ?? "",
+                "quota.blocked", quota.ErrorVi ?? "Vượt hạn mức lượt chạy.",
+                actorUserId: scope.User?.Id ?? 0, targetType: "WorkflowRun", ct: ct);
             return StatusCode(StatusCodes.Status403Forbidden, new { error = quota.ErrorVi });
+        }
         var (matched, percent, assumedBasket, couponCode) = await CampaignAudienceAsync(input, ct);
         int outboxBefore = await db.Outbox.CountAsync(o => o.TenantId == input.TenantId, ct);
         var traces = new List<WorkflowStepTrace>();
@@ -416,7 +421,15 @@ public sealed class StudioController(
         using IDisposable quotaLock = await QuotaGate.AcquireAsync(ct);
         BillingService.QuotaCheck quota = await billing.CheckAsync(source.TenantId, "workflow", ct);
         if (!quota.Allowed)
+        {
+            UserAuthService.SessionUser? actor = userAuth.Resolve(HttpContext);
+            await audit.RecordAsync(source.TenantId, actor?.Email ?? "",
+                "quota.blocked",
+                (quota.ErrorVi ?? "Vượt hạn mức quy trình.") +
+                $" (nhân bản quy trình “{source.Name}”)",
+                actorUserId: actor?.Id ?? 0, targetType: "Workflow", ct: ct);
             return StatusCode(StatusCodes.Status403Forbidden, new { error = quota.ErrorVi });
+        }
         string baseName = source.Name + " (bản sao)";
         string name = baseName;
         int suffix = 2;

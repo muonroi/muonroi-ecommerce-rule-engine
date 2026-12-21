@@ -243,6 +243,10 @@ public sealed class TenantApiKey
     public string CreatedByEmail { get; set; } = string.Empty;
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
     public DateTime? RevokedAt { get; set; }
+    /// <summary>Client-supplied Idempotency-Key of the create request:
+    /// a double-click / retry with the same key returns the same row
+    /// instead of minting a second key. Null for legacy rows.</summary>
+    public string? IdempotencyKey { get; set; }
 }
 
 public sealed class Subscription
@@ -406,6 +410,9 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
         modelBuilder.Entity<NotifyDelivery>().HasIndex(d => new { d.TenantId, d.CreatedAt });
         modelBuilder.Entity<OrgUnit>().HasIndex(o => new { o.TenantId, o.ParentId });
         modelBuilder.Entity<Subscription>().HasIndex(s => s.TenantId).IsUnique();
+        modelBuilder.Entity<TenantApiKey>()
+            .HasIndex(k => new { k.TenantId, k.IdempotencyKey }).IsUnique()
+            .HasFilter("\"IdempotencyKey\" IS NOT NULL");
         modelBuilder.Entity<BillingInvoice>().HasIndex(i => new { i.TenantId, i.CreatedAt });
         modelBuilder.Entity<RuleSetControlRecord>()
             .HasIndex(r => new { r.TenantId, r.WorkflowName, r.Version }).IsUnique();

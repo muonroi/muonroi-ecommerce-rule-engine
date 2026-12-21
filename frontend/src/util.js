@@ -68,7 +68,7 @@ export function confirmDialog({title, message, confirmLabel = 'Đồng ý', canc
     backdrop.innerHTML = `
       <div class="modal confirm-modal" role="alertdialog" aria-modal="true" aria-label="${esc(title)}">
         <h3>${esc(title)}</h3>
-        <p>${esc(message)}</p>
+        <p>${esc(message).replace(/\n/g, '<br/>')}</p>
         <div class="confirm-actions">
           <button type="button" class="btn secondary" data-confirm-cancel>${esc(cancelLabel)}</button>
           <button type="button" class="btn ${danger ? 'danger' : 'primary'}" data-confirm-ok>${esc(confirmLabel)}</button>

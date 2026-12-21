@@ -7,7 +7,7 @@
    tạo/xoá, dropdown khoá trong panel bước workflow được tải lại.
    Chuỗi hiển thị tiếng Việt, icon SVG (icons.js), không emoji. */
 import { api, authToken, loadUiOptions } from './api.js';
-import { getCurrentUser } from './auth.js';
+import { getCurrentUser, isAuthReady } from './auth.js';
 import { icon } from './icons.js';
 import { $, confirmDialog, esc, fmtDateTime, toast } from './util.js';
 
@@ -26,10 +26,13 @@ const TYPE_META = {
 
 let items = [];
 let vaultKeyConfigured = true;
+let planKey = null; // gói của shop (máy chủ trả kèm danh sách)
 let formType = 'http-header';
 let testResults = {}; // id -> {ok, message}
 
 function errorText(e, fallback) {
+  if (e?.status === 403 && (e?.data?.code === 'plan_gate_pro' || e?.body?.code === 'plan_gate_pro'))
+    return e?.data?.error || e?.body?.error || e?.message;
   if (e?.status === 403)
     return 'Tài khoản của bạn chưa có quyền quản lý khoá kết nối (credentials.manage). ' +
       'Hãy nhờ quản trị shop cấp quyền, hoặc đăng nhập bằng tài khoản quản trị (demo).';
@@ -122,11 +125,13 @@ function listHtml() {
     return `<tr>
       <td><strong>${icon(meta.icon, 15)} ${esc(c.name)}</strong>
         <br/><span class="muted">••••${esc(c.last4 || '')}</span></td>
-      <td>${esc(meta.label)}<br/><span class="muted">${esc(meta.usedFor)}</span></td>
+      <td>${esc(meta.label)}<br/><span class="muted">${esc(meta.usedFor)}</span>
+        ${c.status === 'suspended' ? '<br/><strong>Tạm ngưng (gói Miễn phí)</strong>' : ''}</td>
       <td>${c.createdAt ? esc(fmtDateTime(c.createdAt)) : '—'}
         <br/><span class="muted">${esc(c.createdByEmail || '')}</span></td>
       <td><div class="admin-actions">
-        <button class="btn small secondary" type="button" data-cred-test="${c.id}">
+        <button class="btn small secondary" type="button" data-cred-test="${c.id}"
+          ${c.status === 'suspended' ? 'disabled title="Khoá đang tạm ngưng vì shop ở gói Miễn phí — nâng Pro để kiểm tra/dùng lại"' : ''}>
           ${icon('send', 14)} Kiểm tra</button>
         <button class="btn small secondary" type="button" data-cred-delete="${c.id}"
           data-cred-name="${esc(c.name)}">${icon('trash', 14)} Xoá</button>
@@ -142,6 +147,7 @@ function listHtml() {
 function render() {
   const body = $('credentialsBody');
   if (!body) return;
+  const isFree = planKey === 'Free';
   body.innerHTML = `
     ${vaultKeyConfigured ? '' : `<div class="temp-password" role="alert">
       <strong>${icon('alert', 16)} Máy chủ chưa đặt khoá mã hoá Vault__Key</strong>
@@ -149,8 +155,14 @@ function render() {
       biến môi trường <code>Vault__Key</code> (base64 của 32 byte ngẫu nhiên) trước khi lưu khoá thật.</p>
     </div>`}
     <h3>Khoá kết nối của shop</h3>
+    ${isFree ? `<div class="locked-panel"><strong>Khoá kết nối thuộc gói Pro — shop đang ở gói Miễn phí</strong>
+      <p class="muted">Form tạo khoá mới đã khoá theo bảng giá. Nâng cấp giả lập là dùng ngay, chưa thu tiền thật.</p>
+      ${items.length ? `<p class="muted"><strong>Khoá cũ vẫn còn nguyên nhưng đang tạm ngưng:</strong>
+        không kiểm tra/gửi thử được, vẫn xem và xoá được tại đây. Nâng lại Pro thì khoá tự dùng lại,
+        không cần tạo mới.</p>` : ''}
+      <button class="btn primary" data-goto-billing type="button">Xem gói &amp; nâng cấp Pro (giả lập)</button></div>` : ''}
     ${listHtml()}
-    <form id="credCreateForm" class="admin-form" autocomplete="off">
+    ${isFree ? '' : `<form id="credCreateForm" class="admin-form" autocomplete="off">
       <h4>${icon('plus', 15)} Tạo khoá kết nối mới</h4>
       <div class="admin-form-grid">
         <div class="field"><label for="credType">Loại khoá</label>
@@ -167,7 +179,9 @@ function render() {
       ${guideHtml()}
       <button class="btn primary" type="submit">${icon('lock', 15)} Lưu khoá (mã hoá)</button>
       <span class="muted">Sau khi lưu chỉ hiện 4 ký tự cuối; muốn đổi giá trị hãy xoá và tạo lại.</span>
-    </form>`;
+    </form>`}`;
+  body.querySelector('[data-goto-billing]')?.addEventListener('click', () =>
+    document.querySelector('[data-tab="billing"]')?.click());
   wire();
 }
 
@@ -274,6 +288,10 @@ export async function loadCredentials() {
   if (!body) return;
   // Đồng bộ session như trang Gói: phiên do shell tạo có thể chỉ có
   // cookie HttpOnly + user (island không giữ token) — vẫn là đã đăng nhập.
+  if (!getCurrentUser() && !authToken() && !isAuthReady()) {
+    body.innerHTML = '<p class="muted" aria-busy="true">Đang tải khoá kết nối của shop…</p>';
+    return;
+  }
   if (!getCurrentUser() && !authToken()) {
     body.innerHTML = `<div class="locked-panel">
       <strong>Đăng nhập để quản lý khoá kết nối</strong>
@@ -294,6 +312,7 @@ export async function loadCredentials() {
   try {
     const result = await api('/api/studio/credentials');
     items = result.items || [];
+    planKey = result.plan || null;
     vaultKeyConfigured = result.vaultKeyConfigured !== false;
     render();
   } catch (e) {

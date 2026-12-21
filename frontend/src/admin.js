@@ -227,6 +227,14 @@ const AUDIT_ACTION_LABELS = {
   'impersonation.start': 'Bắt đầu đăng nhập thay mặt', 'impersonation.stop': 'Kết thúc đăng nhập thay mặt',
   'orgunit.create': 'Tạo phòng ban', 'orgunit.update': 'Cập nhật phòng ban', 'orgunit.delete': 'Xoá phòng ban',
   'billing.checkout.simulated': 'Đổi gói (giả lập)', 'billing.cancel': 'Huỷ gia hạn (giả lập)',
+  'billing.change_plan': 'Nâng/hạ gói', 'billing.cancel_renewal': 'Huỷ gia hạn (giả lập)',
+  'apikey.create': 'Tạo khoá API', 'apikey.revoke': 'Thu hồi khoá API',
+  'credential.create': 'Tạo khoá kết nối', 'credential.delete': 'Xoá khoá kết nối',
+  'credential.test': 'Kiểm tra khoá kết nối',
+  'quota.blocked': 'Bị chặn hạn mức (quota)',
+  'plan.gate_blocked': 'Bị chặn tính năng gói Pro',
+  'workflow.publish': 'Xuất bản quy trình',
+  'pricing.simulate': 'Chạy thử tính giá',
   'demo.reset': 'Đặt lại dữ liệu demo'
 };
 function auditHtml() {
@@ -353,6 +361,10 @@ export async function loadAdminPanel(nextCtx, tenantId) {
   const body = $('adminBody');
   if (!body) return;
   wireAdmin(body);
+  if (!ctx.currentUser && !ctx.authReady) {
+    body.innerHTML = '<p class="muted" aria-busy="true">Đang tải dữ liệu quản trị…</p>';
+    return;
+  }
   if (!ctx.currentUser) {
     body.innerHTML = ctx.loginPromptHtml('quản trị người dùng/shop');
     ctx.wireLoginDemo(body);

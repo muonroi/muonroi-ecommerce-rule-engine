@@ -31,6 +31,13 @@ public sealed class LogRingBuffer(int capacity = 500)
         }
     }
 
+    private static string CategoryShortName(string category) =>
+        category.Split('.').LastOrDefault() ?? category;
+
+    private static bool PropertyContains(LogEntry entry, string key, string needle) =>
+        entry.Properties.TryGetValue(key, out string? value) &&
+        value.Contains(needle, StringComparison.OrdinalIgnoreCase);
+
     /// <summary>Tenant-isolated query: unless <paramref name="allTenants"/>
     /// (host admin / ApiKey), only entries tagged with
     /// <paramref name="tenantId"/> are returned — untagged system entries
@@ -45,12 +52,22 @@ public sealed class LogRingBuffer(int capacity = 500)
         if (!string.IsNullOrWhiteSpace(level))
             query = query.Where(e => string.Equals(e.Level, level, StringComparison.OrdinalIgnoreCase));
         if (!string.IsNullOrWhiteSpace(search))
+        {
+            // Phạm vi tìm = đúng các trường giao diện hiển thị: nội dung,
+            // mức, tên nguồn (phần cuối category), mã shop (tenantId),
+            // mã truy vết và mã lượt chạy. Không khớp tên/giá trị property
+            // ẩn khác — gõ "tenant" không còn kéo về mọi dòng có property
+            // TenantId, và mã shop hiển thị thì tìm được thật.
+            string needle = search.Trim();
             query = query.Where(e =>
-                e.Message.Contains(search, StringComparison.OrdinalIgnoreCase) ||
-                e.Category.Contains(search, StringComparison.OrdinalIgnoreCase) ||
-                e.Level.Contains(search, StringComparison.OrdinalIgnoreCase) ||
-                e.Properties.Keys.Any(k => k.Contains(search, StringComparison.OrdinalIgnoreCase)) ||
-                e.Properties.Values.Any(v => v.Contains(search, StringComparison.OrdinalIgnoreCase)));
+                e.Message.Contains(needle, StringComparison.OrdinalIgnoreCase) ||
+                e.Level.Contains(needle, StringComparison.OrdinalIgnoreCase) ||
+                CategoryShortName(e.Category)
+                    .Contains(needle, StringComparison.OrdinalIgnoreCase) ||
+                (e.TenantId?.Contains(needle, StringComparison.OrdinalIgnoreCase) ?? false) ||
+                PropertyContains(e, "CorrelationId", needle) ||
+                PropertyContains(e, "WorkflowRunId", needle));
+        }
         return query.Take(Math.Clamp(take, 1, capacity)).ToList();
     }
 }

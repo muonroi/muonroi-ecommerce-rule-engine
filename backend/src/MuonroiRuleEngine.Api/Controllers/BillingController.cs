@@ -65,6 +65,11 @@ public sealed class BillingController(
         return (user, shop, null);
     }
 
+    private static string PlanChangeVerb(string before, string after) =>
+        BillingService.PlanRank(after) > BillingService.PlanRank(before) ? "Nâng"
+        : BillingService.PlanRank(after) < BillingService.PlanRank(before) ? "Hạ"
+        : "Đổi";
+
     private void Audit(UserAuthService.SessionUser actor, string action,
         string tenantId, string details)
     {
@@ -158,9 +163,9 @@ public sealed class BillingController(
         BillingService.CheckoutResult result =
             await billing.SimulatedCheckoutAsync(shop, plan, ct);
         Audit(user!, "billing.checkout.simulated", shop.TenantId,
-            $"Đổi gói {before} → {plan.Key} (thanh toán giả lập, chưa thu tiền thật).");
+            $"{PlanChangeVerb(before, plan.Key)} gói {before} → {plan.Key} (thanh toán giả lập, chưa thu tiền thật).");
         Audit(user!, "billing.change_plan", shop.TenantId,
-            $"Đổi gói {before} → {plan.Key} (giả lập, chưa thu tiền thật).");
+            $"{PlanChangeVerb(before, plan.Key)} gói {before} → {plan.Key} (giả lập, chưa thu tiền thật).");
         await db.SaveChangesAsync(ct);
         return Ok(new
         {
@@ -198,7 +203,7 @@ public sealed class BillingController(
         string before = shop!.Edition;
         await billing.SimulatedCheckoutAsync(shop, plan, ct);
         Audit(user!, "billing.change_plan", shop.TenantId,
-            $"Đổi gói {before} → {plan.Key} (giả lập, {VndText(plan.MonthlyPriceVnd)}/tháng, chưa thu tiền thật).");
+            $"{PlanChangeVerb(before, plan.Key)} gói {before} → {plan.Key} (giả lập, {VndText(plan.MonthlyPriceVnd)}/tháng, chưa thu tiền thật).");
         await db.SaveChangesAsync(ct);
         return Ok(await MePayloadAsync(user!, shop, ct));
     }

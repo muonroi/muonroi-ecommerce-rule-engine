@@ -235,18 +235,30 @@ public sealed class StateSyncTests(StateSyncFactory factory) : IClassFixture<Sta
     }
 
     [Fact]
-    public void LogSearch_MatchesLevelPropertyKeyAndMessage()
+    public void LogSearch_MatchesOnlyDisplayedFields()
     {
+        // P3-A: phạm vi tìm = trường hiển thị (nội dung/mức/nguồn/mã shop/
+        // mã truy vết/mã lượt chạy). Tên property ẩn không khớp nữa.
         var buffer = new LogRingBuffer(capacity: 10);
-        buffer.Add(new LogEntry(DateTime.UtcNow, "Information", "Pricing",
-            "Quote approved", new Dictionary<string, string> { ["CorrelationId"] = "abc123" }));
+        buffer.Add(new LogEntry(DateTime.UtcNow, "Information",
+            "MuonroiRuleEngine.Api.Pricing", "Quote approved",
+            new Dictionary<string, string>
+            {
+                ["CorrelationId"] = "abc123", ["TenantId"] = "default"
+            },
+            TenantId: "default"));
         buffer.Add(new LogEntry(DateTime.UtcNow, "Error", "Webhook",
             "Delivery failed", new Dictionary<string, string>()));
 
         Assert.Single(buffer.Query(null, "Error", 10, allTenants: true));
-        Assert.Single(buffer.Query(null, "CorrelationId", 10, allTenants: true));
+        Assert.Empty(buffer.Query(null, "CorrelationId", 10, allTenants: true));
         Assert.Single(buffer.Query(null, "abc123", 10, allTenants: true));
         Assert.Single(buffer.Query(null, "webhook", 10, allTenants: true));
+        // Mã shop hiển thị thì tìm được; tên property ẩn "tenant" không
+        // kéo về dòng chỉ vì nó có property TenantId (dòng 1 khớp nhờ
+        // mã shop "default" chứa… không chứa "tenant" nên phải rỗng).
+        Assert.Single(buffer.Query(null, "default", 10, allTenants: true));
+        Assert.Empty(buffer.Query(null, "tenant", 10, allTenants: true));
         Assert.Empty(buffer.Query(null, "khong-ton-tai", 10, allTenants: true));
         Assert.Single(buffer.Query("Error", null, 10, allTenants: true));
     }

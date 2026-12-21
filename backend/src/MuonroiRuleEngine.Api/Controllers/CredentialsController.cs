@@ -20,6 +20,8 @@ public sealed class CredentialsController(
     UserAuthService auth,
     CredentialVaultService vault,
     INotificationSender sender,
+    BillingService billing,
+    AuditService audit,
     Muonroi.Logging.Abstractions.IMLog<CredentialsController> log) : ControllerBase
 {
     public sealed record CreateCredentialRequest(
@@ -53,7 +55,7 @@ public sealed class CredentialsController(
         return (user, tenantId, null);
     }
 
-    private static object Dto(TenantCredential c) => new
+    private static object Dto(TenantCredential c, bool suspended = false) => new
     {
         id = c.Id,
         tenantId = c.TenantId,
@@ -62,8 +64,27 @@ public sealed class CredentialsController(
         typeLabel = CredentialVaultService.TypeLabelVi(c.Type),
         last4 = c.Last4,
         createdAt = c.CreatedAt,
-        createdByEmail = c.CreatedByEmail
+        createdByEmail = c.CreatedByEmail,
+        // Hạ về Miễn phí: khoá kết nối cũ tạm ngưng dùng (không tạo/kiểm
+        // tra thêm), vẫn xem + xoá được; nâng lại Pro tự dùng lại.
+        status = suspended ? "suspended" : "active"
     };
+
+    /// <summary>Khoá kết nối thuộc gói Pro theo bảng giá: shop Miễn phí bị
+    /// chặn tạo/kiểm tra bằng 403 tiếng Việt + audit plan.gate_blocked
+    /// (khớp khoá API/phòng ban ở PlanFeaturesController). Xem + xoá vẫn
+    /// được để shop tự dọn khoá cũ sau khi hạ gói.</summary>
+    private async Task<IActionResult?> ProGateAsync(
+        UserAuthService.SessionUser user, string tenant, CancellationToken ct)
+    {
+        string? gate = await billing.ProGateMessageAsync(tenant, "Khoá kết nối", ct);
+        if (gate is null) return null;
+        await audit.RecordAsync(tenant, user.Email, "plan.gate_blocked",
+            "Bị chặn tính năng gói Pro: Khoá kết nối (shop đang ở gói Miễn phí).",
+            actorUserId: user.Id, ct: ct);
+        return StatusCode(StatusCodes.Status403Forbidden,
+            new { error = gate, code = "plan_gate_pro" });
+    }
 
     private void Audit(UserAuthService.SessionUser actor, string action,
         TenantCredential credential, string details)
@@ -90,11 +111,14 @@ public sealed class CredentialsController(
             await RequireAsync(tenantId, ct);
         if (error is not null) return error;
         List<TenantCredential> items = await vault.ListAsync(tenant, ct);
+        string plan = (await billing.CurrentPlanAsync(tenant, ct)).Key;
+        bool suspended = !BillingService.IsProOrAbove(plan);
         return Ok(new
         {
             tenantId = tenant,
             vaultKeyConfigured = vault.KeyConfigured,
-            items = items.Select(Dto)
+            plan,
+            items = items.Select(c => Dto(c, suspended))
         });
     }
 
@@ -105,6 +129,7 @@ public sealed class CredentialsController(
         (UserAuthService.SessionUser? user, string tenant, IActionResult? error) =
             await RequireAsync(request.TenantId, ct);
         if (error is not null) return error;
+        if (await ProGateAsync(user!, tenant, ct) is { } gateError) return gateError;
 
         string name = (request.Name ?? "").Trim();
         if (name.Length is 0 or > 80)
@@ -165,6 +190,8 @@ public sealed class CredentialsController(
         TenantCredential? credential = await vault.FindAsync(tenant, id, ct);
         if (credential is null)
             return NotFound(new { error = "Không tìm thấy khoá kết nối này trong shop của bạn." });
+        // Khoá tạm ngưng (shop Miễn phí) không kiểm tra/gửi thử được.
+        if (await ProGateAsync(user!, tenant, ct) is { } gateError) return gateError;
         Dictionary<string, string>? values = vault.TryGetValues(credential);
         NotificationSendResult result = values is null
             ? NotificationSendResult.Fail(

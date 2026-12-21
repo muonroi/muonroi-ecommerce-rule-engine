@@ -29,7 +29,7 @@ import { S } from './state.js';
 import { $, dismissToast } from './util.js';
 
 export const TAB_KEYS = ['dashboard', 'workflow', 'data', 'pdf', 'runs',
-  'logs', 'outbox', 'billing', 'credentials', 'admin'];
+  'logs', 'outbox', 'billing', 'credentials', 'admin', 'advanced'];
 export const KNOWN_TABS = TAB_KEYS;
 
 const params = new URLSearchParams(location.search);
