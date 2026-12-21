@@ -112,15 +112,16 @@ public sealed class DemoSessionService(
         {
             TenantId = tenantId, Entity = entity, DataJson = Json(data)
         });
-        // Sample data in VND scale (600.000đ laptop, etc.) with the
-        // currency carried on each money record for display.
-        Record("products", new { name = "Laptop Pro 14", sku = "SKU1", price = 600000, currency = "VND", stock = 5, category = "electronics" });
-        Record("products", new { name = "Váy mùa hè", sku = "DRS1", price = 180000, currency = "VND", stock = 10, category = "fashion" });
-        Record("products", new { name = "Chuột không dây", sku = "SKU7", price = 250000, currency = "VND", stock = 100, category = "electronics" });
-        Record("customers", new { name = "An Nguyen", email = "an@example.com", tier = "vip", totalSpent = 5200000, currency = "VND", lastOrderDays = 3 });
-        Record("customers", new { name = "Binh Tran", email = "binh@example.com", tier = "standard", totalSpent = 240000, currency = "VND", lastOrderDays = 45 });
-        Record("customers", new { name = "Chi Le", email = "chi@example.com", tier = "gold", totalSpent = 1800000, currency = "VND", lastOrderDays = 10 });
-        Record("orders", new { customerName = "An Nguyen", total = 600000, currency = "VND", quantity = 1, status = "new" });
+        // Sample data in VND scale from the shared fashion catalog
+        // (SeedData.FashionSampleProducts) with the currency carried on
+        // each money record for display. Clean seed only: no QA/XSS
+        // payload products, nothing from another session.
+        foreach ((string name, string sku, int price, int stock) in SeedData.FashionSampleProducts)
+            Record("products", new { name, sku, price, currency = "VND", stock, category = "fashion" });
+        Record("customers", new { name = "An Nguyễn", email = "an@example.com", tier = "vip", totalSpent = 5200000, currency = "VND", lastOrderDays = 3 });
+        Record("customers", new { name = "Bình Trần", email = "binh@example.com", tier = "standard", totalSpent = 240000, currency = "VND", lastOrderDays = 45 });
+        Record("customers", new { name = "Chi Lê", email = "chi@example.com", tier = "gold", totalSpent = 1800000, currency = "VND", lastOrderDays = 10 });
+        Record("orders", new { customerName = "An Nguyễn", total = 600000, currency = "VND", quantity = 1, status = "new" });
         Record("promotions", new { code = "WELCOME10", discountPercent = 10, maxDiscount = 50000, currency = "VND", active = true });
 
         db.Promotions.Add(new PromotionRule

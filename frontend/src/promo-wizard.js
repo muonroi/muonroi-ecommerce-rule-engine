@@ -1,0 +1,199 @@
+/* Muonroi Studio — Wizard "Tạo khuyến mãi" cho chủ shop không biết code
+   (P3 nhánh B, SHOP-04/05/06): chọn giảm % hoặc số tiền + đơn tối thiểu
+   (+ tuỳ chọn mã coupon / hạng khách), chạy thử ngay với đơn mẫu
+   600.000đ và 400.000đ kèm giải thích + cảnh báo giảm chồng, rồi lưu
+   thành quy trình tính giá 3 bước thật. Mọi con số do máy chủ tính
+   (POST /api/studio/promotion-wizard/preview|save) — giao diện không tự
+   tính tiền. */
+import { S } from './state.js';
+import { api, authToken, currentTenantId } from './api.js';
+import { fitToView, refreshWorkflow } from './workflow-editor.js';
+import { renderSimPanel } from './simulation.js';
+import { switchTab } from './main.js';
+import { loadMyWorkflows, loadSavedWorkflows, openSavedWorkflow } from './workflows.js';
+import { $, debounce, esc, money, toast } from './util.js';
+import { icon } from './icons.js';
+
+const TIERS = [['', 'Mọi hạng khách'], ['standard', 'Thường'], ['silver', 'Bạc (Silver)'],
+  ['gold', 'Vàng (Gold)'], ['vip', 'VIP']];
+const SAMPLE_TIERS = [['vip', 'VIP — thấy giảm chồng nhiều nhất'], ['gold', 'Vàng (Gold)'],
+  ['silver', 'Bạc (Silver)'], ['standard', 'Thường — ít ưu đãi nhất']];
+
+let previewSeq = 0;
+let lastPreview = null;
+
+function formValues() {
+  return {
+    tenantId: currentTenantId(),
+    name: $('promoName').value.trim() || null,
+    mode: document.querySelector('input[name="promoMode"]:checked')?.value || 'percent',
+    value: Number($('promoValue').value) || 0,
+    minSubtotal: Number($('promoMin').value) || 0,
+    couponCode: $('promoCoupon').value.trim() || null,
+    requiredTier: $('promoTier').value || null,
+    sampleTier: $('promoSampleTier').value || null
+  };
+}
+
+export function openPromoWizard() {
+  $('promoModal').hidden = false;
+  $('promoSaveResult').innerHTML = '';
+  runPreview();
+  $('promoValue').focus();
+}
+export function closePromoWizard() { $('promoModal').hidden = true; }
+
+function syncModeUi() {
+  const mode = document.querySelector('input[name="promoMode"]:checked')?.value;
+  $('promoValueLabel').textContent = mode === 'fixed'
+    ? 'Giảm cố định bao nhiêu tiền? (đ)' : 'Giảm bao nhiêu phần trăm? (%)';
+  $('promoValue').placeholder = mode === 'fixed' ? 'Ví dụ: 50000' : 'Ví dụ: 10';
+  $('promoValueHint').textContent = mode === 'fixed'
+    ? 'Mỗi đơn đủ điều kiện được trừ thẳng số tiền này.'
+    : 'Phần trăm tính trên tạm tính của đơn (chưa gồm thuế/phí vận chuyển).';
+}
+
+async function runPreview() {
+  const seq = ++previewSeq;
+  const body = $('promoPreview');
+  body.innerHTML = '<p class="muted">Đang chạy thử với đơn mẫu 600.000đ và 400.000đ…</p>';
+  try {
+    const result = await api('/api/studio/promotion-wizard/preview',
+      {method: 'POST', body: JSON.stringify(formValues())});
+    if (seq !== previewSeq) return; // form changed while waiting
+    lastPreview = result;
+    body.innerHTML = previewHtml(result);
+  } catch (e) {
+    if (seq !== previewSeq) return;
+    lastPreview = null;
+    const errors = e.data?.errors || [e.message];
+    body.innerHTML = `<div class="promo-error" role="alert">
+      <strong>Chưa chạy thử được:</strong>
+      <ul>${errors.map(x => `<li>${esc(x)}</li>`).join('')}</ul></div>`;
+  }
+}
+const schedulePreview = debounce(runPreview, 450);
+
+function breakdownHtml(sample) {
+  const rows = sample.breakdown.map(line => `
+    <tr class="${line.applied ? '' : 'promo-line-off'}">
+      <td>${esc(line.label)}<div class="promo-note">${esc(line.note)}</div></td>
+      <td class="promo-amount">${line.kind === 'summary' || line.kind === 'total' || line.kind === 'subtotal'
+        ? money(line.amount)
+        : (line.amount < 0 ? '−' + money(-line.amount)
+          : line.amount > 0 ? '+' + money(line.amount) : '0đ')}</td>
+    </tr>`).join('');
+  return `<table class="promo-table"><tbody>${rows}</tbody></table>`;
+}
+
+function sampleHtml(sample) {
+  const stacking = sample.stacking?.length ? `
+    <div class="promo-warning" role="alert">
+      <strong>${icon('alert', 15)} Cảnh báo giảm chồng:</strong>
+      ngoài khuyến mãi này, đơn mẫu còn được giảm thêm
+      <strong>${money(sample.stackingTotal)}</strong> bởi các khoản đang có:
+      <ul>${sample.stacking.map(s =>
+        `<li>${esc(s.label)}: −${money(s.amount)}</li>`).join('')}</ul>
+      Tổng giảm ${money(sample.totalDiscountAmount)} trên tạm tính ${money(sample.subtotal)}.
+      Kiểm tra biên lợi nhuận trước khi xuất bản.
+    </div>` : '';
+  const otherWarnings = (sample.warnings || [])
+    .filter(w => !w.startsWith('Cảnh báo giảm chồng'))
+    .map(w => `<div class="promo-warning" role="alert">${esc(w)}</div>`).join('');
+  return `<section class="promo-sample" aria-label="${esc(sample.label)}">
+    <h3>${esc(sample.label)}</h3>
+    <p class="promo-headline">${sample.wizardApplied
+      ? `Khuyến mãi này giảm <strong>${money(sample.wizardAmount)}</strong> cho đơn này.`
+      : '<strong>Khuyến mãi này không giảm đồng nào cho đơn này</strong> (lý do ở bảng dưới).'}
+      Khách trả tổng cộng <strong>${money(sample.grandTotal)}</strong>
+      (nếu không có khuyến mãi này: ${money(sample.grandTotalWithoutWizard)}).</p>
+    ${stacking}${otherWarnings}
+    <details class="promo-details">
+      <summary>Vì sao ra số này? Xem từng dòng tiền</summary>
+      ${breakdownHtml(sample)}
+      <p class="muted">${esc(sample.decisionExplanation)}</p>
+    </details>
+  </section>`;
+}
+
+function previewHtml(result) {
+  return `<p class="promo-summary">Bạn sắp tạo: <strong>${esc(result.summary)}</strong>.</p>
+    <p class="muted">${esc(result.sampleCustomerLabel)}. Hai đơn mẫu dưới đây chạy bằng
+      đúng quy tắc tính giá thật của shop (giảm theo hạng, bảng quyết định, thuế, vận chuyển).</p>
+    ${result.samples.map(sampleHtml).join('')}`;
+}
+
+async function savePromo(status) {
+  const btnDraft = $('promoSaveDraft'), btnPublish = $('promoPublish');
+  btnDraft.disabled = btnPublish.disabled = true;
+  try {
+    const result = await api('/api/studio/promotion-wizard/save', {
+      method: 'POST',
+      body: JSON.stringify({...formValues(), status})
+    });
+    const wf = result.workflow;
+    $('promoSaveResult').innerHTML = `<div class="promo-success" role="status">
+      <strong>${icon('check', 15)} Đã lưu “${esc(wf.name)}”</strong>
+      (phiên bản ${wf.version}, ${wf.status === 'published' ? 'đã xuất bản' : 'bản nháp'}).
+      <p>${esc(result.howToUse)}</p>
+      <button class="btn secondary small" id="promoOpenSaved" type="button">
+        Mở quy trình này trên canvas</button></div>`;
+    $('promoOpenSaved').addEventListener('click', async () => {
+      closePromoWizard();
+      switchTab('workflow');
+      await openSavedWorkflow(wf.id);
+      document.querySelector('.studio-grid')
+        ?.scrollIntoView({behavior: 'smooth', block: 'start'});
+    });
+    toast(status === 'published'
+      ? 'Đã xuất bản khuyến mãi. Mở “Quy trình của tôi” để xem hoặc sửa tiếp.'
+      : 'Đã lưu nháp khuyến mãi.');
+    loadSavedWorkflows(); loadMyWorkflows();
+  } catch (e) {
+    if (e.status === 401 && !authToken()) {
+      toast('Hãy bấm “Dùng thử ngay” hoặc đăng nhập ở góc trên trước khi lưu khuyến mãi.', 8000);
+      $('loginBtn')?.click();
+    } else {
+      const errors = e.data?.errors || [e.message];
+      $('promoSaveResult').innerHTML = `<div class="promo-error" role="alert">
+        <strong>Chưa lưu được:</strong>
+        <ul>${errors.map(x => `<li>${esc(typeof x === 'string' ? x : x.message)}</li>`).join('')}</ul></div>`;
+    }
+  } finally {
+    btnDraft.disabled = btnPublish.disabled = false;
+  }
+}
+
+/** Open the saved wizard graph directly on the canvas (preview graph). */
+export function openPreviewGraphOnCanvas() {
+  if (!lastPreview?.graph) return;
+  closePromoWizard();
+  switchTab('workflow');
+  S.graph = lastPreview.graph;
+  S.templateType = 'pricing';
+  S.currentDescription = 'Tạo bằng wizard khuyến mãi: ' + lastPreview.summary + '.';
+  S.lastSavedWorkflow = null;
+  S.selectedNodeId = 'promo'; S.selectedEdgeIdx = -1;
+  S.simResult = null; S.undoStack = [];
+  $('wfName').value = lastPreview.name;
+  $('publishInfo').hidden = true;
+  renderSimPanel(); refreshWorkflow(); fitToView();
+  toast('Đây là quy trình 3 bước của khuyến mãi. Chạy thử ở cột phải, rồi Lưu nháp/Xuất bản.');
+}
+
+export function initPromoWizard() {
+  $('promoTier').innerHTML = TIERS.map(([v, label]) =>
+    `<option value="${v}">${label}</option>`).join('');
+  $('promoSampleTier').innerHTML = SAMPLE_TIERS.map(([v, label]) =>
+    `<option value="${v}">${label}</option>`).join('');
+  document.querySelectorAll('input[name="promoMode"]').forEach(r =>
+    r.addEventListener('change', () => { syncModeUi(); schedulePreview(); }));
+  ['promoName', 'promoValue', 'promoMin', 'promoCoupon', 'promoTier', 'promoSampleTier']
+    .forEach(id => $(id).addEventListener('input', schedulePreview));
+  $('promoClose').addEventListener('click', closePromoWizard);
+  $('promoPreviewBtn').addEventListener('click', runPreview);
+  $('promoSaveDraft').addEventListener('click', () => savePromo('draft'));
+  $('promoPublish').addEventListener('click', () => savePromo('published'));
+  $('promoOpenCanvas').addEventListener('click', openPreviewGraphOnCanvas);
+  syncModeUi();
+}

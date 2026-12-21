@@ -16,7 +16,7 @@ export function cartPayload() {
     customer: {id:'studio-customer', name: cart.customerName, tier: cart.tier,
       loyaltyYears: Number(cart.loyaltyYears), isFirstOrder:false,
       ordersLastHour:0, failedPayments24h:0, couponUses24h:0},
-    items: [{sku:'SKU1', name:'Sản phẩm mẫu', category:'electronics',
+    items: [{sku:'AO-KHOAC-DA', name:'Áo khoác dạ nữ', category:'fashion',
       unitPrice:Number(cart.unitPrice), quantity:Number(cart.quantity), stock:Number(cart.stock)}],
     couponCode: cart.coupon || null, region: cart.region, country:'VN',
     isCampaignPeriod:false, paymentMethod:'card'
@@ -225,7 +225,7 @@ export function renderGenericSim() {
   const t = triggerConfig();
   const entity = t.entity || 'products';
   const fields = entityFields(entity);
-  const sample = {products:{name:'Sản phẩm mẫu', sku:'SKU-MOI', price:-5, stock:3, category:'electronics'},
+  const sample = {products:{name:'Áo thun nữ', sku:'AO-THUN-NU', price:180000, stock:10, category:'fashion'},
     customers:{name:'Khách mẫu', email:'khach@example.com', tier:'vip', totalSpent:1000, lastOrderDays:5},
     orders:{customerName:'Khách mẫu', total:600000, quantity:1, status:'new'},
     promotions:{code:'MOI10', discountPercent:10, active:true}}[entity] || {};

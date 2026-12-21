@@ -42,7 +42,7 @@ public sealed class StudioController(
               description = "Ví dụ: khách VIP được giảm 15%, đơn lớn cần duyệt.",
               graph = StudioDefaults.DefaultWorkflow() },
         new { key = "crud", title = "Quy tắc cho dữ liệu (CRUD)",
-              description = "Ví dụ: chặn sản phẩm giá âm, tự cộng phí cho đồ điện tử.",
+              description = "Ví dụ: kiểm tra giá sản phẩm trước khi lưu, tự cộng phí đóng gói cho hàng thời trang.",
               graph = StudioDefaults.CrudTemplate() },
         new { key = "campaign", title = "Chạy campaign",
               description = "Ví dụ: tặng coupon VIP15 cho khách VIP.",

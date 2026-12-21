@@ -44,10 +44,16 @@
     Khi muốn lưu, xuất bản hoặc giữ dữ liệu riêng, bấm <b>Dùng thử ngay</b> ở góc trên.</p>
 </section>
 <section class="hero" aria-label="Bắt đầu nhanh">
+  <button class="hero-card" id="heroPromo">
+    <span class="hero-icon"><span data-icon="gift" data-icon-size="30"></span></span>
+    <strong>Tạo khuyến mãi</strong>
+    <span>Giảm % hoặc số tiền cho đơn từ mức bạn chọn — chạy thử ngay với đơn mẫu
+      600.000đ/400.000đ và thấy rõ các khoản giảm chồng nhau.</span>
+  </button>
   <button class="hero-card" data-start="crud">
     <span class="hero-icon"><span data-icon="puzzle" data-icon-size="30"></span></span>
     <strong>Tạo quy tắc cho dữ liệu</strong>
-    <span>Ví dụ: chặn sản phẩm giá âm, tự cộng phí, cần duyệt đơn lớn.</span>
+    <span>Ví dụ: kiểm tra giá sản phẩm trước khi lưu, tự cộng phí đóng gói, cần duyệt đơn lớn.</span>
   </button>
   <button class="hero-card" data-start="campaign">
     <span class="hero-icon"><span data-icon="gift" data-icon-size="30"></span></span>
@@ -83,7 +89,7 @@
 
 <section class="demo-row" aria-label="Ví dụ chạy sẵn">
   <span class="demo-label">Thử ngay:</span>
-  <button class="chip" data-demo="negative-price"><span data-icon="ban" data-icon-size="15"></span> Chặn sản phẩm giá âm</button>
+  <button class="chip" id="demoPromo"><span data-icon="gift" data-icon-size="15"></span> Tạo khuyến mãi giảm 10%</button>
   <button class="chip" data-demo="vip-campaign"><span data-icon="gift" data-icon-size="15"></span> Campaign khách VIP</button>
   <button class="chip" data-demo="invoice"><span data-icon="receipt" data-icon-size="15"></span> Hóa đơn mẫu</button>
   <button class="chip" data-demo="vip-discount"><span data-icon="tag" data-icon-size="15"></span> Giảm thêm 10% cho đơn VIP</button>
@@ -178,6 +184,7 @@
         <button class="btn secondary" data-template="advanced" title="Luồng nâng cao: lặp + gộp nhánh + quy trình con">Luồng nâng cao</button>
         <button class="btn secondary" data-template="rule-depth" title="Chống lạm dụng coupon, cộng dồn khuyến mãi và các bước nâng cao">Chống lạm dụng</button>
         <button class="btn secondary" data-template="blank">Trang trắng</button>
+        <button class="btn primary" id="wfPromoWizard"><span data-icon="gift" data-icon-size="15"></span> Tạo khuyến mãi</button>
         <button class="btn primary" id="wfCreateNew"><span data-icon="plus" data-icon-size="15"></span> Tạo workflow mới</button>
         <button class="btn" id="wfAiBuild"><span data-icon="sparkles" data-icon-size="15"></span> AI dựng giúp</button>
       </div>
@@ -278,8 +285,14 @@
           <div class="toolbar-group">
             <button class="btn primary" id="dataSave">Lưu</button>
             <button class="btn secondary" id="dataClear">Làm mới form</button>
-            <button class="btn secondary" id="dataDemoNegative">Thử tạo sản phẩm giá âm</button>
           </div>
+          <details class="advanced">
+            <summary>Nâng cao: công cụ kiểm thử quy tắc dữ liệu</summary>
+            <p class="muted">Công cụ cho người kiểm thử: điền sẵn một sản phẩm có giá không hợp lệ
+              để xem quy tắc dữ liệu đã xuất bản có chặn lưu và giải thích rõ lý do hay không.
+              Shop thường không cần mục này.</p>
+            <button class="btn secondary" id="dataDemoNegative">Thử tạo sản phẩm giá âm</button>
+          </details>
           <div id="dataTrace" aria-live="polite"></div>
         </div>
       </div>
@@ -422,7 +435,8 @@
     <div class="help-grid">
       <div><strong><span data-icon="puzzle" data-icon-size="16"></span> Quy tắc dữ liệu</strong>
         <p>Chọn mẫu “Quy tắc dữ liệu”, sửa điều kiện, bấm <b>Xuất bản</b>, rồi sang tab
-        <b>Dữ liệu của tôi</b> tạo sản phẩm giá âm — hệ thống sẽ chặn và nói rõ lý do.</p></div>
+        <b>Dữ liệu của tôi</b> tạo sản phẩm mới — hệ thống kiểm tra giá trước khi lưu
+        và nói rõ lý do nếu bị chặn.</p></div>
       <div><strong><span data-icon="gift" data-icon-size="16"></span> Campaign</strong>
         <p>Chọn nhóm khách (ví dụ hạng VIP), mức giảm và coupon. Bấm <b>Chạy thử</b> để xem
         bao nhiêu khách khớp và chi phí ước tính trước khi chạy thật vào hộp thư đi.</p></div>
@@ -433,12 +447,82 @@
         <p>Xuất bản quy trình có bước <b>Nhận webhook</b> để nhận địa chỉ riêng cho hệ thống khác gửi dữ liệu,
         hoặc bước <b>Chạy theo lịch</b> để tự chạy mỗi ngày. Mọi lượt chạy thật xem lại ở mục <b>Lịch sử chạy</b>.
         Lịch chạy theo giờ Việt Nam khi máy chủ đang hoạt động.</p></div>
+      <div><strong><span data-icon="gift" data-icon-size="16"></span> Tạo khuyến mãi</strong>
+        <p>Bấm <b>Tạo khuyến mãi</b>, chọn giảm % hoặc số tiền và đơn tối thiểu, xem ngay kết quả
+        trên đơn mẫu 600.000đ/400.000đ kèm cảnh báo giảm chồng, rồi xuất bản — không cần sửa
+        quy trình mẫu nhiều bước.</p></div>
       <div><strong><span data-icon="tag" data-icon-size="16"></span> Tính giá</strong>
         <p>Kéo thêm bước “Giảm giá tùy chỉnh”, đặt 10%, và xem tổng tiền thay đổi ngay kèm giải thích
         từng bước bằng tiếng Việt.</p></div>
     </div>
   </section>
 </main>
+
+<!-- ═══════════ PROMOTION WIZARD ═══════════ -->
+<div id="promoModal" class="modal-backdrop" hidden>
+  <div class="modal promo-modal" role="dialog" aria-modal="true" aria-labelledby="promoTitle">
+    <button class="modal-close" id="promoClose" aria-label="Đóng"><span data-icon="x" data-icon-size="17"></span></button>
+    <h2 id="promoTitle"><span data-icon="gift" data-icon-size="19"></span> Tạo khuyến mãi</h2>
+    <p class="muted">Chọn mức giảm và điều kiện bằng tiếng Việt đời thường — hệ thống chạy thử
+      ngay với đơn mẫu <strong>600.000đ</strong> và <strong>400.000đ</strong>, giải thích từng
+      dòng tiền và cảnh báo nếu khuyến mãi này giảm chồng với các ưu đãi đang có.
+      Lưu xong bạn có một quy trình tính giá 3 bước thật, mở lại sửa lúc nào cũng được.</p>
+    <div class="field">
+      <label>Bạn muốn giảm theo cách nào?</label>
+      <div class="promo-mode" role="radiogroup" aria-label="Cách giảm">
+        <label><input type="radio" name="promoMode" value="percent" checked/>
+          Giảm theo phần trăm (%)</label>
+        <label><input type="radio" name="promoMode" value="fixed"/>
+          Giảm số tiền cố định (đ)</label>
+      </div>
+    </div>
+    <div class="promo-grid">
+      <div class="field">
+        <label id="promoValueLabel" for="promoValue">Giảm bao nhiêu phần trăm? (%)</label>
+        <input id="promoValue" type="number" min="0" step="any" value="10"/>
+        <p class="hint" id="promoValueHint"></p>
+      </div>
+      <div class="field">
+        <label for="promoMin">Đơn tối thiểu để được giảm (đ)</label>
+        <input id="promoMin" type="number" min="0" step="1000" value="500000"/>
+        <p class="hint">Tạm tính của đơn phải đạt mức này. Để 0 nếu áp dụng cho mọi đơn.</p>
+      </div>
+      <div class="field">
+        <label for="promoCoupon">Mã coupon (không bắt buộc)</label>
+        <input id="promoCoupon" type="text" placeholder="Để trống = tự áp dụng khi đủ điều kiện"
+          autocomplete="off"/>
+        <p class="hint">Có mã: chỉ khách nhập đúng mã mới được giảm, để trống ô mã là không áp.
+          Không mã: đơn đủ điều kiện tự được giảm.</p>
+      </div>
+      <div class="field">
+        <label for="promoTier">Chỉ áp dụng cho hạng khách</label>
+        <select id="promoTier"></select>
+        <p class="hint">Để “Mọi hạng khách” nếu ai cũng được hưởng.</p>
+      </div>
+      <div class="field">
+        <label for="promoSampleTier">Khách mẫu để chạy thử</label>
+        <select id="promoSampleTier"></select>
+        <p class="hint">Chọn hạng cao để thấy mức giảm chồng tối đa trước khi xuất bản.</p>
+      </div>
+      <div class="field">
+        <label for="promoName">Tên khuyến mãi (không bắt buộc)</label>
+        <input id="promoName" type="text" placeholder="Để trống hệ thống tự đặt tên theo mức giảm"/>
+      </div>
+    </div>
+    <div id="promoPreview" aria-live="polite"></div>
+    <div id="promoSaveResult" aria-live="polite"></div>
+    <div class="toolbar-group promo-actions">
+      <button class="btn secondary" id="promoPreviewBtn" type="button">Chạy thử lại</button>
+      <button class="btn secondary" id="promoOpenCanvas" type="button">Xem quy trình 3 bước trên canvas</button>
+      <span class="promo-actions-right">
+        <button class="btn" id="promoSaveDraft" type="button">Lưu nháp</button>
+        <button class="btn primary" id="promoPublish" type="button">Xuất bản khuyến mãi</button>
+      </span>
+    </div>
+    <p class="muted">Chưa đăng nhập vẫn chạy thử được; khi lưu, hãy bấm “Dùng thử ngay”
+      để khuyến mãi nằm trong shop riêng của bạn.</p>
+  </div>
+</div>
 
 <!-- ═══════════ CREATE WIZARD ═══════════ -->
 <div id="wizardModal" class="modal-backdrop" hidden>
@@ -471,7 +555,7 @@
     <div class="toolbar-group">
       <button class="chip" data-ai-example="Khi có đơn mới qua webhook, nếu tổng trên 1000000 thì gọi API https://example.com/notify và gửi thông báo cho đội vận hành">Đơn lớn qua webhook</button>
       <button class="chip" data-ai-example="Mỗi sáng 8 giờ tạo mã giảm 10% cho khách VIP rồi gửi thông báo">Mỗi sáng tạo coupon VIP</button>
-      <button class="chip" data-ai-example="Khi tạo sản phẩm mới, nếu giá nhỏ hơn hoặc bằng 0 thì chặn lại và báo giá phải lớn hơn 0">Chặn sản phẩm giá âm</button>
+      <button class="chip" data-ai-example="Khi tạo sản phẩm thời trang mới, tự cộng phí đóng gói 5% rồi thông báo cho đội vận hành">Sản phẩm mới cộng phí đóng gói</button>
     </div>
     <div id="aiStatus" style="margin-top:12px"></div>
     <div class="toolbar-group" style="margin-top:14px">

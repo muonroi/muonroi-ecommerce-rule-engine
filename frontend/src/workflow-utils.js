@@ -215,7 +215,7 @@ export function visibleTypes() {
 
 /* ───────────────────────── Graph helpers ───────────────────────── */
 export const cart = {tenantId:'default', tier:'vip', unitPrice:600000, quantity:1, stock:5,
-  coupon:'WELCOME10', region:'VN-HCM', loyaltyYears:6, customerName:'An Nguyen'};
+  coupon:'WELCOME10', region:'VN-HCM', loyaltyYears:6, customerName:'An Nguyễn'};
 
 export function snapshot() {
   if (!S.graph) return;
