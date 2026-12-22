@@ -25,11 +25,13 @@ dotnet build backend/MuonroiRuleEngine.sln
 
 What the script does:
 
-1. Pins core commit **`903d3c60`** (branch `core/pdf-nested-anchor` on top
-   of `develop` `1d19d1b2` (which includes the `182ab6fa` merge: DecisionTrace + hit policies +
-   idempotency/limits + PDF master-detail/AcroForm/export + nested report
-   grouping + placeholder-anchored form fields). Re-pin to the merge commit
-   once that branch lands on `develop`. Override with `--ref`.
+1. Pins core commit **`2bf31c13`** (`core/p7-foundation-integrated` on
+   `develop` `1d19d1b2`: static rule analysis + PDF nested grouping/
+   anchored forms + unified idempotency-trace + SecurityTesting
+   Waves 1-12). One unified pin for every package — the earlier
+   `3.1.0-dev-static` branch pin and the mixed-pin repack are gone.
+   Re-pin to the merge commit once it lands on `develop`.
+   Override with `--ref`.
 2. Computes the package closure with `scripts/local-feed-closure.py`:
    every `Muonroi.*` package the demo references (Api + Tests projects),
    plus the transitive Muonroi closure, because packed `ProjectReference`s
@@ -48,21 +50,14 @@ What the script does:
 The `.nupkg` files and the manifest are gitignored; only
 `local-feed/README.md`, the script, and `nuget.config` are committed.
 
-## Mixed pin (2026-12-22, branch p7-e-security-enterprise)
+## Unified pin (2026-12-22, p7-integrated)
 
-Five packages were repacked from muonroi-building-block `develop`
-**`1d19d1b2`** (SecurityTesting Waves 1-12) over the 182ab6fa feed:
-`Muonroi.AspNetCore`, `Muonroi.SecurityTesting`,
-`Muonroi.SecurityTesting.Abstractions`,
-`Muonroi.SecurityTesting.Enterprise`,
-`Muonroi.SecurityTesting.Extensions.Muonroi` (verify via the
-`<repository commit=...>` in each `.nuspec`). The other 51 packages
-remain at 182ab6fa. Re-running `scripts/build-local-feed.sh` at its
-current pin would overwrite the five newer packages with 182ab6fa
-builds — move the script pin to 1d19d1b2 (repacking all 56) before
-the next feed rebuild. After repacking same-version packages, delete
-their `~/.nuget/packages/<id>/3.1.0-dev` cache entries or restore
-silently keeps the old binaries.
+Every package in the feed is packed from the single core commit
+above at `3.1.0-dev`. Verify via `local-feed/feed-manifest.txt`
+(`core_sha`) and the `<repository commit=...>` in each `.nuspec`.
+After repacking same-version packages, delete their
+`~/.nuget/packages/<id>/3.1.0-dev` cache entries (the script does
+this) or restore silently keeps the old binaries.
 
 ## How resolution stays honest
 
