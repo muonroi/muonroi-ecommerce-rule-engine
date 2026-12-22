@@ -220,9 +220,13 @@ public static class StudioDefaults
     };
 
 
-    /// <summary>Automation template: webhook in -> big-order check (VND)
-    /// -> notify the operations team. Publish it to get a real webhook URL
-    /// other systems can POST orders to. No external API call is included
+    /// <summary>Automation template: new order in Data (manual create or
+    /// Excel/CSV import) AND/OR webhook in -> big-order check (VND)
+    /// -> notify the operations team. The trigger source defaults to
+    /// "both" so publishing the sample is enough for a new order in Data
+    /// to run it (blind round 6: webhook-only left imported orders
+    /// unprocessed with no run history). Narrow it in the trigger step's
+    /// "Nguồn kích hoạt" choice. No external API call is included
     /// by default — add a "Gọi API bên ngoài" (HTTP) step yourself when
     /// you have a real endpoint to call.</summary>
     public static WorkflowGraph AutomationTemplate() => new()
@@ -231,8 +235,9 @@ public static class StudioDefaults
         Metadata = new() { ["schema"] = "mui.engine.v2", ["templateType"] = "automation" },
         Nodes =
         [
-            Node("webhook", "webhook-trigger", "Nhận đơn từ hệ thống khác (webhook)", 10, 40, 180,
-                new { secret = "" }),
+            Node("webhook", "webhook-trigger",
+                "Đơn mới trong Dữ liệu hoặc webhook từ hệ thống khác", 10, 40, 180,
+                new { triggerSource = "both", dataEntity = "orders", secret = "" }),
             Node("check-total", "condition", "Đơn từ 500.000đ trở lên?", 20, 340, 180,
                 new { field = "total", operator_ = "gte", value = "500000" }),
             Node("notify", "notification", "Thông báo đội vận hành", 30, 640, 180,

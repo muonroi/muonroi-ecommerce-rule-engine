@@ -13,12 +13,18 @@ namespace MuonroiRuleEngine.Api.Controllers;
 /// Before rules can reject (400 + message) or transform fields, After rules
 /// log approvals/notifications to the outbox. Every response carries the
 /// step-by-step trace so end users see exactly what the rules did.
+///
+/// P5: creating a record also fires published automation workflows whose
+/// trigger source includes new data ("Khi có đơn mới trong Dữ liệu" /
+/// "Cả hai") via DataTriggerService. Update/delete never fire them, so
+/// editing an old order cannot re-notify the ops team.
 /// </summary>
 [ApiController]
 [Route("api/dynamic")]
 public sealed class DynamicController(AppDbContext db, DynamicWorkflowEngine engine,
     WorkflowRunService runService, TenantScope tenantScope,
-    Muonroi.Logging.Abstractions.IMLog<DynamicController> log) : ControllerBase
+    Muonroi.Logging.Abstractions.IMLog<DynamicController> log,
+    DataTriggerService? dataTrigger = null) : ControllerBase
 {
     [HttpGet("schemas")]
     public IActionResult Schemas() => Ok(DynamicSchemas.All.Select(e => new
@@ -80,8 +86,28 @@ public sealed class DynamicController(AppDbContext db, DynamicWorkflowEngine eng
         entityRecord.DataJson = JsonSerializer.Serialize(finalRecord, SeedData.JsonOptions);
         entityRecord.UpdatedAt = DateTime.UtcNow;
         await db.SaveChangesAsync(ct);
+
+        // P5 data trigger: published automation workflows listening for
+        // new data run once for this record (quota-checked, history
+        // source "data-create"). CRUD After rules already ran above.
+        DataTriggerService.Outcome outcome = DataTriggerService.Outcome.Empty;
+        if (dataTrigger is not null)
+        {
+            outcome = await dataTrigger.RunForCreatedRecordsAsync(
+                tenantId, entity.ToLowerInvariant(),
+                [new DataTriggerService.CreatedRecord(entityRecord.Id,
+                    new Dictionary<string, object?>(finalRecord, StringComparer.OrdinalIgnoreCase))],
+                DataTriggerService.SourceCreate, includeCrudAfter: false, ct);
+            trace.AddRange(outcome.Trace);
+            actions.AddRange(outcome.Actions);
+        }
         return Created($"/api/dynamic/{entity}/{entityRecord.Id}",
-            new { record = RecordDto(entityRecord), trace, actions });
+            new
+            {
+                record = RecordDto(entityRecord), trace, actions,
+                workflowsTriggered = outcome.Ran,
+                workflowsBlockedByQuota = outcome.BlockedByQuota
+            });
     }
 
     [HttpPut("{entity}/{id:int}")]

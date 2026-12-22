@@ -150,9 +150,29 @@ public static class NodeCatalog
                         O("After", "Sau khi lưu (thông báo)", "After saving (notify)")
                     ])
             ], Next),
-        new("webhook-trigger", "Nhận webhook", "Bắt đầu",
-            "Hệ thống khác gửi JSON tới địa chỉ webhook riêng; các trường JSON thành dữ liệu đầu vào (facts). Xuất bản để nhận URL.",
+        new("webhook-trigger", "Đơn/dữ liệu mới hoặc webhook", "Bắt đầu",
+            "Quy trình bắt đầu khi có dữ liệu mới trong mục Dữ liệu (tạo tay hoặc nhập Excel/CSV), " +
+            "khi hệ thống khác gửi JSON tới địa chỉ webhook riêng, hoặc cả hai — chọn ở “Nguồn kích hoạt”. " +
+            "Xuất bản để kích hoạt.",
             [
+                F("triggerSource", "string", false,
+                    "Quy trình bắt đầu từ đâu? Đơn/dữ liệu mới trong Dữ liệu, webhook từ hệ thống khác, hoặc cả hai.",
+                    "webhook", "both",
+                    [
+                        O("data", "Khi có đơn mới trong Dữ liệu", "When a new order appears in Data"),
+                        O("webhook", "Khi hệ thống khác gửi webhook", "When another system sends a webhook"),
+                        O("both", "Cả hai: đơn mới trong Dữ liệu và webhook",
+                            "Both: new orders in Data and webhooks")
+                    ]),
+                F("dataEntity", "string", false,
+                    "Loại dữ liệu mới nào sẽ kích hoạt quy trình (khi nguồn kích hoạt gồm Dữ liệu)? " +
+                    "Chỉ bản ghi tạo mới mới chạy; nhập lại/cập nhật bản ghi cũ không chạy lại.",
+                    "orders", "orders",
+                    [
+                        O("orders", "Đơn hàng", "Orders"),
+                        O("products", "Sản phẩm", "Products"),
+                        O("customers", "Khách hàng", "Customers")
+                    ]),
                 F("secret", "string", false,
                     "Khoá bí mật tuỳ chọn để chỉ hệ thống của bạn mới gọi được webhook này. " +
                     "Bên gửi phải kèm header X-Webhook-Secret với đúng khoá này, ví dụ " +
@@ -545,7 +565,7 @@ public static class NodeCatalog
     private static readonly Dictionary<string, (string Label, string Description)> NodeEn = new()
     {
         ["trigger"] = ("Start / Trigger", "Runs when data changes (CRUD), manually, or when a campaign starts."),
-        ["webhook-trigger"] = ("Receive webhook", "Another system POSTs JSON to a dedicated webhook URL; JSON fields become input facts. Publish to get the URL."),
+        ["webhook-trigger"] = ("New order/data or webhook", "Starts when new data appears in Data (created manually or imported from Excel/CSV), when another system POSTs JSON to a dedicated webhook URL, or both — chosen in Trigger source. Publish to activate."),
         ["schedule-trigger"] = ("Run on schedule", "Runs automatically on a schedule (Vietnam time). Publish to activate the schedule."),
         ["condition"] = ("True/False condition", "Compares a data field; takes the True branch when it matches, False otherwise."),
         ["segment"] = ("Pick customer segment", "Like a condition, for campaigns (for example VIP customers only)."),
@@ -584,6 +604,10 @@ public static class NodeCatalog
     private static readonly Dictionary<string, (string LabelVi, string LabelEn, string DescriptionEn)> ConfigMeta = new()
     {
         ["triggerKind"] = ("Loại kích hoạt", "Trigger kind", "When does the workflow start?"),
+        ["triggerSource"] = ("Nguồn kích hoạt", "Trigger source",
+            "Where does the workflow start: new data in Data, a webhook from another system, or both?"),
+        ["dataEntity"] = ("Loại dữ liệu kích hoạt", "Triggering data type",
+            "Which new records trigger the workflow (only newly created records; re-imports/updates do not re-run)."),
         ["entity"] = ("Loại dữ liệu", "Entity", "Which data type triggers the workflow."),
         ["operation"] = ("Thao tác", "Operation", "Which data operation triggers the workflow."),
         ["timing"] = ("Thời điểm", "Timing", "Run before saving to block/edit, or after saving to notify."),

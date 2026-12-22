@@ -55,7 +55,7 @@ export function renderWizardStep() {
   } else {
     const templateOptions = [
       ['blank','Canvas trống','Chỉ có bước bắt đầu bạn đã chọn — tự kéo thả phần còn lại.'],
-      ['automation','Mẫu automation webhook','Webhook → điều kiện → gọi API → thông báo.'],
+      ['automation','Mẫu automation đơn mới','Đơn mới trong Dữ liệu hoặc webhook → điều kiện → thông báo.'],
       ['schedule','Mẫu theo lịch','Mỗi ngày 9 giờ sáng nhắc việc.'],
       ['crud','Mẫu quy tắc dữ liệu','Kiểm tra giá sản phẩm, cộng phí đóng gói hàng thời trang.'],
       ['campaign','Mẫu campaign','Tặng coupon cho khách VIP.']
@@ -83,7 +83,7 @@ export async function finishWizard() {
     // Truly blank canvas with only the chosen trigger node.
     const triggerNode = {
       manual: {type:'trigger', label:'Bắt đầu', config:{triggerKind:'manual'}},
-      webhook: {type:'webhook-trigger', label:'Nhận dữ liệu từ hệ thống khác', config:{secret:''}},
+      webhook: {type:'webhook-trigger', label:'Đơn mới trong Dữ liệu hoặc webhook', config:{triggerSource:'both', dataEntity:'orders', secret:''}},
       schedule: {type:'schedule-trigger', label:'Chạy theo lịch',
         config:{scheduleKind:'daily', time:'09:00', everyMinutes:30, weekday:1, cron:'0 9 * * *', timezone:'Asia/Ho_Chi_Minh'}},
       crud: {type:'trigger', label:'Khi tạo Sản phẩm',

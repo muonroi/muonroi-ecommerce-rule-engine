@@ -94,8 +94,8 @@ export async function runDemo(demo) {
   }
   else if (demo === 'automation') {
     switchTab('workflow');
-    await loadTemplate('automation', 'Automation: webhook → gọi API');
-    toast('Đây là mẫu automation. Bấm Xuất bản để nhận địa chỉ webhook, rồi Gửi thử dữ liệu mẫu.');
+    await loadTemplate('automation', 'Automation: đơn mới → thông báo đội vận hành');
+    toast('Đây là mẫu automation: đơn mới trong Dữ liệu (tạo tay hoặc nhập Excel/CSV) hoặc webhook đều kích hoạt. Bấm Xuất bản rồi tạo/nhập một đơn từ 500.000đ để xem chạy thật.');
   } else if (demo === 'advanced') {
     switchTab('workflow');
     await loadTemplate('advanced');

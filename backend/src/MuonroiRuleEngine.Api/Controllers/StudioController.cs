@@ -47,9 +47,11 @@ public sealed class StudioController(
         new { key = "campaign", title = "Chạy campaign",
               description = "Ví dụ: tặng coupon VIP15 cho khách VIP.",
               graph = StudioDefaults.CampaignTemplate() },
-        new { key = "automation", title = "Automation: webhook → kiểm tra → thông báo đội vận hành",
-              description = "Ví dụ: hệ thống khác gửi đơn tới webhook; đơn từ 500.000đ trở lên thì " +
-                            "gửi email thông báo cho đội vận hành (địa chỉ mẫu, đổi thành email thật của shop).",
+        new { key = "automation", title = "Automation: đơn mới → kiểm tra → thông báo đội vận hành",
+              description = "Ví dụ: có đơn mới trong Dữ liệu (tạo tay hoặc nhập Excel/CSV) hoặc hệ thống " +
+                            "khác gửi đơn tới webhook; đơn từ 500.000đ trở lên thì gửi email thông báo " +
+                            "cho đội vận hành (địa chỉ mẫu, đổi thành email thật của shop). " +
+                            "Đổi nguồn kích hoạt ở bước bắt đầu nếu chỉ muốn một nguồn.",
               graph = StudioDefaults.AutomationTemplate() },
         new { key = "schedule", title = "Automation theo lịch",
               description = "Ví dụ: mỗi ngày 9 giờ sáng tự nhắc việc (giờ Việt Nam).",
@@ -384,7 +386,13 @@ public sealed class StudioController(
             {
                 triggerType = trigger.Type switch
                 {
-                    "webhook-trigger" => "webhook",
+                    // P5: surface the chosen trigger source in the list.
+                    "webhook-trigger" => DataTriggerService.TriggerSourceOf(trigger) switch
+                    {
+                        "data" => "data",
+                        "both" => "data+webhook",
+                        _ => "webhook"
+                    },
                     "schedule-trigger" => "schedule",
                     _ => DynamicWorkflowEngine.GetString(trigger, "triggerKind") ?? "crud"
                 };

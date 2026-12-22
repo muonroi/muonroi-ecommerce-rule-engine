@@ -12,8 +12,14 @@ namespace MuonroiRuleEngine.Api.Services;
 /// Existing records are matched inside the caller's tenant only — products by
 /// SKU, customers by email, orders by order code (mã đơn) — and updated
 /// instead of duplicated. Orders without a code always create a new record.
+///
+/// P5: newly created records (never updated ones) fire published
+/// data-trigger automation workflows + CRUD "After" rules via
+/// DataTriggerService, so importing a 650.000đ order runs the published
+/// "notify ops ≥ 500.000đ" workflow and leaves run history. Re-importing
+/// the same mã đơn updates the order and does not re-run anything.
 /// </summary>
-public sealed class DataExchangeService(AppDbContext db)
+public sealed class DataExchangeService(AppDbContext db, DataTriggerService? dataTrigger = null)
 {
     public const int MaxFileBytes = 2 * 1024 * 1024;
     public const int MaxRows = 1000;
@@ -22,7 +28,8 @@ public sealed class DataExchangeService(AppDbContext db)
     public sealed record RowError(int Row, string Message);
     public sealed record ImportResult(
         string Entity, int TotalRows, int Created, int Updated, int Failed,
-        IReadOnlyList<RowError> Errors, string Message);
+        IReadOnlyList<RowError> Errors, string Message,
+        int WorkflowsTriggered = 0, int WorkflowsBlockedByQuota = 0);
 
     /// <summary>Column spec: field name, Vietnamese header, accepted aliases, sample.</summary>
     private sealed record Column(string Field, string Header, string[] Aliases, string Sample);
@@ -99,6 +106,7 @@ public sealed class DataExchangeService(AppDbContext db)
 
         int created = 0, updated = 0;
         var errors = new List<RowError>();
+        var createdRecords = new List<(DynamicRecord Record, Dictionary<string, object?> Facts)>();
         for (int i = 0; i < table.Rows.Count; i++)
         {
             int rowNumber = i + 2; // header is spreadsheet row 1
@@ -130,6 +138,7 @@ public sealed class DataExchangeService(AppDbContext db)
                     };
                     db.DynamicRecords.Add(fresh);
                     if (key.Length > 0) byKey[key] = fresh; // dup inside file = update
+                    createdRecords.Add((fresh, record));
                     created++;
                 }
             }
@@ -139,12 +148,37 @@ public sealed class DataExchangeService(AppDbContext db)
             }
         }
         await db.SaveChangesAsync(ct);
+
+        // P5: only newly created records trigger published data-trigger
+        // workflows (updated/re-imported rows never re-run). Facts are
+        // re-read from the saved record so a duplicate row later in the
+        // same file (create-then-update) triggers with final values.
+        DataTriggerService.Outcome outcome = DataTriggerService.Outcome.Empty;
+        if (dataTrigger is not null && createdRecords.Count > 0)
+        {
+            outcome = await dataTrigger.RunForCreatedRecordsAsync(
+                tenantId, entity,
+                createdRecords.Select(c => new DataTriggerService.CreatedRecord(
+                    c.Record.Id,
+                    DynamicWorkflowEngine.ParseRecordJson(c.Record.DataJson))).ToList(),
+                DataTriggerService.SourceImport, includeCrudAfter: true, ct);
+        }
+
         int failed = table.Rows.Count - created - updated;
         string label = entity switch { "products" => "sản phẩm", "orders" => "đơn hàng", _ => "khách hàng" };
         string message = failed == 0
             ? $"Nhập xong: {created} {label} mới, {updated} {label} được cập nhật."
             : $"Nhập xong {label}: {created} mới, {updated} cập nhật, {failed} dòng lỗi (xem chi tiết bên dưới, sửa rồi nhập lại các dòng đó).";
-        return new ImportResult(entity, table.Rows.Count, created, updated, failed, errors, message);
+        if (outcome.Ran > 0)
+            message += $" Đã tự chạy {outcome.Ran} lượt quy trình đã xuất bản " +
+                       $"({string.Join(", ", outcome.WorkflowNames)}) cho {label} mới — " +
+                       "xem chi tiết ở Lịch sử chạy.";
+        if (outcome.BlockedByQuota > 0)
+            message += $" Có {outcome.BlockedByQuota} lượt quy trình chưa chạy vì hết hạn mức " +
+                       "lượt chạy trong tháng (đã ghi Nhật ký); dữ liệu vẫn nhập bình thường, " +
+                       "nâng gói ở “Gói & thanh toán” để chạy tiếp.";
+        return new ImportResult(entity, table.Rows.Count, created, updated, failed, errors, message,
+            outcome.Ran, outcome.BlockedByQuota);
     }
 
     private static Dictionary<string, int> MapHeaders(

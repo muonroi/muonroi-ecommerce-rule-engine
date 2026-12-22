@@ -2570,3 +2570,75 @@ Test tự động tương ứng: `P4AuditSessionTests` (3 test).
 3. Dùng thử tạo shop mới (mã tenant khác), không thấy dữ liệu shop cũ.
 - **Tiêu chí PASS/FAIL (đo được):** PASS khi đủ 3 ý trong cùng tab/SPA. FAIL nếu phiên cũ tự khôi phục sau đăng xuất hoặc Dùng thử vào lại shop cũ. Giới hạn đã biết: tải lại toàn trang khi máy chủ chưa xoá được cookie HttpOnly nằm ngoài phạm vi case này, phải ghi riêng nếu quan sát thấy.
 - **Hậu điều kiện / Dọn dữ liệu:** Tắt mọi rule chặn request; đăng xuất khỏi shop mới; không ghi token/cookie vào báo cáo.
+
+## 14. Regression P5 nhánh B — quy trình tự chạy khi có đơn mới trong Dữ liệu (AUTO6)
+
+> Truy vết blind vòng 6 (2026-12-22): quy trình mẫu "báo đội vận hành đơn
+> từ 500.000đ" chỉ chờ webhook; nhập CSV đơn 650.000đ vào Dữ liệu không tự
+> kích hoạt và Lịch sử chạy không có lượt nào. P5-B thêm lựa chọn **Nguồn
+> kích hoạt** ở bước bắt đầu (Khi có đơn mới trong Dữ liệu / Khi hệ thống
+> khác gửi webhook / Cả hai; mẫu mặc định **Cả hai**, loại dữ liệu **Đơn
+> hàng**). Chỉ bản ghi **tạo mới** (tạo tay hoặc nhập Excel/CSV) mới chạy;
+> nhập lại cùng mã đơn/cập nhật đơn cũ không chạy lại. Lịch sử ghi nguồn
+> kích hoạt; hết quota lượt chạy thì chặn kèm audit Nhật ký, dữ liệu vẫn
+> lưu. Test tự động tương ứng: `P5DataTriggerTests` (7 test).
+
+### AUTO6-01 — Nhập CSV đơn 650.000đ tự chạy quy trình đã xuất bản, lịch sử ghi nguồn nhập file
+
+| Trường | Giá trị |
+|---|---|
+| **ID / Role / Module** | AUTO6-01 / OPS / Automation + Dữ liệu + Lịch sử chạy |
+| **Loại / Priority / Severity** | functional / P0 / blocker |
+| **Truy vết** | Blind vòng 6 (nhập CSV 650.000đ không kích hoạt, lịch sử trống) · P5-B |
+
+- **Tiền điều kiện:** Shop dùng thử/đăng nhập; mở mẫu automation "đơn mới → kiểm tra → thông báo đội vận hành", kiểm tra bước bắt đầu có Nguồn kích hoạt = "Cả hai: đơn mới trong Dữ liệu và webhook", Loại dữ liệu kích hoạt = Đơn hàng; xuất bản.
+- **Dữ liệu test:** File CSV 2 đơn mã riêng: đơn A tổng 650.000đ, đơn B tổng 400.000đ (ngưỡng mẫu 500.000đ).
+- **Bước thực hiện:** 1. Vào Dữ liệu → Đơn hàng → Nhập Excel/CSV, nhập file trên. 2. Đọc thông báo kết quả nhập. 3. Mở Lịch sử chạy, mở chi tiết từng lượt của quy trình.
+- **Kết quả kỳ vọng:** Thông báo nhập nói đã tự chạy quy trình cho đơn mới; Lịch sử có 2 lượt mới nguồn "Đơn/dữ liệu mới trong Dữ liệu (nhập Excel/CSV)"; lượt đơn 650.000đ bước Thông báo đội vận hành đã chạy, lượt đơn 400.000đ bước đó bị bỏ qua (nhánh Sai) — không im lặng.
+- **PASS/FAIL:** PASS khi đủ 2 lượt đúng nguồn và đúng nhánh ngưỡng. FAIL nếu không có lượt nào, nguồn ghi webhook/chạy tay, hoặc đơn dưới ngưỡng vẫn báo đội vận hành.
+- **Hậu điều kiện:** Ghi mã đơn + giờ nhập làm bằng chứng.
+
+### AUTO6-02 — Tạo đơn tay trong Dữ liệu cũng kích hoạt; nhập lại/cập nhật đơn cũ không chạy trùng
+
+| Trường | Giá trị |
+|---|---|
+| **ID / Role / Module** | AUTO6-02 / OPS / Dữ liệu + Lịch sử chạy |
+| **Loại / Priority / Severity** | functional / P0 / major |
+| **Truy vết** | Blind vòng 6 · P5-B (chống chạy trùng) |
+
+- **Tiền điều kiện:** Quy trình AUTO6-01 đang xuất bản; ghi số lượt chạy hiện tại của quy trình.
+- **Dữ liệu test:** Một đơn tạo tay mã riêng tổng 650.000đ; sau đó nhập lại đúng mã đơn đó với tổng 900.000đ; rồi sửa đơn trong Dữ liệu thành 950.000đ.
+- **Bước thực hiện:** 1. Tạo đơn tay trong Dữ liệu. 2. Nhập CSV chứa mã đơn vừa tạo (tổng 900.000đ). 3. Sửa đơn trong Dữ liệu (950.000đ). 4. Kiểm tra Lịch sử chạy sau từng bước.
+- **Kết quả kỳ vọng:** Bước 1 thêm đúng 1 lượt nguồn "Đơn/dữ liệu mới trong Dữ liệu (tạo tay)"; bước 2 báo 1 cập nhật/0 mới và không thêm lượt; bước 3 không thêm lượt. Tổng số lượt chỉ tăng 1.
+- **PASS/FAIL:** PASS khi chỉ lần tạo mới chạy. FAIL nếu nhập lại hoặc sửa đơn tạo thêm lượt/báo đội vận hành lần nữa.
+- **Hậu điều kiện:** Không xoá đơn test trước khi ghi bằng chứng số lượt.
+
+### AUTO6-03 — Chọn nguồn kích hoạt một phía: chỉ Dữ liệu thì webhook bị từ chối, chỉ webhook thì đơn mới không chạy
+
+| Trường | Giá trị |
+|---|---|
+| **ID / Role / Module** | AUTO6-03 / OPS / Automation (bước bắt đầu) |
+| **Loại / Priority / Severity** | functional / P1 / major |
+| **Truy vết** | Blind vòng 6 (lựa chọn nguồn kích hoạt tiếng Việt rõ) · P5-B |
+
+- **Tiền điều kiện:** Hai bản sao quy trình mẫu tên riêng.
+- **Dữ liệu test:** Bản 1 Nguồn kích hoạt = "Khi có đơn mới trong Dữ liệu"; bản 2 = "Khi hệ thống khác gửi webhook"; một đơn mới 650.000đ; một lần Gửi thử webhook cho từng bản.
+- **Bước thực hiện:** 1. Xuất bản cả hai. 2. Tạo/nhập đơn mới 650.000đ. 3. Gửi thử webhook vào từng quy trình. 4. Kiểm tra Lịch sử chạy theo từng tên quy trình.
+- **Kết quả kỳ vọng:** Đơn mới chỉ chạy bản 1; webhook chỉ chạy bản 2; webhook gửi vào bản 1 bị từ chối với câu tiếng Việt giải thích quy trình chỉ chạy khi có đơn mới trong Dữ liệu và cách đổi nguồn. Combobox không hiện mã thô (data/webhook/both).
+- **PASS/FAIL:** PASS khi mỗi nguồn chỉ chạy đúng bản đã chọn. FAIL nếu cả hai cùng chạy một nguồn, hoặc nhãn lựa chọn là mã kỹ thuật.
+- **Hậu điều kiện:** Đổi cả hai về "Cả hai" hoặc xoá bản test.
+
+### AUTO6-04 — Hết quota lượt chạy: đơn vẫn nhập được, quy trình bị chặn kèm audit Nhật ký
+
+| Trường | Giá trị |
+|---|---|
+| **ID / Role / Module** | AUTO6-04 / BUY / Gói & thanh toán + Dữ liệu + Nhật ký |
+| **Loại / Priority / Severity** | functional / P1 / major |
+| **Truy vết** | Blind vòng 6 · P5-B (quota + audit khi chặn) · TRUST-09 |
+
+- **Tiền điều kiện:** Shop gói Miễn phí đã dùng hết hạn mức lượt chạy trong tháng (100/100); quy trình mẫu đã xuất bản nguồn Cả hai.
+- **Dữ liệu test:** Một đơn mới mã riêng 650.000đ nhập bằng CSV.
+- **Bước thực hiện:** 1. Nhập CSV đơn trên. 2. Kiểm tra đơn trong Dữ liệu và Lịch sử chạy. 3. Mở Nhật ký, tìm "quota"/tên quy trình.
+- **Kết quả kỳ vọng:** Đơn nhập thành công; thông báo nhập nói rõ có lượt quy trình chưa chạy vì hết hạn mức (dữ liệu vẫn nhập bình thường, gợi ý nâng gói); Lịch sử không có lượt mới của quy trình; Nhật ký có dòng "Bị chặn hạn mức (quota)" mức Warning nêu tên quy trình + nguồn nhập Excel/CSV.
+- **PASS/FAIL:** PASS khi dữ liệu lưu + chặn có audit + thông báo rõ. FAIL nếu quy trình vẫn chạy vượt quota, đơn bị mất, hoặc chặn im lặng không audit/thông báo.
+- **Hậu điều kiện:** Nâng gói giả lập nếu cần chạy tiếp các case sau; ghi bằng chứng dòng audit.

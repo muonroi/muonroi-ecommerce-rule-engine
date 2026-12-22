@@ -51,6 +51,16 @@ public sealed partial class AutomationController(
         WorkflowNode? trigger = graph?.Nodes.FirstOrDefault(n => n.Type == "webhook-trigger");
         if (graph is null || trigger is null)
             return NotFound(new { error = "Quy trình này không nhận webhook." });
+        // P5 trigger source: a workflow set to data-only must not run from
+        // a webhook call (and vice versa the data path checks its side).
+        if (!DataTriggerService.SourceIncludesWebhook(
+                DataTriggerService.TriggerSourceOf(trigger)))
+            return NotFound(new
+            {
+                error = "Quy trình này chỉ chạy khi có đơn/dữ liệu mới trong Dữ liệu, " +
+                        "không nhận webhook. Muốn nhận cả webhook, hãy mở bước bắt đầu, " +
+                        "đổi “Nguồn kích hoạt” thành “Cả hai” rồi xuất bản lại."
+            });
 
         // Body first (capped): the HMAC signature covers the raw bytes, so
         // auth needs them. 256 KB cap keeps unauthenticated reads bounded.
@@ -101,11 +111,31 @@ public sealed partial class AutomationController(
         }
 
         Dictionary<string, object?> facts = PayloadToFacts(body);
+        facts["triggerSource"] = "webhook";
         // Payload size + source only — never the payload itself (may hold PII/secrets).
         log.Info("Webhook received for workflow {WorkflowName}: {PayloadBytes} bytes from {SourceIp}",
             def.Name, body.Length, HttpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown");
-        (WorkflowRun run, GenericRunResult result) = await runService.ExecuteAndRecordAsync(
-            def, graph, def.TenantId, def.Name, "webhook", facts, "automation", "Webhook", ct);
+        // P5: webhook runs count toward the monthly run quota like every
+        // other source; exhausted quota blocks with audit + log instead
+        // of silently running past the plan limit. The gate serializes
+        // check + run + history persist against parallel calls.
+        WorkflowRun run;
+        GenericRunResult result;
+        using (await QuotaGate.AcquireAsync(ct))
+        {
+            BillingService.QuotaCheck quota = await billing.CheckAsync(def.TenantId, "run", ct);
+            if (!quota.Allowed)
+            {
+                await audit.RecordAsync(def.TenantId, "", "quota.blocked",
+                    $"Quy trình “{def.Name}” chưa chạy từ webhook: {quota.ErrorVi}",
+                    targetType: "WorkflowRun", targetId: def.Id.ToString(), ct: ct);
+                log.Warn("Webhook run blocked by quota: workflow {WorkflowName}", def.Name);
+                return StatusCode(StatusCodes.Status403Forbidden, new { error = quota.ErrorVi });
+            }
+            await billing.RecordRunAsync(def.TenantId, ct);
+            (run, result) = await runService.ExecuteAndRecordAsync(
+                def, graph, def.TenantId, def.Name, "webhook", facts, "automation", "Webhook", ct);
+        }
         // Enough for the Studio "Gửi thử" (send test) button: run id, final
         // status, per-step trace summary and masked output facts. The
         // webhook secret is never echoed here, in logs, or in run history.
