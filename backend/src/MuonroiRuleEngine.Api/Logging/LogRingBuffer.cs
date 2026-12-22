@@ -9,12 +9,12 @@ public sealed record LogEntry(
     IReadOnlyDictionary<string, string> Properties, string? TenantId = null);
 
 /// <summary>
-/// In-memory ring buffer of the last ~500 log entries so the user can see
-/// production log value inside Studio. Every entry is tagged with the
-/// tenant that produced it (ambient ITenantContext / log scope) so the
-/// viewer can isolate tenants; untagged system entries are host-only.
-/// Resets on restart/redeploy (documented limitation); the ECS console
-/// stream remains the durable-ish source on the host.
+/// In-memory ring buffer of the last ~500 log entries. P7-B: this is no
+/// longer the Nhật ký source — entries are persisted to SystemLogs by
+/// DurableLogWriter and the viewer reads the database, so a restart no
+/// longer wipes the log. The buffer remains only as an in-process cache
+/// for tests/diagnostics. Entries are tenant-tagged at write time;
+/// untagged system entries are host-only in the viewer.
 /// </summary>
 public sealed class LogRingBuffer(int capacity = 500)
 {
@@ -77,19 +77,37 @@ public sealed class LogRingBuffer(int capacity = 500)
 /// Messages/properties pass through Muonroi's MLogMasker again here so even
 /// plain ILogger calls cannot leak api-key-like values into the viewer.
 /// </summary>
-public sealed class RingBufferLogProvider(LogRingBuffer buffer, MLogMasker masker)
-    : ILoggerProvider, ISupportExternalScope
+public sealed class RingBufferLogProvider : ILoggerProvider, ISupportExternalScope
 {
+    private readonly LogRingBuffer? _buffer;
+    private readonly MLogMasker _masker;
+    private readonly DurableLogWriter? _writer;
+
+    public RingBufferLogProvider(LogRingBuffer buffer, MLogMasker masker)
+        : this(buffer, masker, null) { }
+
+    public RingBufferLogProvider(MLogMasker masker, DurableLogWriter writer)
+        : this(null, masker, writer) { }
+
+    private RingBufferLogProvider(LogRingBuffer? buffer, MLogMasker masker,
+        DurableLogWriter? writer)
+    {
+        _buffer = buffer;
+        _masker = masker;
+        _writer = writer;
+    }
+
     private IExternalScopeProvider? _scopes;
 
     public void SetScopeProvider(IExternalScopeProvider scopeProvider) => _scopes = scopeProvider;
 
-    public ILogger CreateLogger(string categoryName) => new RingBufferLogger(categoryName, buffer, masker, () => _scopes);
+    public ILogger CreateLogger(string categoryName) => new RingBufferLogger(categoryName, _buffer, _masker, _writer, () => _scopes);
 
     public void Dispose() { }
 
     private sealed class RingBufferLogger(
-        string category, LogRingBuffer buffer, MLogMasker masker,
+        string category, LogRingBuffer? buffer, MLogMasker masker,
+        DurableLogWriter? writer,
         Func<IExternalScopeProvider?> scopes) : ILogger
     {
         public IDisposable? BeginScope<TState>(TState state) where TState : notnull =>
@@ -125,9 +143,12 @@ public sealed class RingBufferLogProvider(LogRingBuffer buffer, MLogMasker maske
                 !string.IsNullOrWhiteSpace(scoped)
                     ? scoped
                     : Muonroi.Tenancy.Core.TenantContext.CurrentTenantId;
-            buffer.Add(new LogEntry(
+            var entry = new LogEntry(
                 DateTime.UtcNow, logLevel.ToString(), category,
-                masker.MaskText(message), properties, tenantId));
+                masker.MaskText(message), properties, tenantId);
+            buffer?.Add(entry);
+            // P7-B: persist to SystemLogs so Nhật ký survives restarts.
+            writer?.Enqueue(entry);
         }
     }
 }

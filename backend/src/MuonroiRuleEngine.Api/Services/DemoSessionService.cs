@@ -212,6 +212,7 @@ public sealed class DemoSessionService(
         await db.GoldenBaselines.Where(g => g.TenantId == tenantId).ExecuteDeleteAsync(ct);
         await db.RuleSetControls.Where(r => r.TenantId == tenantId).ExecuteDeleteAsync(ct);
         await db.AuditLogs.Where(a => a.TenantId == tenantId).ExecuteDeleteAsync(ct);
+        await db.SystemLogs.Where(l => l.TenantId == tenantId).ExecuteDeleteAsync(ct);
         await db.Users.Where(u => u.TenantId == tenantId && !u.IsHostAdmin)
             .ExecuteDeleteAsync(ct);
         await db.Shops.Where(s => s.TenantId == tenantId).ExecuteDeleteAsync(ct);

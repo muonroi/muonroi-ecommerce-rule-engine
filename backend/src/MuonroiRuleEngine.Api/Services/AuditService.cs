@@ -68,6 +68,9 @@ public sealed partial class AuditService(AppDbContext db)
         "demo.session.create" => "Tạo phiên dùng thử",
         "demo.reset" => "Đặt lại dữ liệu demo",
         "auth.logout" => "Đăng xuất",
+        "auth.login" => "Đăng nhập",
+        "auth.login_failed" => "Đăng nhập thất bại",
+        "auth.register" => "Đăng ký tài khoản",
         _ => string.IsNullOrWhiteSpace(action) ? "Hoạt động" : action
     };
 
@@ -88,7 +91,8 @@ public sealed partial class AuditService(AppDbContext db)
         "tenant.suspend", "tenant.activate", "user.create", "user.update",
         "user.suspend", "user.activate", "user.reset-password",
         "impersonation.start", "impersonation.stop", "demo.session.create",
-        "demo.reset", "auth.logout"
+        "demo.reset", "auth.logout", "auth.login", "auth.login_failed",
+        "auth.register"
     ];
 
     /// <summary>Action codes whose Vietnamese label contains the needle,
@@ -106,7 +110,7 @@ public sealed partial class AuditService(AppDbContext db)
     public static string LevelFor(string? action, string? details)
     {
         if (action is "quota.blocked" or "plan.gate_blocked" or "notify.failed"
-            or "notify.outbox")
+            or "notify.outbox" or "auth.login_failed")
             return "Warning";
         if (action == "credential.test" &&
             (details?.Contains("thất bại", StringComparison.OrdinalIgnoreCase) ?? false))
@@ -120,17 +124,31 @@ public sealed partial class AuditService(AppDbContext db)
     [GeneratedRegex(@"muonroi_[0-9a-fA-F]{16,}")]
     private static partial Regex ApiKeyPattern();
 
+    [GeneratedRegex(@"(?i)\b(password|passwd|secret|token|api[-_ ]?key|authorization)\b\s*[:=]\s*\S+")]
+    private static partial Regex SecretAssignmentPattern();
+
+    [GeneratedRegex(@"(?i)\bBearer\s+[A-Za-z0-9._\-]{8,}")]
+    private static partial Regex BearerPattern();
+
     /// <summary>Last-line secret scrub for audit details shown to end
     /// users: callers already record only name/last4, but a provider error
     /// string must never smuggle a webhook URL or raw API key into the
     /// Nhật ký page.</summary>
-    public static string SanitizeDetails(string? details)
+    public static string SanitizeDetails(string? details, int maxLength = 600)
     {
         if (string.IsNullOrWhiteSpace(details)) return string.Empty;
         string text = UrlPattern().Replace(details, "[địa chỉ đã ẩn]");
         text = ApiKeyPattern().Replace(text, "[khoá đã ẩn]");
-        return text.Length <= 600 ? text : text[..600] + "…";
+        text = BearerPattern().Replace(text, "Bearer [đã ẩn]");
+        text = SecretAssignmentPattern().Replace(text, "$1=[đã ẩn]");
+        return text.Length <= maxLength ? text : text[..maxLength] + "…";
     }
+
+    /// <summary>Actions whose merged-log level is Warning (see LevelFor);
+    /// the durable logs query uses this to filter in the database.</summary>
+    public static readonly string[] WarningActions =
+        ["quota.blocked", "plan.gate_blocked", "notify.failed",
+         "notify.outbox", "auth.login_failed"];
 
     public async Task RecordAsync(string tenantId, string actorEmail, string action,
         string details, int actorUserId = 0, string targetType = "Tenant",

@@ -136,6 +136,7 @@ public sealed class SecurityEndpointDeclarations : IApplicationModelConvention
         ["GET api/studio/ai/status"] = null,
         ["POST api/studio/ai/build-workflow"] = Permissions.WorkflowsManage,
         ["GET api/studio/logs"] = Permissions.SettingsManage,
+        ["GET api/studio/logs/export"] = Permissions.SettingsManage,
         ["GET api/studio/api-key/status"] = null,
 
         // ── Billing ────────────────────────────────────────────────────

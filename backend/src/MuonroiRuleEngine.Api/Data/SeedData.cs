@@ -277,6 +277,34 @@ public static class SeedData
         await EnsureRuleDepthSchemaAsync(db, id, dt, ct);
         await EnsureAutoPromotionSchemaAsync(db, postgres, ct);
         await EnsureGoldenSchemaAsync(db, id, dt, ct);
+        await EnsureDurableLogSchemaAsync(db, postgres, dt, ct);
+    }
+
+    /// <summary>P7-B durable audit: SystemLogs table (persisted system log,
+    /// replaces the restart-wiped in-memory ring buffer as the Nhật ký
+    /// source) + audit indexes. Idempotent for live Postgres/SQLite.</summary>
+    private static async Task EnsureDurableLogSchemaAsync(
+        AppDbContext db, bool postgres, string dt, CancellationToken ct)
+    {
+        string bigId = postgres ? "\"Id\" BIGSERIAL PRIMARY KEY"
+            : "\"Id\" INTEGER PRIMARY KEY AUTOINCREMENT";
+#pragma warning disable EF1002
+        await db.Database.ExecuteSqlRawAsync($"""
+            CREATE TABLE IF NOT EXISTS "SystemLogs" (
+                {bigId}, "TenantId" TEXT NULL, "Level" TEXT NOT NULL,
+                "Category" TEXT NOT NULL, "Message" TEXT NOT NULL,
+                "CorrelationId" TEXT NULL, "WorkflowRunId" TEXT NULL,
+                "CreatedAt" {dt} NOT NULL);
+            CREATE INDEX IF NOT EXISTS "IX_SystemLogs_Tenant_Created"
+                ON "SystemLogs" ("TenantId", "CreatedAt");
+            CREATE INDEX IF NOT EXISTS "IX_SystemLogs_Created"
+                ON "SystemLogs" ("CreatedAt");
+            CREATE INDEX IF NOT EXISTS "IX_AuditLogs_Tenant_Created"
+                ON "AuditLogs" ("TenantId", "CreatedAt");
+            CREATE INDEX IF NOT EXISTS "IX_AuditLogs_Tenant_Action_Created"
+                ON "AuditLogs" ("TenantId", "Action", "CreatedAt");
+            """, ct);
+#pragma warning restore EF1002
     }
 
     /// <summary>P5-A additive schema: PromotionRule.Kind/Name so a no-code

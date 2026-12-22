@@ -480,12 +480,15 @@ The business logs answer operational questions directly:
 - Every request carries `X-Correlation-Id` (in/out) and one
   `HTTP METHOD path -> status in Xms` line (`/health` at Debug).
 
-Quick look without the Render dashboard: the **System log** tab in Studio
-(level filter, search, auto-refresh) reads `GET /api/studio/logs` — the
-latest 500 lines in memory, secrets masked, protected by `ApiKey` when set.
-*Limit:* the in-memory buffer clears when the server sleeps/restarts; there
-is no log shipping/long-term storage or tracing backend yet (OpenTelemetry
-is a later step).
+Quick look without the dashboard: the **System log** tab in Studio
+(level/type/date filters, search, pagination, CSV/JSON export,
+auto-refresh) reads `GET /api/studio/logs` — durable rows from the
+database (tenant audit trail + persisted system log), secrets masked,
+tenant-scoped, protected by login/`ApiKey`. A restart does not wipe it.
+Retention: system log 90 days, audit 365 days by default
+(`Audit__RetentionDays` / `Audit__AuditRetentionDays`); Debug/Trace and
+EF Core SQL chatter stay console-only. *Limit:* no external log shipping
+or tracing backend yet (OpenTelemetry is a later step).
 
 ## Tests
 
@@ -526,7 +529,8 @@ would let the library's premium guard block OSS features too.
   sleeps when idle); the HTTP node still has a DNS-rebinding window between
   check and connect (accepted for the demo; production should pin the
   validated IP).
-- The in-Studio log is a 500-line memory buffer, not a long-term log store.
+- The in-Studio log is durable in the app database (system log 90 days,
+  audit 365 days by default), but there is no external log shipping yet.
 - Decision tables are stored as JSON in the app's SQLite (the library's EF
   store only supports Postgres/SqlServer); hit policy is `First` (some other
   policies are not implemented by the executor yet).

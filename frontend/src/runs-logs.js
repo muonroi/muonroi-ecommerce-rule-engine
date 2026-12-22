@@ -1,6 +1,6 @@
 /* Muonroi Studio — Run history, system log viewer, outbox.
    Split from the former wwwroot/studio.js; user-facing strings stay Vietnamese. */
-import { api, client, currentTenantId } from './api.js';
+import { api, authToken, client, currentTenantId } from './api.js';
 import { icon } from './icons.js';
 import { $, esc, fmtDateTime, fmtTime } from './util.js';
 
@@ -65,20 +65,78 @@ export async function loadRunDetail(runId) {
 
 let logSeq = 0;
 let lastLogQuery = null;
-export async function loadLogs() {
+let logPage = 1;
+let logTotalPages = 1;
+const LOG_PAGE_SIZE = 50;
+
+/* Nhật ký bền vững (P7-B): nguồn là DB (kiểm toán + log hệ thống đã lưu),
+   lọc mức/loại/khoảng ngày/từ khoá, phân trang, xuất CSV/JSON. */
+function logQueryParams() {
+  const params = new URLSearchParams();
   const level = $('logLevel').value;
   const q = $('logSearch').value.trim();
+  const type = $('logType')?.value;
+  const from = $('logFrom')?.value;
+  const to = $('logTo')?.value;
+  if (level) params.set('level', level);
+  if (q) params.set('q', q);
+  if (type) params.set('type', type);
+  if (from) params.set('from', `${from}T00:00:00Z`);
+  if (to) params.set('to', `${to}T23:59:59Z`);
+  return params;
+}
+
+export async function exportLogs(format) {
+  const params = logQueryParams();
+  params.set('format', format);
+  try {
+    const headers = {};
+    const token = authToken();
+    if (token) headers.Authorization = `Bearer ${token}`;
+    const apiKey = $('apiKey')?.value.trim();
+    if (apiKey) headers['X-Api-Key'] = apiKey;
+    const res = await fetch(`/api/studio/logs/export?${params}`, {headers});
+    if (!res.ok) throw new Error(`Máy chủ trả ${res.status}`);
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `nhat-ky.${format}`;
+    a.click();
+    URL.revokeObjectURL(url);
+  } catch (e) {
+    $('logsList').innerHTML =
+      `<p class="muted">Không xuất được nhật ký: ${esc(e.message)}</p>`;
+  }
+}
+
+export async function loadLogs(pageArg) {
+  if (pageArg === 'prev') logPage = Math.max(1, logPage - 1);
+  else if (pageArg === 'next') logPage = Math.min(logTotalPages, logPage + 1);
+  else if (typeof pageArg === 'number') logPage = pageArg;
+  const q = $('logSearch').value.trim();
   const seq = ++logSeq;
-  /* Từ khoá/mức lọc đã đổi: xoá ngay thông báo rỗng của từ khoá cũ,
-     không để nó đứng đó trong lúc chờ kết quả mới (P4-B). */
-  const queryKey = `${level}|${q}`;
+  const params = logQueryParams();
+  params.set('page', String(logPage));
+  params.set('pageSize', String(LOG_PAGE_SIZE));
+  /* Bộ lọc đã đổi: xoá ngay thông báo rỗng của từ khoá cũ (P4-B). */
+  const queryKey = params.toString();
   if (queryKey !== lastLogQuery) {
     lastLogQuery = queryKey;
     $('logsList').innerHTML = '<p class="muted">Đang tìm…</p>';
   }
   try {
-    const data = await client().logs({take: 100, level: level || undefined, q: q || undefined});
-    if (seq !== logSeq) return; // kết quả của từ khoá cũ về muộn: bỏ qua
+    const data = await api(`/api/studio/logs?${params}`);
+    if (seq !== logSeq) return;
+    logTotalPages = Math.max(1, data.totalPages || 1);
+    if ($('logsPageInfo')) {
+      $('logsPageInfo').textContent =
+        `Trang ${data.page}/${logTotalPages} · ${data.total} dòng` +
+        ` · lưu bền ${data.retentionDays} ngày (hệ thống)` +
+        ` / ${data.auditRetentionDays} ngày (kiểm toán)`;
+      $('logsPrev').disabled = data.page <= 1;
+      $('logsNext').disabled = data.page >= logTotalPages;
+    }
     const levelBadge = lvl => lvl === 'Error' || lvl === 'Critical' ? 'error'
       : lvl === 'Warning' ? 'partial' : lvl === 'Debug' ? 'skipped' : 'ok';
     const levelLabel = lvl => ({Error: 'Lỗi', Critical: 'Nghiêm trọng',
@@ -87,17 +145,17 @@ export async function loadLogs() {
     $('logsList').innerHTML = data.entries.length
       ? `<div class="table-wrap"><table class="log-table"><tr><th>Thời gian</th><th>Mức</th><th>Nội dung</th></tr>
         ${data.entries.map(e => `<tr>
-          <td style="white-space:nowrap">${esc(fmtTime(e.timeUtc))}</td>
+          <td style="white-space:nowrap">${esc(fmtDateTime(e.timeUtc))}</td>
           <td><span class="run-badge ${levelBadge(e.level)}">${esc(levelLabel(e.level))}</span></td>
           <td><span class="log-msg">${esc(e.message)}</span>
-            <br/><span class="muted">${esc(e.category.split('.').pop())}${
+            <br/><span class="muted">${e.source === 'audit' ? 'Kiểm toán' : esc(e.category.split('.').pop())}${
               e.tenantId ? ' · mã shop ' + esc(e.tenantId) : ''}${
               e.properties?.CorrelationId ? ' · mã truy vết ' + esc(String(e.properties.CorrelationId).slice(0, 8)) : ''}${
               e.properties?.WorkflowRunId ? ' · lượt chạy ' + esc(String(e.properties.WorkflowRunId).slice(0, 8)) : ''}</span></td>
         </tr>`).join('')}</table></div>`
       : `<p class="muted">${q
-          ? `Không có dòng log nào khớp “${esc(q)}” trong phạm vi tìm (nội dung, mức, nguồn, mã shop, mã truy vết, mã lượt chạy). Hãy thử từ khoá khác.`
-          : 'Chưa có dòng log nào. Hãy chạy thử một quy trình hoặc tính giá rồi quay lại.'}</p>`;
+          ? `Không có dòng nhật ký nào khớp “${esc(q)}” trong phạm vi tìm (nội dung, mức, nguồn, mã shop, mã truy vết, mã lượt chạy). Hãy thử từ khoá khác.`
+          : 'Chưa có dòng nhật ký nào trong khoảng đã chọn. Hãy chạy thử một quy trình hoặc tính giá rồi quay lại.'}</p>`;
   } catch (e) {
     if (seq !== logSeq) return;
     $('logsList').innerHTML = `<div class="issue warning" style="background:#fff3cd;border-radius:10px;padding:11px">
