@@ -186,7 +186,7 @@ public static class PricingExplanationBuilder
         lines.Add(new PriceBreakdownLine("total-discount", "summary", "Tổng giảm giá",
             -totalDiscount, true,
             $"Tổng giảm {M(totalDiscount)} = giảm theo quy tắc {M(input.RateDiscountAmount)}" +
-            (extraApplied > 0 ? $" + giảm tuỳ chỉnh {M(extraApplied)}" : "") +
+            (extraApplied > 0 ? $" + khuyến mãi tự động/giảm thêm {M(extraApplied)}" : "") +
             (couponApplied && input.CouponAmount > 0 ? $" + coupon {M(input.CouponAmount)}" : "") + "."));
 
         // Merchandise floor: discounts can never push goods below 0.

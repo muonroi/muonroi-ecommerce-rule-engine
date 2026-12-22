@@ -504,11 +504,11 @@
       </div>
       <div class="field">
         <label for="promoCoupon">Mã coupon (không bắt buộc)</label>
-        <input id="promoCoupon" type="text" placeholder="Để trống = chưa giảm thật cho khách"
+        <input id="promoCoupon" type="text" placeholder="Để trống = tự giảm cho mọi đơn đủ điều kiện"
           autocomplete="off"/>
-        <p class="hint">Có mã: chỉ khách nhập đúng mã mới được giảm thật khi đặt hàng,
-          để trống ô mã là không áp. Không mã: khuyến mãi nằm trong quy trình tính giá
-          để chạy thử/sửa tiếp, chưa tự trừ vào đơn thật.</p>
+        <p class="hint">Không mã: xuất bản xong, đơn thật đủ điều kiện tự được giảm —
+          khách không cần nhập gì. Có mã: chỉ khách nhập đúng mã mới được giảm,
+          để trống ô mã là không áp khoản đó.</p>
       </div>
       <div class="field">
         <label for="promoTier">Chỉ áp dụng cho hạng khách</label>
@@ -528,6 +528,7 @@
     </div>
     <div id="promoPreview" aria-live="polite"></div>
     <div id="promoSaveResult" aria-live="polite"></div>
+    <div id="promoAutoList" aria-live="polite"></div>
     <div class="toolbar-group promo-actions">
       <button class="btn secondary" id="promoPreviewBtn" type="button">Chạy thử lại</button>
       <button class="btn secondary" id="promoOpenCanvas" type="button">Xem quy trình 3 bước trên canvas</button>

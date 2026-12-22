@@ -38,6 +38,13 @@ public sealed class PromotionRule
     public int Id { get; set; }
     public string TenantId { get; set; } = "default";
     public string Code { get; set; } = string.Empty; // coupon code, upper-case
+    /// <summary>coupon (only when the customer enters the code) | auto
+    /// (P5-A no-code wizard promotion: applies by itself to every real
+    /// order that meets the conditions; Code is then an internal
+    /// "@AUTO@…" key, never entered by a customer).</summary>
+    public string Kind { get; set; } = "coupon";
+    /// <summary>Display name for auto promotions (the wizard name).</summary>
+    public string? Name { get; set; }
     public string Description { get; set; } = string.Empty;
     /// <summary>Percent | Fixed | FreeShipping</summary>
     public string DiscountType { get; set; } = "Percent";

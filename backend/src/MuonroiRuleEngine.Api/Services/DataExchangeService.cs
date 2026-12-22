@@ -13,7 +13,7 @@ namespace MuonroiRuleEngine.Api.Services;
 /// SKU, customers by email, orders by order code (mã đơn) — and updated
 /// instead of duplicated. Orders without a code always create a new record.
 /// </summary>
-public sealed class DataExchangeService(AppDbContext db)
+public sealed class DataExchangeService(AppDbContext db, AuditService? audit = null)
 {
     public const int MaxFileBytes = 2 * 1024 * 1024;
     public const int MaxRows = 1000;
@@ -56,6 +56,17 @@ public sealed class DataExchangeService(AppDbContext db)
         ]
     };
 
+    /// <summary>Optional order columns understood on import but kept out
+    /// of the template: an exported orders CSV carries them, and
+    /// re-importing it must reuse originalTotal as the base instead of
+    /// discounting the already-discounted total a second time (P5-A).</summary>
+    private static readonly Column[] OrderRoundTripColumns =
+    [
+        new("originalTotal", "Tổng trước khuyến mãi", ["originaltotal", "tổng trước khuyến mãi"], ""),
+        new("promotionDiscount", "Giảm khuyến mãi tự động", ["promotiondiscount", "giảm khuyến mãi tự động"], ""),
+        new("promotionNote", "Giải thích khuyến mãi", ["promotionnote", "giải thích khuyến mãi"], "")
+    ];
+
     public static bool CanImport(string entity) => ImportColumns.ContainsKey(entity.ToLowerInvariant());
 
     public static (string[] Headers, string[] Sample) Template(string entity)
@@ -82,7 +93,9 @@ public sealed class DataExchangeService(AppDbContext db)
             throw new FormatException(
                 $"File có {table.Rows.Count} dòng, vượt giới hạn {MaxRows} dòng mỗi lần nhập. Hãy chia nhỏ file.");
 
-        Column[] cols = ImportColumns[entity];
+        Column[] cols = entity == "orders"
+            ? [.. ImportColumns[entity], .. OrderRoundTripColumns]
+            : ImportColumns[entity];
         Dictionary<string, int> columnIndex = MapHeaders(table.Headers, cols, entity);
 
         // Existing tenant records for dedupe (never touches other tenants).
@@ -96,6 +109,14 @@ public sealed class DataExchangeService(AppDbContext db)
                 .TryGetValue(keyField, out object? v) ? v?.ToString() : null;
             if (!string.IsNullOrWhiteSpace(key)) byKey[key.Trim()] = rec;
         }
+
+        // P5-A: imported orders get enabled no-code promotions by
+        // themselves, same as orders created in Dữ liệu.
+        IReadOnlyList<PromotionRule> autoPromotions = entity == "orders"
+            ? await AutoPromotionService.LatestAsync(db, tenantId, ct) : [];
+        int promoAppliedOrders = 0;
+        decimal promoDiscountTotal = 0m;
+        var promoAuditDetails = new List<string>();
 
         int created = 0, updated = 0;
         var errors = new List<RowError>();
@@ -113,6 +134,24 @@ public sealed class DataExchangeService(AppDbContext db)
                     "orders" => ValidateOrder(Cell),
                     _ => ValidateCustomer(Cell)
                 };
+                if (entity == "orders")
+                {
+                    decimal discount = await AutoPromotionService.ApplyToOrderRecordAsync(
+                        db, tenantId, record, previous: null, ct, autoPromotions);
+                    if (discount > 0)
+                    {
+                        promoAppliedOrders++;
+                        promoDiscountTotal += discount;
+                        string code = record.TryGetValue("code", out object? cv) &&
+                                      !string.IsNullOrWhiteSpace(cv?.ToString())
+                            ? $"đơn {cv}" : $"đơn dòng {rowNumber}";
+                        promoAuditDetails.Add(
+                            $"Khuyến mãi tự động (không mã) đã giảm " +
+                            $"{Domain.VndMoney.Format(discount)} cho {code} nhập từ file " +
+                            $"của khách {record.GetValueOrDefault("customerName")}: " +
+                            $"{record.GetValueOrDefault("promotionNote")}");
+                    }
+                }
                 string key = record.TryGetValue(keyField, out object? kv)
                     ? kv?.ToString()?.Trim() ?? "" : "";
                 if (key.Length > 0 && byKey.TryGetValue(key, out DynamicRecord? found))
@@ -139,11 +178,20 @@ public sealed class DataExchangeService(AppDbContext db)
             }
         }
         await db.SaveChangesAsync(ct);
+        if (audit is not null)
+            foreach (string details in promoAuditDetails)
+                await audit.RecordAsync(tenantId, "", "promotion.auto.applied",
+                    details, targetType: "Promotion", ct: ct);
         int failed = table.Rows.Count - created - updated;
         string label = entity switch { "products" => "sản phẩm", "orders" => "đơn hàng", _ => "khách hàng" };
         string message = failed == 0
             ? $"Nhập xong: {created} {label} mới, {updated} {label} được cập nhật."
             : $"Nhập xong {label}: {created} mới, {updated} cập nhật, {failed} dòng lỗi (xem chi tiết bên dưới, sửa rồi nhập lại các dòng đó).";
+        if (promoAppliedOrders > 0)
+            message += $" {promoAppliedOrders} đơn đủ điều kiện đã tự được giảm tổng " +
+                       $"{Domain.VndMoney.Format(promoDiscountTotal)} nhờ khuyến mãi " +
+                       "không mã đang bật (xem cột Giảm khuyến mãi tự động + Giải thích " +
+                       "khuyến mãi ở từng đơn).";
         return new ImportResult(entity, table.Rows.Count, created, updated, failed, errors, message);
     }
 
@@ -248,11 +296,17 @@ public sealed class DataExchangeService(AppDbContext db)
                 $"Trạng thái '{cell("status")}' chưa đúng. Chọn một trong: new (mới), paid (đã thanh toán), " +
                 "pending-approval (chờ duyệt), shipped (đã giao), cancelled (đã huỷ).")
         };
-        return new Dictionary<string, object?>
+        var record = new Dictionary<string, object?>
         {
             ["code"] = cell("code"), ["customerName"] = customerName, ["total"] = total,
             ["quantity"] = quantity, ["status"] = status
         };
+        // Export round-trip columns (see OrderRoundTripColumns).
+        if (cell("originalTotal").Length > 0)
+            record["originalTotal"] = RequiredNumber(cell("originalTotal"), "Tổng trước khuyến mãi");
+        if (cell("promotionDiscount").Length > 0)
+            record["promotionDiscount"] = RequiredNumber(cell("promotionDiscount"), "Giảm khuyến mãi tự động");
+        return record;
     }
 
     private static decimal RequiredNumber(string raw, string label)

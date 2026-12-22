@@ -22,6 +22,11 @@ public sealed class PricingResponse
     /// <summary>none | applied | rejected | disabled | mismatch</summary>
     public string CouponStatus { get; set; } = "none";
     public decimal CouponDiscountAmount { get; set; }
+    /// <summary>P5-A: total taken off by enabled no-code auto promotions
+    /// (already included in DiscountAmount/TotalDiscountAmount).</summary>
+    public decimal AutoPromotionDiscountAmount { get; set; }
+    /// <summary>Per-promotion auto lines, applied or not with the reason.</summary>
+    public IReadOnlyList<Services.ExtraDiscountLine> AutoPromotions { get; set; } = [];
     public decimal MerchandiseTotal { get; set; }
     public decimal ShippingFee { get; set; }
     public decimal TaxRate { get; set; }

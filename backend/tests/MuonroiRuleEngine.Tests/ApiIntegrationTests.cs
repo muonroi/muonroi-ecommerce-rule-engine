@@ -63,7 +63,8 @@ public sealed class ApiIntegrationTests(ApiFactory factory) : IClassFixture<ApiF
         Assert.Contains("LOYALTY_DISCOUNT", codes); // source-generated
         Assert.Contains("DECISION_TABLE_PRICING", codes);
         Assert.Contains("FINAL_PRICING", codes);
-        Assert.Equal(10, codes.Length);
+        Assert.Contains("AUTO_PROMOTION", codes); // P5-A no-code promotions
+        Assert.Equal(11, codes.Length);
     }
 
     [Fact]
@@ -86,7 +87,7 @@ public sealed class ApiIntegrationTests(ApiFactory factory) : IClassFixture<ApiF
         Assert.DoesNotContain("USD", reasons);
         Assert.DoesNotContain("row ", reasons);
         Assert.Equal(0.25m, body.GetProperty("totalDiscountRate").GetDecimal());
-        Assert.Equal(10, body.GetProperty("trace").GetArrayLength());
+        Assert.Equal(11, body.GetProperty("trace").GetArrayLength()); // + AUTO_PROMOTION (P5-A)
         Assert.All(body.GetProperty("trace").EnumerateArray(),
             t => Assert.True(t.GetProperty("isSuccess").GetBoolean()));
     }

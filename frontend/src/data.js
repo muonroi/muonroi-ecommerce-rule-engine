@@ -27,7 +27,11 @@ export async function loadSchemas() {
 /* Hiển thị bảng dữ liệu bằng tiếng Việt + tiền có dấu chấm nghìn
    (P4-B): không lộ mã thô new/true/pending-approval/fashion hay số
    600000 trần. Giá trị lưu/gửi máy chủ giữ nguyên, chỉ đổi cách hiện. */
-const MONEY_FIELDS = new Set(['price', 'total', 'totalSpent', 'maxDiscount']);
+const MONEY_FIELDS = new Set(['price', 'total', 'totalSpent', 'maxDiscount',
+  'originalTotal', 'promotionDiscount']);
+/* P5-A: máy chủ tự điền kết quả khuyến mãi không mã trên đơn — chỉ hiện
+   ở bảng, không cho sửa tay trong form (sửa tổng tiền thì máy chủ tính lại). */
+const READONLY_FIELDS = new Set(['originalTotal', 'promotionDiscount', 'promotionNote']);
 function displayCell(field, value) {
   if (value === null || value === undefined || value === '') return '—';
   if (field.type === 'bool' || typeof value === 'boolean')
@@ -83,7 +87,14 @@ export async function loadData() {
 }
 export function renderDataForm(data) {
   const schema = S.schemas.find(s => s.entity === S.currentEntity);
-  $('dataForm').innerHTML = schema.fields.map(f => fieldHtml(f.label,
+  const hint = S.currentEntity === 'orders'
+    ? `<p class="hint">Nhập <b>Tổng tiền</b> là tổng trước khuyến mãi. Nếu shop có
+       khuyến mãi không mã đang bật và đơn đủ điều kiện, máy chủ tự giảm ngay khi lưu:
+       cột “Tổng tiền” thành số khách phải trả, kèm “Giảm khuyến mãi tự động” và
+       “Giải thích khuyến mãi” ở bảng bên cạnh.</p>`
+    : '';
+  $('dataForm').innerHTML = hint + schema.fields
+    .filter(f => !READONLY_FIELDS.has(f.name)).map(f => fieldHtml(f.label,
     f.type === 'select'
       ? `<select data-field="${f.name}">${(f.options || []).map(o =>
           `<option value="${esc(o)}" ${String(data[f.name] ?? '') === o ? 'selected' : ''}>${esc(optionLabel(o))}</option>`).join('')}</select>`
@@ -128,7 +139,9 @@ export async function saveDataRecord() {
           {method:'PUT', body: JSON.stringify(data)})
       : await api(`/api/dynamic/${S.currentEntity}?tenantId=${currentTenantId()}`,
           {method:'POST', body: JSON.stringify(data)});
-    showDataTrace(result, S.editingRecordId ? 'Đã cập nhật bản ghi.' : 'Đã tạo bản ghi mới.');
+    const promoNote = result.record?.data?.promotionNote;
+    showDataTrace(result, (S.editingRecordId ? 'Đã cập nhật bản ghi.' : 'Đã tạo bản ghi mới.') +
+      (promoNote ? ' ' + promoNote : ''));
     toast('Đã lưu dữ liệu.');
     S.editingRecordId = null;
     $('dataFormTitle').textContent = 'Thêm mới';

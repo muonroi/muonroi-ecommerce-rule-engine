@@ -10,7 +10,9 @@ namespace MuonroiRuleEngine.Api.Controllers;
 /// "Tạo khuyến mãi" wizard API (P3 nhánh B): preview a percent/fixed
 /// promotion on 600.000đ + 400.000đ sample orders (full breakdown +
 /// stacking warning) and save it as a real short pricing workflow —
-/// plus a real PromotionRule when the owner chose a coupon code.
+/// plus a real PromotionRule: Kind="coupon" when the owner chose a code
+/// (applies only when entered), Kind="auto" when they did not (P5-A:
+/// applies by itself to real orders, toggleable below).
 /// Tenant scope, quota and audit follow the Studio save path exactly.
 /// </summary>
 [ApiController]
@@ -88,29 +90,34 @@ public sealed class PromotionWizardController(
             }
         }
 
-        // Coupon mode: the discount is a real, versioned PromotionRule so
-        // the pricing API applies it when (and only when) a customer
-        // enters the code. A draft wizard save keeps the code inactive.
+        // The discount is a real, versioned PromotionRule either way:
+        // coupon mode applies when (and only when) a customer enters the
+        // code; no-code mode (Kind="auto", P5-A) applies by itself to
+        // real orders. A draft wizard save keeps the rule inactive.
         PromotionRule? couponRule = null;
-        if (promo.CouponCode is not null)
+        PromotionRule? autoRule = null;
+        string ruleCode = promo.CouponCode
+            ?? AutoPromotionService.CodeForName(promo.Name);
+        int nextVersion = (await db.Promotions
+            .Where(p => p.TenantId == tenantId && p.Code == ruleCode)
+            .MaxAsync(p => (int?)p.Version, ct) ?? 0) + 1;
+        var rule = new PromotionRule
         {
-            int nextVersion = (await db.Promotions
-                .Where(p => p.TenantId == tenantId && p.Code == promo.CouponCode)
-                .MaxAsync(p => (int?)p.Version, ct) ?? 0) + 1;
-            couponRule = new PromotionRule
-            {
-                TenantId = tenantId, Code = promo.CouponCode,
-                Description = "Khuyến mãi " + promo.Summary,
-                DiscountType = promo.Mode == "fixed" ? "Fixed" : "Percent",
-                Value = promo.Mode == "fixed" ? promo.Value : promo.Value / 100m,
-                MinSubtotal = promo.MinSubtotal,
-                RequiredTier = promo.RequiredTier,
-                IsActive = input.Status == "published",
-                Version = nextVersion
-            };
-            db.Promotions.Add(couponRule);
-            await db.SaveChangesAsync(ct);
-        }
+            TenantId = tenantId, Code = ruleCode,
+            Kind = promo.CouponCode is not null
+                ? AutoPromotionService.KindCoupon : AutoPromotionService.KindAuto,
+            Name = promo.CouponCode is not null ? null : promo.Name,
+            Description = "Khuyến mãi " + promo.Summary,
+            DiscountType = promo.Mode == "fixed" ? "Fixed" : "Percent",
+            Value = promo.Mode == "fixed" ? promo.Value : promo.Value / 100m,
+            MinSubtotal = promo.MinSubtotal,
+            RequiredTier = promo.RequiredTier,
+            IsActive = input.Status == "published",
+            Version = nextVersion
+        };
+        db.Promotions.Add(rule);
+        await db.SaveChangesAsync(ct);
+        if (promo.CouponCode is not null) couponRule = rule; else autoRule = rule;
 
         WorkflowDefinition def = await saveService.SaveAsync(
             tenantId, promo.Name,
@@ -122,7 +129,11 @@ public sealed class PromotionWizardController(
                 input.Status == "published"
                     ? "promotion.wizard.publish" : "promotion.wizard.save",
                 $"Wizard khuyến mãi “{promo.Name}” ({promo.Summary}), " +
-                $"phiên bản {def.Version}, trạng thái {input.Status}.",
+                $"phiên bản {def.Version}, trạng thái {input.Status}." +
+                (autoRule is null ? ""
+                    : autoRule.IsActive
+                        ? " Khuyến mãi tự động (không mã) đang bật: đơn thật đủ điều kiện sẽ tự được giảm."
+                        : " Khuyến mãi tự động (không mã) chưa bật nên đơn thật chưa giảm."),
                 actorUserId: actor.Id, targetType: "Workflow",
                 targetId: def.Id.ToString(), ct: ct);
 
@@ -134,12 +145,14 @@ public sealed class PromotionWizardController(
                 : $"Đã lưu nháp — mã {promo.CouponCode} chưa hoạt động. Xuất bản quy trình " +
                   "này (hoặc lưu lại bằng wizard ở trạng thái xuất bản) để mã bắt đầu áp dụng."
             : input.Status == "published"
-                ? "Đã xuất bản thành quy trình tính giá 3 bước để chạy thử/sửa tiếp " +
-                  "trong “Quy trình của tôi”. Lưu ý: khuyến mãi không mã chưa tự trừ " +
-                  "vào đơn thật — muốn khách được giảm thật, hãy tạo khuyến mãi có " +
-                  "mã coupon và đưa mã cho khách nhập khi đặt hàng."
-                : "Đã lưu nháp thành quy trình tính giá 3 bước. Mở quy trình trong " +
-                  "“Quy trình của tôi”, chạy thử rồi bấm Xuất bản khi sẵn sàng.";
+                ? $"Đã xuất bản và đang bật: đơn thật {promo.Summary} sẽ tự được giảm, " +
+                  "khách không cần nhập mã. Tạo đơn trong “Dữ liệu”, nhập Excel/CSV " +
+                  "hoặc tính giá đều thấy khoản giảm này, cộng dồn với giảm theo hạng " +
+                  "và mã coupon (nếu khách có nhập). Muốn dừng, tắt khuyến mãi trong " +
+                  "danh sách “Khuyến mãi tự động của shop” ngay trong wizard này."
+                : "Đã lưu nháp — khuyến mãi tự động chưa bật nên đơn thật chưa được " +
+                  "giảm. Bấm Xuất bản khuyến mãi, hoặc bật trong danh sách “Khuyến mãi " +
+                  "tự động của shop” trong wizard này khi sẵn sàng.";
         return Created($"/api/studio/workflows/{def.Id}", new
         {
             workflow = StudioController.WorkflowDto(def),
@@ -148,8 +161,100 @@ public sealed class PromotionWizardController(
                 code = couponRule.Code, active = couponRule.IsActive,
                 version = couponRule.Version
             },
+            autoPromotion = autoRule is null ? null : AutoDto(autoRule),
             summary = promo.Summary,
             howToUse
+        });
+    }
+
+    private static object AutoDto(PromotionRule rule) => new
+    {
+        id = rule.Id,
+        name = rule.Name ?? rule.Description,
+        summary = PromotionWizardService.Describe(
+            rule.DiscountType == "Fixed" ? "fixed" : "percent",
+            rule.DiscountType == "Fixed" ? rule.Value : rule.Value * 100m,
+            rule.MinSubtotal, coupon: null, rule.RequiredTier),
+        active = rule.IsActive,
+        version = rule.Version,
+        minSubtotal = rule.MinSubtotal,
+        requiredTier = rule.RequiredTier
+    };
+
+    /// <summary>The shop's no-code auto promotions (latest version each),
+    /// so the owner can see what is on and switch it off.</summary>
+    [HttpGet("auto-promotions")]
+    public async Task<IActionResult> AutoPromotions(
+        [FromQuery] string tenantId = "default", CancellationToken ct = default)
+    {
+        TenantScope.Result scope = await tenantScope.ResolveAsync(
+            db, HttpContext, tenantId, ct);
+        if (!scope.Ok) return scope.Error!;
+        IReadOnlyList<PromotionRule> rules =
+            await AutoPromotionService.LatestAsync(db, scope.TenantId!, ct);
+        return Ok(rules.Select(AutoDto));
+    }
+
+    public sealed record ToggleInput(string? TenantId, bool Active);
+
+    /// <summary>Bật/tắt một khuyến mãi tự động. Toggling writes a new
+    /// version (audit-friendly, like coupon deactivation) and records a
+    /// Nhật ký entry; orders created afterwards follow the new state,
+    /// orders already created keep the discount they were given.</summary>
+    [HttpPost("auto-promotions/{id:int}/toggle")]
+    public async Task<IActionResult> ToggleAutoPromotion(
+        int id, [FromBody] ToggleInput input, CancellationToken ct)
+    {
+        TenantScope.Result scope = await tenantScope.ResolveAsync(
+            db, HttpContext, input.TenantId ?? "default", ct);
+        if (!scope.Ok) return scope.Error!;
+        string tenantId = scope.TenantId!;
+        PromotionRule? any = await db.Promotions.AsNoTracking()
+            .FirstOrDefaultAsync(p => p.Id == id && p.TenantId == tenantId &&
+                                      p.Kind == AutoPromotionService.KindAuto, ct);
+        if (any is null)
+            return NotFound(new { error = "Không tìm thấy khuyến mãi tự động này trong shop của bạn." });
+        PromotionRule latest = await db.Promotions.AsNoTracking()
+            .Where(p => p.TenantId == tenantId && p.Code == any.Code)
+            .OrderByDescending(p => p.Version).FirstAsync(ct);
+        if (latest.IsActive == input.Active)
+            return Ok(new
+            {
+                autoPromotion = AutoDto(latest),
+                message = input.Active
+                    ? $"Khuyến mãi “{latest.Name}” đã đang bật rồi."
+                    : $"Khuyến mãi “{latest.Name}” đã đang tắt rồi."
+            });
+        var next = new PromotionRule
+        {
+            TenantId = latest.TenantId, Code = latest.Code, Kind = latest.Kind,
+            Name = latest.Name, Description = latest.Description,
+            DiscountType = latest.DiscountType, Value = latest.Value,
+            MaxDiscountAmount = latest.MaxDiscountAmount,
+            MinSubtotal = latest.MinSubtotal, RequiredTier = latest.RequiredTier,
+            Category = latest.Category, StartsAt = latest.StartsAt,
+            EndsAt = latest.EndsAt, IsActive = input.Active,
+            Version = latest.Version + 1
+        };
+        db.Promotions.Add(next);
+        await db.SaveChangesAsync(ct);
+        UserAuthService.SessionUser? actor = userAuth.Resolve(HttpContext);
+        await audit.RecordAsync(tenantId, actor?.Email ?? "",
+            input.Active ? "promotion.auto.enable" : "promotion.auto.disable",
+            input.Active
+                ? $"Đã bật khuyến mãi tự động “{next.Name}” ({next.Description}): " +
+                  "đơn thật đủ điều kiện từ nay sẽ tự được giảm, không cần mã."
+                : $"Đã tắt khuyến mãi tự động “{next.Name}” ({next.Description}): " +
+                  "đơn tạo từ nay không còn tự giảm theo khuyến mãi này " +
+                  "(đơn đã tạo trước đó giữ nguyên).",
+            actorUserId: actor?.Id ?? 0, targetType: "Promotion",
+            targetId: next.Id.ToString(), ct: ct);
+        return Ok(new
+        {
+            autoPromotion = AutoDto(next),
+            message = input.Active
+                ? $"Đã bật “{next.Name}”: đơn thật đủ điều kiện sẽ tự được giảm, không cần mã."
+                : $"Đã tắt “{next.Name}”: đơn tạo từ nay không còn tự giảm theo khuyến mãi này."
         });
     }
 }

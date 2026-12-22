@@ -18,7 +18,11 @@ namespace MuonroiRuleEngine.Api.Services;
 /// customDiscount node). With a coupon code the discount lives in a real
 /// PromotionRule (created on save) and the workflow carries a coupon node
 /// accepting exactly that code — the coupon stays strictly opt-in, an
-/// empty code never applies it. Before saving, the coupon does not exist
+/// empty code never applies it. Without a code, saving creates a
+/// Kind="auto" PromotionRule (P5-A, blind round 6) so the promotion
+/// discounts real orders by itself; the graph metadata carries the
+/// promotion name so simulation excludes that published rule and never
+/// counts the previewed promotion twice. Before saving, the coupon does not exist
 /// in the DB yet, so the preview simulates without a coupon and then
 /// applies the wizard amount on top with the same FINAL_PRICING formulas
 /// (merchandise floor 0, tax on merchandise), rebuilding the breakdown
@@ -168,7 +172,8 @@ public sealed partial class PromotionWizardService(WorkflowSimulationService sim
             Metadata = new()
             {
                 ["schema"] = "mui.engine.v2", ["templateType"] = "pricing",
-                ["source"] = "promotion-wizard"
+                ["source"] = "promotion-wizard",
+                ["promotionName"] = promo.Name
             },
             Nodes =
             [
@@ -285,11 +290,15 @@ public sealed partial class PromotionWizardService(WorkflowSimulationService sim
                   "— hệ thống không tự áp mã nào.";
             // Rebuild money lines with the wizard coupon on top of the
             // simulated (coupon-empty) result, FINAL_PRICING formulas.
-            decimal rateDiscount = result.DiscountAmount;
-            merchandise = Math.Max(0m, subtotal - rateDiscount - wizardAmount);
+            // DiscountAmount already carries rate + auto-promotion
+            // discounts; split them so the rebuilt lines label each part.
+            decimal nonCouponDiscount = result.DiscountAmount;
+            decimal autoDiscount = result.AutoPromotionDiscountAmount;
+            decimal rateDiscount = nonCouponDiscount - autoDiscount;
+            merchandise = Math.Max(0m, subtotal - nonCouponDiscount - wizardAmount);
             taxAmount = VndMoney.Round(merchandise * result.TaxRate);
             grandTotal = merchandise + result.ShippingFee + taxAmount;
-            totalDiscount = rateDiscount + wizardAmount;
+            totalDiscount = nonCouponDiscount + wizardAmount;
             grandWithoutWizard = result.GrandTotal;
             PricingExplanation explanation = PricingExplanationBuilder.Build(
                 new PricingExplanationInput
@@ -298,6 +307,7 @@ public sealed partial class PromotionWizardService(WorkflowSimulationService sim
                     Components = ComponentsFromFacts(result, promo, loyaltyYears),
                     MaxDiscountRate = MaxRateFromFacts(result, rateDiscount, subtotal),
                     RateDiscountAmount = rateDiscount,
+                    ExtraDiscounts = result.AutoPromotions,
                     CouponCode = promo.CouponCode,
                     CouponStatus = eligible ? "applied" : "rejected",
                     CouponAmount = wizardAmount, CouponNote = wizardNote,

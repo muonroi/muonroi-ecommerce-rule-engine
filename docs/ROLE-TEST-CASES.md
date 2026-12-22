@@ -1,10 +1,10 @@
 # Bộ test case theo role — Muonroi demo (chuẩn ISTQB)
 
-> **Phiên bản bộ test:** 2.7 — chuẩn hoá theo cấu trúc tester chuyên nghiệp (ISTQB):
+> **Phiên bản bộ test:** 2.8 — chuẩn hoá theo cấu trúc tester chuyên nghiệp (ISTQB):
 > mỗi test case có ID, role/persona, module, loại test, priority + severity,
 > tiền điều kiện, dữ liệu test cụ thể, bước đánh số, kết quả kỳ vọng theo từng bước,
 > tiêu chí PASS/FAIL đo được, hậu điều kiện/dọn dữ liệu và truy vết yêu cầu/feedback.
-> **Phạm vi:** demo https://demo.muonroi.com — 96 case (49 case gốc: SHOP/TECH/BUY 12, OPS 13; regression P2: SHOP-13, OPS-14, TECH-13, PRICE-01..05, SYNC-01..10; regression P3-A: TRUST-01..08; regression P3-B: PROMO-01..05; regression P4: TRUST-09..11, UX5-01..08, CONN5-01..05).
+> **Phạm vi:** demo https://demo.muonroi.com — 100 case (49 case gốc: SHOP/TECH/BUY 12, OPS 13; regression P2: SHOP-13, OPS-14, TECH-13, PRICE-01..05, SYNC-01..10; regression P3-A: TRUST-01..08; regression P3-B: PROMO-01..05; regression P4: TRUST-09..11, UX5-01..08, CONN5-01..05; regression P5-A: PROMO-06..09).
 > **Mục đích:** chấm điểm công bằng giữa các vòng "blind" (người test không biết kết quả
 > vòng trước, không được gợi ý) và làm cổng chất lượng (blocker gate) trước khi mời
 > người dùng thật/khách hàng tiềm năng vào demo.
@@ -211,6 +211,7 @@ Nếu thêm/bớt case, ghi rõ phiên bản bộ test và tính lại điểm v
 | REQ-PRICING-01/TCO | Giá VND minh bạch, tổng chi phí thật | SHOP-02, BUY-01, BUY-06 | Blind R1/R2 | P0/P1 |
 | REQ-WF-01/02/03 | Tạo khuyến mãi không code, nhãn tiếng Việt, biên ngưỡng | SHOP-04, SHOP-05, SHOP-06, TECH-06, PROMO-01, PROMO-03 | Blind R1/R2 | P0/P1 |
 | REQ-PROMO-WIZARD | Wizard khuyến mãi: chạy thử 600.000đ/400.000đ, cảnh báo giảm chồng từng khoản, coupon tuỳ chọn opt-in, lưu quy trình 3 bước dùng được | PROMO-01..04 | P3 nhánh B | P0 |
+| REQ-PROMO-AUTO | Khuyến mãi không mã xuất bản xong tự giảm cho đơn thật (Dữ liệu/import/tính giá), cộng dồn coupon/VIP, bật/tắt được, audit áp dụng/bật/tắt | PROMO-06..09 | Blind vòng 6 · P5 nhánh A | P0 |
 | REQ-SEED-CLEAN | Seed guest/demo sạch: một shop thời trang, không QA/XSS của phiên khác, công cụ test chỉ trong Nâng cao | PROMO-05 | P3 nhánh B | P1 |
 | REQ-PDF-01/MULTI/INVOICE | PDF tiếng Việt, nhiều trang, chứng từ kế toán | SHOP-07, OPS-12, BUY-09 | Blind R1/R2 | P0/P1 |
 | REQ-NOTIFY-01 / REQ-OPS-ALERT | Thông báo đủ điều kiện, cảnh báo lỗi | SHOP-08, OPS-03 | Blind R2 | P1 |
@@ -2339,13 +2340,13 @@ Test tự động tương ứng: `P4AuditSessionTests` (3 test).
 |---|---|
 | **ID / Role / Module** | UX5-03 / SHOP / Wizard khuyến mãi |
 | **Loại / Priority / Severity** | usability / P1 / major |
-| **Truy vết** | Feedback vòng 5 (nhiều quy trình xuất bản: cộng dồn hay chọn một) · P4-B · code: PricingService, DynamicController.RunBefore/AfterAsync |
+| **Truy vết** | Feedback vòng 5 (nhiều quy trình xuất bản: cộng dồn hay chọn một) · P4-B · cập nhật P5-A theo feedback vòng 6 (khuyến mãi không mã nay tự áp cho đơn thật, PROMO-06) · code: PricingService, AutoPromotionService, DynamicController |
 
 - **Tiền điều kiện:** Wizard khuyến mãi đang mở, đã có kết quả chạy thử.
 - **Dữ liệu test:** Một khuyến mãi không mã và một khuyến mãi có mã coupon (chỉ đọc chữ, không cần lưu cả hai).
-- **Bước thực hiện:** 1. Đọc hộp "Nhiều quy trình đã xuất bản thì áp dụng thế nào?" dưới hai đơn mẫu. 2. Đối chiếu gợi ý ở ô Mã coupon. 3. (Nếu lưu) đọc thông báo sau khi xuất bản khuyến mãi không mã.
-- **Kết quả kỳ vọng:** 1. Chữ nói đúng sự thật: đơn thật gồm giảm nền của shop cộng dồn (hạng/quyết định/thân thiết) + đúng một mã coupon khách nhập đang bật; nhiều quy trình tính giá đã xuất bản không tự cộng dồn vào đơn thật; quy trình dữ liệu cùng thao tác chạy tất cả nối tiếp, mỗi quy trình bản mới nhất. 2. Gợi ý mã coupon không hứa "không mã thì tự giảm". 3. Thông báo xuất bản không mã nói rõ chưa tự trừ vào đơn thật và hướng tạo mã coupon.
-- **PASS/FAIL:** PASS khi cả ba nơi nhất quán và đúng code máy chủ. FAIL nếu bất kỳ chữ nào hứa khuyến mãi không mã tự áp cho đơn thật hoặc hứa nhiều quy trình tính giá cộng dồn.
+- **Bước thực hiện:** 1. Đọc hộp "Nhiều khuyến mãi đã xuất bản thì áp dụng thế nào?" dưới hai đơn mẫu. 2. Đối chiếu gợi ý ở ô Mã coupon. 3. (Nếu lưu) đọc thông báo sau khi xuất bản khuyến mãi không mã.
+- **Kết quả kỳ vọng:** 1. Chữ nói đúng sự thật P5-A: đơn thật gồm giảm nền của shop cộng dồn (hạng/quyết định/thân thiết) + mọi khuyến mãi không mã đang bật đủ điều kiện (tự áp, từng khoản có dòng giải thích) + đúng một mã coupon khách nhập đang bật; quy trình dữ liệu cùng thao tác chạy tất cả nối tiếp, mỗi quy trình bản mới nhất. 2. Gợi ý mã coupon nói rõ để trống = tự giảm cho mọi đơn đủ điều kiện; có mã = chỉ khách nhập đúng mã mới giảm. 3. Thông báo xuất bản không mã nói rõ đang bật, đơn thật đủ điều kiện tự được giảm không cần mã, và cách tắt.
+- **PASS/FAIL:** PASS khi cả ba nơi nhất quán và đúng code máy chủ. FAIL nếu còn chữ cũ kiểu "khuyến mãi không mã chưa tự trừ vào đơn thật" hoặc hứa coupon tự áp khi trống mã.
 - **Hậu điều kiện:** Ghi lại nguyên văn hộp giải thích vào báo cáo.
 
 ### UX5-04 — Việt hoá trạng thái, danh mục thời trang và tiền có dấu chấm nghìn ở bảng dữ liệu
@@ -2570,3 +2571,72 @@ Test tự động tương ứng: `P4AuditSessionTests` (3 test).
 3. Dùng thử tạo shop mới (mã tenant khác), không thấy dữ liệu shop cũ.
 - **Tiêu chí PASS/FAIL (đo được):** PASS khi đủ 3 ý trong cùng tab/SPA. FAIL nếu phiên cũ tự khôi phục sau đăng xuất hoặc Dùng thử vào lại shop cũ. Giới hạn đã biết: tải lại toàn trang khi máy chủ chưa xoá được cookie HttpOnly nằm ngoài phạm vi case này, phải ghi riêng nếu quan sát thấy.
 - **Hậu điều kiện / Dọn dữ liệu:** Tắt mọi rule chặn request; đăng xuất khỏi shop mới; không ghi token/cookie vào báo cáo.
+
+## 14. Regression P5 nhánh A — khuyến mãi không mã tự áp cho đơn thật (PROMO-06..09)
+
+> Thêm ở vòng P5 (nhánh A) theo feedback blind vòng 6 (chủ shop): wizard
+> giảm 10% đơn từ 500.000đ chạy thử đúng (600.000đ giảm 60.000đ, tổng
+> 583.200đ) nhưng sau xuất bản trang cảnh báo khuyến mãi không mã chỉ nằm
+> trong quy trình chạy thử, chưa tự giảm đơn thật — muốn giảm thật phải
+> đặt coupon. Chủ shop kỳ vọng tự giảm. Test tự động tương ứng:
+> `AutoPromotionTests` (4 test, mỗi test một shop dùng thử riêng).
+
+### PROMO-06 — Xuất bản khuyến mãi không mã xong, đơn thật đủ ngưỡng tự giảm không cần coupon
+
+| Trường | Giá trị |
+|---|---|
+| **ID / Role / Module** | PROMO-06 / SHOP / Wizard khuyến mãi + Tính giá + Dữ liệu |
+| **Loại / Priority / Severity** | functional / P0 / blocker |
+| **Truy vết** | Feedback blind vòng 6 (không mã chưa tự giảm đơn thật) · PROMO-01 · REQ-PROMO-AUTO · P5-A |
+
+- **Tiền điều kiện:** Phiên dùng thử mới; chưa có khuyến mãi tự động nào đang bật.
+- **Dữ liệu test:** Giảm 10%, đơn tối thiểu 500.000đ, không mã coupon, mọi hạng khách, khách mẫu Thường.
+- **Bước thực hiện:** 1. Mở wizard Tạo khuyến mãi, nhập 10% + đơn tối thiểu 500000, để trống ô mã, đọc gợi ý ô mã. 2. Bấm "Xuất bản khuyến mãi", đọc thông báo. 3. Tính giá đơn thật 600.000đ khách thường, ô mã để trống. 4. Vào Dữ liệu → Đơn hàng, tạo đơn tổng tiền 600000.
+- **Kết quả kỳ vọng:** 1. Gợi ý nói rõ để trống = tự giảm cho mọi đơn đủ điều kiện (không còn cảnh báo "chưa tự trừ vào đơn thật"). 2. Thông báo: đã xuất bản và đang bật, đơn thật đủ điều kiện tự được giảm không cần mã, kèm cách tắt. 3. Kết quả tính giá có dòng "Khuyến mãi tự động … (không cần mã)" giảm 60.000đ, tiền hàng 540.000đ, thuế 43.200đ, tổng 583.200đ; coupon vẫn trạng thái không áp. 4. Đơn trong Dữ liệu: Tổng tiền 540.000đ, Tổng trước khuyến mãi 600.000đ, Giảm khuyến mãi tự động 60.000đ, Giải thích khuyến mãi tiếng Việt.
+- **PASS/FAIL:** PASS khi đủ 4 ý và số tiền đúng. FAIL nếu phải nhập mã mới giảm, tổng vẫn 648.000đ, hoặc còn chữ cảnh báo cũ.
+- **Hậu điều kiện:** Giữ khuyến mãi đang bật cho PROMO-07/08; ghi tên khuyến mãi + mã đơn vào báo cáo.
+
+### PROMO-07 — Đơn dưới ngưỡng không giảm kèm lý do; cộng dồn với coupon và hạng VIP giải thích rõ
+
+| Trường | Giá trị |
+|---|---|
+| **ID / Role / Module** | PROMO-07 / SHOP / Tính giá + Dữ liệu |
+| **Loại / Priority / Severity** | functional / P0 / major |
+| **Truy vết** | Feedback blind vòng 6 · PRICE-03 · PROMO-02/04 · REQ-PROMO-AUTO · P5-A |
+
+- **Tiền điều kiện:** PROMO-06 (khuyến mãi không mã 10%/500.000đ đang bật); tạo thêm một khuyến mãi coupon 10% mã tự chọn.
+- **Dữ liệu test:** Đơn 400.000đ khách thường; đơn 600.000đ khách thường có nhập mã coupon; đơn 600.000đ khách VIP.
+- **Bước thực hiện:** 1. Tính giá/tạo đơn 400.000đ. 2. Tính giá đơn 600.000đ có nhập mã coupon. 3. Tính giá đơn 600.000đ khách VIP không nhập mã.
+- **Kết quả kỳ vọng:** 1. Không giảm đồng nào theo khuyến mãi tự động; dòng giải thích ghi tạm tính 400.000đ chưa đạt đơn tối thiểu 500.000đ (còn thiếu 100.000đ); đơn trong Dữ liệu giữ nguyên 400.000đ kèm lý do. 2. Cộng dồn cả hai: tự động −60.000đ + coupon −60.000đ, tổng giảm 120.000đ, tổng cộng 518.400đ, từng khoản một dòng. 3. Cộng dồn hạng VIP −90.000đ + bảng quyết định −30.000đ + tự động −60.000đ, tổng cộng 453.600đ; dòng tự động ghi rõ cộng dồn với giảm hạng/coupon.
+- **PASS/FAIL:** PASS khi cả ba đúng số + đúng lý do. FAIL nếu đơn dưới ngưỡng vẫn giảm, coupon/tự động loại trừ nhau, hoặc thiếu dòng giải thích cộng dồn.
+- **Hậu điều kiện:** Ghi mã coupon đã tạo; không dùng lại mã của phiên khác.
+
+### PROMO-08 — Nhập Excel/CSV đơn đủ ngưỡng tự giảm; sửa đơn không giảm đôi
+
+| Trường | Giá trị |
+|---|---|
+| **ID / Role / Module** | PROMO-08 / SHOP / Nhập dữ liệu + Dữ liệu |
+| **Loại / Priority / Severity** | functional / P1 / major |
+| **Truy vết** | Feedback blind vòng 6 · REQ-PROMO-AUTO · P5-A |
+
+- **Tiền điều kiện:** PROMO-06 (khuyến mãi không mã đang bật).
+- **Dữ liệu test:** File CSV/Excel 2 đơn: 600.000đ và 400.000đ (mã đơn riêng của vòng test).
+- **Bước thực hiện:** 1. Nhập file ở Dữ liệu → Đơn hàng, đọc thông điệp kết quả. 2. Mở bảng đơn kiểm tra hai đơn vừa nhập. 3. Sửa đơn 600.000đ (đổi số lượng/trạng thái, giữ nguyên Tổng tiền hiển thị 540.000đ) rồi lưu.
+- **Kết quả kỳ vọng:** 1. Thông điệp nhập xong ghi rõ 1 đơn đủ điều kiện đã tự được giảm tổng 60.000đ nhờ khuyến mãi không mã đang bật. 2. Đơn 600.000đ thành Tổng tiền 540.000đ kèm cột giảm + giải thích; đơn 400.000đ giữ nguyên kèm lý do chưa đạt ngưỡng. 3. Sau sửa vẫn Tổng tiền 540.000đ, giảm 60.000đ — không giảm đôi thành 486.000đ.
+- **PASS/FAIL:** PASS khi đủ 3 ý. FAIL nếu đơn nhập không giảm, thông điệp không nhắc khuyến mãi, hoặc sửa đơn giảm đôi.
+- **Hậu điều kiện:** Ghi mã hai đơn nhập; xoá nếu cần dọn dữ liệu.
+
+### PROMO-09 — Bật/tắt khuyến mãi tự động: tắt thì đơn mới không giảm; audit áp dụng/bật/tắt
+
+| Trường | Giá trị |
+|---|---|
+| **ID / Role / Module** | PROMO-09 / SHOP / Wizard khuyến mãi + Nhật ký |
+| **Loại / Priority / Severity** | functional / P0 / major |
+| **Truy vết** | Feedback blind vòng 6 · TRUST-09 · REQ-PROMO-AUTO · P5-A |
+
+- **Tiền điều kiện:** PROMO-06 (khuyến mãi không mã đang bật, đã có ít nhất một đơn được giảm).
+- **Dữ liệu test:** Khuyến mãi của PROMO-06; đơn mới 600.000đ khách thường.
+- **Bước thực hiện:** 1. Mở wizard, tìm danh sách "Khuyến mãi tự động của shop", bấm Tắt. 2. Tạo/tính giá đơn mới 600.000đ. 3. Bấm Bật lại, tạo/tính giá đơn 600.000đ nữa. 4. Mở Nhật ký, tìm "khuyến mãi tự động".
+- **Kết quả kỳ vọng:** 1. Danh sách hiện tên + mức giảm + trạng thái đang bật; tắt xong báo rõ đơn tạo từ nay không còn tự giảm. 2. Đơn mới không giảm (tổng tính giá 648.000đ), dòng giải thích ghi khuyến mãi đang tắt; đơn đã tạo trước đó giữ nguyên khoản giảm. 3. Bật lại xong đơn mới lại tự giảm 60.000đ. 4. Nhật ký có đủ dòng tiếng Việt: "Khuyến mãi tự động đã giảm cho đơn", "Tắt khuyến mãi tự động", "Bật khuyến mãi tự động" kèm tên khuyến mãi + số tiền.
+- **PASS/FAIL:** PASS khi đủ 4 ý. FAIL nếu không tìm thấy chỗ tắt, tắt rồi đơn mới vẫn giảm, đơn cũ bị tính lại mất giảm, hoặc Nhật ký thiếu dòng nào.
+- **Hậu điều kiện:** Để khuyến mãi ở trạng thái đã ghi trong báo cáo; chụp danh sách + Nhật ký làm bằng chứng.

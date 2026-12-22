@@ -17,7 +17,8 @@ public sealed class PricingService(
     AppDbContext db,
     RuleOrchestrator<OrderContext> orchestrator,
     TraceCollector trace,
-    Muonroi.Logging.Abstractions.IMLog<PricingService> log)
+    Muonroi.Logging.Abstractions.IMLog<PricingService> log,
+    AuditService? audit = null)
 {
     public async Task<(PricingResponse Response, ShopSettings Settings)> EvaluateAsync(
         PricingRequest request, string kind, CancellationToken ct, bool persistAudit = true)
@@ -46,6 +47,10 @@ public sealed class PricingService(
             TotalDiscountRate = f.Get<decimal>("totalDiscountRate"),
             DiscountAmount = VndMoney.Round(f.Get<decimal>("discountAmount")),
             CouponDiscountAmount = VndMoney.Round(f.Get<decimal>("couponDiscountAmount")),
+            AutoPromotionDiscountAmount = VndMoney.Round(f.Get<decimal>("autoPromotionAmount")),
+            AutoPromotions = f.TryGet<IReadOnlyList<ExtraDiscountLine>>(
+                "autoPromotionLines", out IReadOnlyList<ExtraDiscountLine>? autoLines)
+                && autoLines is not null ? autoLines : [],
             MerchandiseTotal = VndMoney.Round(f.Get<decimal>("merchandiseTotal")),
             ShippingFee = VndMoney.Round(f.Get<decimal>("shippingFeeFinal")),
             TaxRate = f.Get<decimal>("taxRate"),
@@ -108,6 +113,19 @@ public sealed class PricingService(
                 CreatedAt = response.EvaluatedAt.UtcDateTime
             });
             await db.SaveChangesAsync(ct);
+            // P5-A: applying a no-code promotion to a real pricing/order
+            // evaluation leaves a Nhật ký entry (simulation never reaches
+            // here: persistAudit=false).
+            if (audit is not null && response.AutoPromotionDiscountAmount > 0)
+                await audit.RecordAsync(shop.TenantId, "", "promotion.auto.applied",
+                    $"Khuyến mãi tự động (không mã) đã giảm " +
+                    $"{VndMoney.Format(response.AutoPromotionDiscountAmount)} cho " +
+                    $"{(kind == "order" ? "đơn hàng" : "lượt tính giá")} tạm tính " +
+                    $"{VndMoney.Format(response.Subtotal)} của khách {request.Customer.Id}: " +
+                    string.Join("; ", response.AutoPromotions.Where(l => l.Applied)
+                        .Select(l => $"{l.Label} −{VndMoney.Format(l.Amount)}")) +
+                    $". Tổng cộng {VndMoney.Format(response.GrandTotal)}.",
+                    targetType: "Promotion", targetId: response.ExecutionId.ToString(), ct: ct);
         }
         return (response, settings);
     }
@@ -136,7 +154,8 @@ public sealed class PricingService(
             Subtotal = r.Subtotal,
             Components = components,
             MaxDiscountRate = settings.MaxDiscountRate,
-            RateDiscountAmount = r.DiscountAmount,
+            RateDiscountAmount = VndMoney.Round(f.Get<decimal>("rateDiscountAmount")),
+            ExtraDiscounts = r.AutoPromotions,
             CouponCode = f.TryGet<string>("couponCode", out string? code) ? code : null,
             CouponStatus = f.Get<string>("couponStatus") ?? "none",
             CouponAmount = r.CouponDiscountAmount,

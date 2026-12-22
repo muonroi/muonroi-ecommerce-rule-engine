@@ -209,6 +209,11 @@ public sealed class PromotionWizardApiTests(ApiFactory factory) : IClassFixture<
         Assert.Equal("published", workflow.GetProperty("status").GetString());
         Assert.Equal(3, workflow.GetProperty("graph").GetProperty("nodes").GetArrayLength());
         Assert.Equal(JsonValueKind.Null, saved.GetProperty("coupon").ValueKind);
+        // P5-A: no-code publish also creates the enabled auto promotion
+        // that discounts real orders (full coverage: AutoPromotionTests).
+        Assert.True(saved.GetProperty("autoPromotion").GetProperty("active").GetBoolean());
+        Assert.Contains("tự được giảm", saved.GetProperty("howToUse").GetString());
+        int autoId = saved.GetProperty("autoPromotion").GetProperty("id").GetInt32();
 
         // The saved graph really applies: standard customer, 600.000đ,
         // no coupon entered -> wizard −60.000, tiền hàng 540.000.
@@ -236,6 +241,13 @@ public sealed class PromotionWizardApiTests(ApiFactory factory) : IClassFixture<
         JsonElement result = simBody.GetProperty("result");
         Assert.Equal(540_000m, result.GetProperty("merchandiseTotal").GetDecimal());
         Assert.Equal("none", result.GetProperty("couponStatus").GetString());
+
+        // Switch the auto promotion back off so it cannot leak into
+        // other tests sharing the default tenant.
+        HttpResponseMessage toggle = await _client.PostAsJsonAsync(
+            $"/api/studio/promotion-wizard/auto-promotions/{autoId}/toggle",
+            new { tenantId = "default", active = false });
+        Assert.Equal(HttpStatusCode.OK, toggle.StatusCode);
     }
 
     [Fact]

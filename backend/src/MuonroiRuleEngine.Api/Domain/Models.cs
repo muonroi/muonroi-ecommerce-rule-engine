@@ -15,6 +15,11 @@ public sealed class PricingRequest
     public string Country { get; set; } = "VN";
     public bool IsCampaignPeriod { get; set; }
     public string PaymentMethod { get; set; } = "card";
+    /// <summary>Internal (never from the wire): name of the no-code auto
+    /// promotion a wizard graph is previewing, excluded from the baseline
+    /// so simulation does not count it twice (node + published rule).</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string? ExcludeAutoPromotionName { get; set; }
 }
 
 public sealed class CustomerInput

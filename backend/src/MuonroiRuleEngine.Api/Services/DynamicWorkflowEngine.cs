@@ -34,6 +34,11 @@ public static class DynamicSchemas
         [
             new("code", "Mã đơn", "string"),
             new("customerName", "Khách hàng", "string"), new("total", "Tổng tiền", "number"),
+            // P5-A: no-code auto promotion result, filled by the server
+            // (read-only in the form): total = originalTotal − discount.
+            new("originalTotal", "Tổng trước khuyến mãi", "number"),
+            new("promotionDiscount", "Giảm khuyến mãi tự động", "number"),
+            new("promotionNote", "Giải thích khuyến mãi", "string"),
             new("quantity", "Số lượng", "number"),
             new("status", "Trạng thái", "select", ["new", "paid", "pending-approval", "shipped", "cancelled"])
         ]),

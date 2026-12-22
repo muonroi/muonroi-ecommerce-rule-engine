@@ -104,6 +104,10 @@ public sealed class AdminController(AppDbContext db, TenantScope tenantScope) : 
         if (!scope.Ok) return scope.Error!;
         input = input with { TenantId = scope.TenantId! };
         string code = input.Code.Trim().ToUpperInvariant();
+        // "@AUTO@…" codes are internal keys of no-code auto promotions
+        // (P5-A), never a coupon a customer could enter.
+        if (code.Contains('@'))
+            return BadRequest(new { error = "Mã coupon không được chứa ký tự @." });
         int nextVersion = (await db.Promotions
             .Where(p => p.TenantId == input.TenantId && p.Code == code)
             .MaxAsync(p => (int?)p.Version, ct) ?? 0) + 1;
@@ -135,7 +139,8 @@ public sealed class AdminController(AppDbContext db, TenantScope tenantScope) : 
         // Deactivation is itself a new version (audit-friendly).
         db.Promotions.Add(new PromotionRule
         {
-            TenantId = latest.TenantId, Code = latest.Code, Description = latest.Description,
+            TenantId = latest.TenantId, Code = latest.Code, Kind = latest.Kind,
+            Name = latest.Name, Description = latest.Description,
             DiscountType = latest.DiscountType, Value = latest.Value,
             MaxDiscountAmount = latest.MaxDiscountAmount, MinSubtotal = latest.MinSubtotal,
             RequiredTier = latest.RequiredTier, Category = latest.Category,

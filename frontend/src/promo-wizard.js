@@ -43,6 +43,7 @@ export async function openPromoWizard() {
   $('promoSampleTier').value = 'standard'; // mỗi lần mở lại về khách Thường
   $('promoModal').hidden = false;
   $('promoSaveResult').innerHTML = '';
+  loadAutoPromotions();
   runPreview();
   $('promoValue').focus();
 }
@@ -121,19 +122,21 @@ function sampleHtml(sample) {
   </section>`;
 }
 
-/* Sự thật theo code máy chủ (P4-B, kiểm tra PricingService +
-   DynamicController): đơn thật tính giảm nền của shop (hạng, bảng quyết
-   định, thân thiết) + đúng MỘT mã coupon khách nhập đang bật; các quy
-   trình tính giá đã xuất bản KHÔNG tự cộng dồn vào đơn thật. Ngược lại,
-   quy trình dữ liệu (sản phẩm/khách/đơn/khuyến mãi) đã xuất bản cùng
-   thao tác thì chạy TẤT CẢ, nối tiếp nhau, mỗi quy trình lấy bản mới nhất. */
+/* Sự thật theo code máy chủ (P5-A, blind vòng 6): đơn thật gồm giảm nền
+   của shop (hạng, bảng quyết định, thân thiết) + MỌI khuyến mãi không mã
+   đang bật đủ điều kiện (tự áp, cộng dồn từng khoản có dòng giải thích)
+   + đúng MỘT mã coupon khách nhập nếu mã đang bật. Quy trình dữ liệu
+   (sản phẩm/khách/đơn/khuyến mãi) đã xuất bản cùng thao tác chạy TẤT CẢ,
+   nối tiếp nhau, mỗi quy trình lấy bản mới nhất. */
 const MULTI_WORKFLOW_NOTE = `<div class="promo-note-box" role="note">
-  <strong>Nhiều quy trình đã xuất bản thì áp dụng thế nào?</strong>
+  <strong>Nhiều khuyến mãi đã xuất bản thì áp dụng thế nào?</strong>
   Tiền của đơn thật gồm các khoản giảm nền của shop (hạng khách, bảng quyết định,
-  thân thiết — cộng dồn với nhau) và <b>đúng một mã coupon</b> khách nhập nếu mã đang bật.
-  Khuyến mãi <b>không mã</b> chỉ nằm trong quy trình tính giá để chạy thử/sửa tiếp —
-  xuất bản nhiều quy trình tính giá <b>không</b> tự cộng dồn vào đơn thật; muốn khách
-  được giảm thật, hãy đặt mã coupon cho khuyến mãi và đưa mã cho khách.
+  thân thiết — cộng dồn với nhau), <b>mọi khuyến mãi không mã đang bật</b> mà đơn
+  đủ điều kiện (tự áp dụng, khách không cần nhập mã, từng khoản có dòng giải thích)
+  và <b>đúng một mã coupon</b> khách nhập nếu mã đang bật.
+  Khuyến mãi không mã xuất bản xong là giảm thật ngay cho đơn tạo trong “Dữ liệu”,
+  đơn nhập Excel/CSV và kết quả tính giá; tắt khuyến mãi ở danh sách
+  “Khuyến mãi tự động của shop” bên dưới thì đơn mới không giảm nữa.
   Riêng quy trình dữ liệu (khi tạo/sửa/xoá sản phẩm, khách, đơn, khuyến mãi) đã xuất bản
   cùng một thao tác sẽ <b>chạy tất cả, nối tiếp nhau</b> (mỗi quy trình lấy phiên bản mới nhất).
 </div>`;
@@ -169,9 +172,11 @@ async function savePromo(status) {
         ?.scrollIntoView({behavior: 'smooth', block: 'start'});
     });
     toast(status === 'published'
-      ? 'Đã xuất bản khuyến mãi. Mở “Quy trình của tôi” để xem hoặc sửa tiếp.'
+      ? (result.autoPromotion
+          ? 'Đã xuất bản và đang bật: đơn thật đủ điều kiện sẽ tự được giảm, không cần mã.'
+          : 'Đã xuất bản khuyến mãi. Mở “Quy trình của tôi” để xem hoặc sửa tiếp.')
       : 'Đã lưu nháp khuyến mãi.');
-    loadSavedWorkflows(); loadMyWorkflows();
+    loadSavedWorkflows(); loadMyWorkflows(); loadAutoPromotions();
   } catch (e) {
     if (e.status === 401 && !authToken()) {
       toast('Hãy bấm “Dùng thử ngay” hoặc đăng nhập ở góc trên trước khi lưu khuyến mãi.', 8000);
@@ -184,6 +189,53 @@ async function savePromo(status) {
     }
   } finally {
     btnDraft.disabled = btnPublish.disabled = false;
+  }
+}
+
+/* P5-A: danh sách khuyến mãi tự động (không mã) của shop + bật/tắt.
+   Tắt xong đơn tạo mới không giảm nữa; đơn đã tạo giữ nguyên. */
+async function loadAutoPromotions() {
+  const box = $('promoAutoList');
+  if (!box) return;
+  try {
+    const list = await api(
+      `/api/studio/promotion-wizard/auto-promotions?tenantId=${currentTenantId()}`);
+    if (!list.length) {
+      box.innerHTML = `<div class="promo-note-box" role="note">
+        <strong>Khuyến mãi tự động của shop:</strong> chưa có khuyến mãi không mã nào.
+        Tạo một khuyến mãi để trống ô mã coupon rồi bấm “Xuất bản khuyến mãi” —
+        đơn thật đủ điều kiện sẽ tự được giảm.</div>`;
+      return;
+    }
+    box.innerHTML = `<div class="promo-note-box" role="note">
+      <strong>Khuyến mãi tự động của shop (không cần mã):</strong>
+      <ul>${list.map(p => `<li>“${esc(p.name)}” — ${esc(p.summary)} —
+        <b>${p.active ? 'đang bật, đơn đủ điều kiện tự được giảm' : 'đang tắt, đơn mới không giảm'}</b>
+        <button class="btn secondary small" type="button" data-auto-toggle="${p.id}"
+          data-auto-active="${p.active ? 'false' : 'true'}">${p.active ? 'Tắt' : 'Bật'}</button>
+      </li>`).join('')}</ul></div>`;
+    box.querySelectorAll('[data-auto-toggle]').forEach(btn =>
+      btn.addEventListener('click', async () => {
+        btn.disabled = true;
+        try {
+          const result = await api(
+            `/api/studio/promotion-wizard/auto-promotions/${btn.dataset.autoToggle}/toggle`,
+            {method: 'POST', body: JSON.stringify({
+              tenantId: currentTenantId(),
+              active: btn.dataset.autoActive === 'true'})});
+          toast(result.message, 7000);
+          loadAutoPromotions(); runPreview();
+        } catch (e) {
+          toast(e.status === 401 && !authToken()
+            ? 'Hãy bấm “Dùng thử ngay” hoặc đăng nhập trước khi bật/tắt khuyến mãi.'
+            : (e.message || 'Chưa bật/tắt được khuyến mãi, hãy thử lại.'), 8000);
+          btn.disabled = false;
+        }
+      }));
+  } catch (e) {
+    box.innerHTML = `<div class="promo-note-box" role="note">
+      Chưa tải được danh sách khuyến mãi tự động của shop (${esc(e.message || 'máy chủ chưa phản hồi')}).
+      Đóng wizard rồi mở lại để thử lại.</div>`;
   }
 }
 

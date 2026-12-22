@@ -196,6 +196,10 @@ public sealed class SecurityEndpointDeclarations : IApplicationModelConvention
         // (TenantScope chặn tenant riêng tư); save như lưu quy trình.
         ["POST api/studio/promotion-wizard/preview"] = null,
         ["POST api/studio/promotion-wizard/save"] = Permissions.WorkflowsManage,
+        // P5-A khuyến mãi tự động không mã: xem danh sách như xem quy
+        // trình (TenantScope chặn tenant riêng tư); bật/tắt như sửa quy trình.
+        ["GET api/studio/promotion-wizard/auto-promotions"] = null,
+        ["POST api/studio/promotion-wizard/auto-promotions/{id:int}/toggle"] = Permissions.WorkflowsManage,
         ["POST api/studio/workflows/{id:int}/duplicate"] = Permissions.WorkflowsManage,
         ["PUT api/studio/workflows/{id:int}/rename"] = Permissions.WorkflowsManage,
         ["DELETE api/studio/workflows/{id:int}"] = Permissions.WorkflowsManage,

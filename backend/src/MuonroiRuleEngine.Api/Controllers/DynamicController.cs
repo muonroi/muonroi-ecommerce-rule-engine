@@ -18,7 +18,8 @@ namespace MuonroiRuleEngine.Api.Controllers;
 [Route("api/dynamic")]
 public sealed class DynamicController(AppDbContext db, DynamicWorkflowEngine engine,
     WorkflowRunService runService, TenantScope tenantScope,
-    Muonroi.Logging.Abstractions.IMLog<DynamicController> log) : ControllerBase
+    Muonroi.Logging.Abstractions.IMLog<DynamicController> log,
+    AuditService? audit = null, UserAuthService? userAuth = null) : ControllerBase
 {
     [HttpGet("schemas")]
     public IActionResult Schemas() => Ok(DynamicSchemas.All.Select(e => new
@@ -77,6 +78,7 @@ public sealed class DynamicController(AppDbContext db, DynamicWorkflowEngine eng
 
         (trace, actions, finalRecord) = await RunAfterAsync(
             tenantId, entity, "Create", finalRecord, trace, actions, ct);
+        await ApplyAutoPromotionAsync(tenantId, entity, finalRecord, previous: null, ct);
         entityRecord.DataJson = JsonSerializer.Serialize(finalRecord, SeedData.JsonOptions);
         entityRecord.UpdatedAt = DateTime.UtcNow;
         await db.SaveChangesAsync(ct);
@@ -97,6 +99,7 @@ public sealed class DynamicController(AppDbContext db, DynamicWorkflowEngine eng
             .FirstOrDefaultAsync(r => r.Id == id && r.TenantId == tenantId &&
                                       r.Entity == entity.ToLowerInvariant(), ct);
         if (existing is null) return NotFound(new { error = "Không tìm thấy bản ghi." });
+        var previous = DynamicWorkflowEngine.ParseRecordJson(existing.DataJson);
         var record = DynamicWorkflowEngine.NormalizeRecord(input);
         var (rejected, trace, actions, finalRecord) =
             await RunBeforeAsync(tenantId, entity, "Update", record, ct);
@@ -108,6 +111,7 @@ public sealed class DynamicController(AppDbContext db, DynamicWorkflowEngine eng
 
         (trace, actions, finalRecord) = await RunAfterAsync(
             tenantId, entity, "Update", finalRecord, trace, actions, ct);
+        await ApplyAutoPromotionAsync(tenantId, entity, finalRecord, previous, ct);
         existing.DataJson = JsonSerializer.Serialize(finalRecord, SeedData.JsonOptions);
         existing.UpdatedAt = DateTime.UtcNow;
         await db.SaveChangesAsync(ct);
@@ -196,6 +200,31 @@ public sealed class DynamicController(AppDbContext db, DynamicWorkflowEngine eng
                 run.Record, ct);
         }
         return (trace, actions, record);
+    }
+
+    /// <summary>P5-A: a real order created/edited in Dữ liệu gets every
+    /// enabled no-code promotion by itself (total becomes the payable
+    /// amount, originalTotal/promotionDiscount/promotionNote explain
+    /// it). Applying leaves a Nhật ký entry.</summary>
+    private async Task ApplyAutoPromotionAsync(
+        string tenantId, string entity, Dictionary<string, object?> record,
+        IReadOnlyDictionary<string, object?>? previous, CancellationToken ct)
+    {
+        if (!string.Equals(entity, "orders", StringComparison.OrdinalIgnoreCase))
+            return;
+        decimal discount = await AutoPromotionService.ApplyToOrderRecordAsync(
+            db, tenantId, record, previous, ct);
+        if (audit is null || discount <= 0) return;
+        UserAuthService.SessionUser? actor = userAuth?.Resolve(HttpContext);
+        string code = record.TryGetValue("code", out object? c) &&
+                      !string.IsNullOrWhiteSpace(c?.ToString())
+            ? $"đơn {c}" : "đơn hàng mới";
+        await audit.RecordAsync(tenantId, actor?.Email ?? "",
+            "promotion.auto.applied",
+            $"Khuyến mãi tự động (không mã) đã giảm {VndMoney.Format(discount)} cho {code} " +
+            $"của khách {record.GetValueOrDefault("customerName")}: " +
+            $"{record.GetValueOrDefault("promotionNote")}",
+            actorUserId: actor?.Id ?? 0, targetType: "Promotion", ct: ct);
     }
 
     private IActionResult UnknownEntity(string entity) =>

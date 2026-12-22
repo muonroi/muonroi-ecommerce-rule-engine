@@ -232,6 +232,43 @@ public static class SeedData
         await EnsureVaultSchemaAsync(db, id, dt, ct);
         await EnsureSaasSchemaAsync(db, postgres, id, dt, ct);
         await EnsureRuleDepthSchemaAsync(db, id, dt, ct);
+        await EnsureAutoPromotionSchemaAsync(db, postgres, ct);
+    }
+
+    /// <summary>P5-A additive schema: PromotionRule.Kind/Name so a no-code
+    /// wizard promotion (Kind="auto") discounts real orders by itself.
+    /// Existing rows are coupons, hence the 'coupon' default; idempotent
+    /// ALTER IF NOT EXISTS (Postgres) / PRAGMA check (SQLite).</summary>
+    private static async Task EnsureAutoPromotionSchemaAsync(
+        AppDbContext db, bool postgres, CancellationToken ct)
+    {
+        (string Name, string Type)[] columns =
+        [
+            ("Kind", "TEXT NOT NULL DEFAULT 'coupon'"),
+            ("Name", "TEXT NULL")
+        ];
+#pragma warning disable EF1002
+        if (postgres)
+        {
+            foreach ((string name, string type) in columns)
+                await db.Database.ExecuteSqlRawAsync(
+                    $"ALTER TABLE \"Promotions\" ADD COLUMN IF NOT EXISTS \"{name}\" {type}", ct);
+        }
+        else
+        {
+            var existing = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            await using var cmd = db.Database.GetDbConnection().CreateCommand();
+            cmd.CommandText = "PRAGMA table_info(\"Promotions\")";
+            if (cmd.Connection!.State != System.Data.ConnectionState.Open)
+                await cmd.Connection.OpenAsync(ct);
+            await using var reader = await cmd.ExecuteReaderAsync(ct);
+            while (await reader.ReadAsync(ct)) existing.Add(reader.GetString(1));
+            foreach ((string name, string type) in columns)
+                if (!existing.Contains(name))
+                    await db.Database.ExecuteSqlRawAsync(
+                        $"ALTER TABLE \"Promotions\" ADD COLUMN \"{name}\" {type}", ct);
+        }
+#pragma warning restore EF1002
     }
 
     /// <summary>Roadmap additive schema: admin write ops (suspend flags,

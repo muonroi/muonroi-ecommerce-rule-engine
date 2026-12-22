@@ -175,7 +175,8 @@ public sealed class CouponPromotionRule(AppDbContext db) : IRule<OrderContext>
 
         decimal subtotal = facts.Get<decimal>("subtotal");
         PromotionRule? promo = await db.Promotions.AsNoTracking()
-            .Where(p => p.TenantId == ctx.TenantId && p.Code == code && p.IsActive)
+            .Where(p => p.TenantId == ctx.TenantId && p.Code == code && p.IsActive &&
+                        p.Kind == Services.AutoPromotionService.KindCoupon)
             .OrderByDescending(p => p.Version).FirstOrDefaultAsync(ct);
 
         string? reject = promo switch
@@ -235,6 +236,35 @@ public sealed class CouponPromotionRule(AppDbContext db) : IRule<OrderContext>
 }
 
 /// <summary>
+/// P5-A (blind round 6): enabled no-code wizard promotions apply to real
+/// orders by themselves — no coupon entry needed. Each stacks on the
+/// subtotal alongside the rate discounts and the entered coupon, with a
+/// Vietnamese line whether it applied or not (below threshold / wrong
+/// tier / switched off). See AutoPromotionService.
+/// </summary>
+[RuleGroup("pricing")]
+public sealed class AutoPromotionRule(AppDbContext db) : IRule<OrderContext>
+{
+    public string Code => "AUTO_PROMOTION";
+    public int Order => 55;
+    public IReadOnlyList<string> DependsOn => ["COUPON_PROMOTION"];
+
+    public async Task<RuleResult> EvaluateAsync(OrderContext ctx, FactBag facts, CancellationToken ct)
+    {
+        decimal subtotal = facts.Get<decimal>("subtotal");
+        IReadOnlyList<PromotionRule> promotions =
+            await Services.AutoPromotionService.LatestAsync(db, ctx.TenantId, ct);
+        Services.AutoPromotionService.Result result = Services.AutoPromotionService.Evaluate(
+            promotions, subtotal, ctx.Customer.Tier, ctx.Request.ExcludeAutoPromotionName);
+        facts.Set("autoPromotionAmount", result.TotalAmount);
+        facts.Set("autoPromotionLines", result.Lines);
+        foreach (Services.AutoPromotionService.Evaluation applied in result.Applied)
+            Reasons.Add(facts, applied.Note);
+        return RuleResult.Passed();
+    }
+}
+
+/// <summary>
 /// Risk/velocity assessment (CEP-style signals + execution-history velocity from DB).
 /// The full CEP package (event-stream windows) is phase 2 — see docs/PLAN.md.
 /// </summary>
@@ -279,7 +309,8 @@ public sealed class FinalPricingRule : IRule<OrderContext>
     public string Code => "FINAL_PRICING";
     public int Order => 70;
     public IReadOnlyList<string> DependsOn =>
-        ["STOCK_ELIGIBILITY", "DECISION_TABLE_PRICING", "COUPON_PROMOTION", "RISK_ASSESSMENT",
+        ["STOCK_ELIGIBILITY", "DECISION_TABLE_PRICING", "COUPON_PROMOTION", "AUTO_PROMOTION",
+         "RISK_ASSESSMENT",
          "LOYALTY_DISCOUNT", "SEASONAL_DISCOUNT", "FIRST_ORDER_DISCOUNT"];
 
     public Task<RuleResult> EvaluateAsync(OrderContext ctx, FactBag facts, CancellationToken ct)
@@ -293,7 +324,11 @@ public sealed class FinalPricingRule : IRule<OrderContext>
         decimal cappedRate = Math.Min(rate, ctx.Settings.MaxDiscountRate);
         if (cappedRate < rate) Reasons.Add(facts, $"Tổng giảm giá bị chặn ở mức tối đa {VndMoney.Percent(ctx.Settings.MaxDiscountRate)} của shop.");
 
-        decimal discountAmount = VndMoney.Round(subtotal * cappedRate);
+        decimal rateDiscountAmount = VndMoney.Round(subtotal * cappedRate);
+        decimal autoPromotion = facts.Get<decimal>("autoPromotionAmount");
+        // discountAmount = every non-coupon discount (rate-based + auto
+        // promotions), matching the Studio simulation's semantics.
+        decimal discountAmount = rateDiscountAmount + autoPromotion;
         decimal coupon = facts.Get<decimal>("couponDiscountAmount");
         decimal merchandise = Math.Max(0m, subtotal - discountAmount - coupon);
         decimal shipping = facts.Get<bool>("freeShippingCoupon") ? 0m : VndMoney.Round(facts.Get<decimal>("shippingFee"));
@@ -313,6 +348,7 @@ public sealed class FinalPricingRule : IRule<OrderContext>
             Reasons.Add(facts, $"Đơn giá trị cao: tạm tính {VndMoney.Format(subtotal)} đạt ngưỡng duyệt tay {VndMoney.Format(ctx.Settings.HighValueThreshold)} — cần duyệt tay trước khi xác nhận.");
 
         facts.Set("totalDiscountRate", cappedRate);
+        facts.Set("rateDiscountAmount", rateDiscountAmount);
         facts.Set("discountAmount", discountAmount);
         facts.Set("merchandiseTotal", merchandise);
         facts.Set("shippingFeeFinal", shipping);

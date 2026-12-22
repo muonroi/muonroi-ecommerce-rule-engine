@@ -170,6 +170,14 @@ public sealed class WorkflowSimulationService(
                 request.Customer.Tier = tier;
         }
 
+        // P5-A: the baseline is the real order pricing, including enabled
+        // no-code auto promotions — except the very promotion this wizard
+        // graph represents (its customDiscount node stands in for it, so
+        // counting the published rule too would double the discount).
+        if (graph.Metadata.TryGetValue("source", out string? source) &&
+            source == "promotion-wizard" &&
+            graph.Metadata.TryGetValue("promotionName", out string? promoName))
+            request.ExcludeAutoPromotionName = promoName;
         (PricingResponse baseline, ShopSettings shop) =
             await pricing.EvaluateAsync(request, "studio-simulation", ct, persistAudit: false);
         response.Baseline = baseline;
@@ -185,6 +193,8 @@ public sealed class WorkflowSimulationService(
         decimal firstOrderRate = Fact("FIRST_ORDER_DISCOUNT:result");
         decimal generatedRate = loyaltyRate + seasonalRate + firstOrderRate;
         decimal couponAmount = baseline.CouponDiscountAmount;
+        decimal autoAmount = baseline.AutoPromotionDiscountAmount;
+        var autoLines = baseline.AutoPromotions.ToList();
         string couponStatus = couponGateStatus ?? baseline.CouponStatus;
         string? couponNote = couponGateNote;
         decimal customDiscount = 0m;
@@ -203,7 +213,7 @@ public sealed class WorkflowSimulationService(
         {
             decimal rate = Math.Min(tierRate + extraRate + generatedRate, shop.MaxDiscountRate);
             decimal discount = VndMoney.Round(subtotal * rate);
-            return Math.Max(0m, subtotal - discount - couponAmount - customDiscount);
+            return Math.Max(0m, subtotal - discount - couponAmount - autoAmount - customDiscount);
         }
 
         foreach (WorkflowNode node in ordered)
@@ -424,7 +434,7 @@ public sealed class WorkflowSimulationService(
         // Recompute totals with FINAL_PRICING formulas.
         decimal totalRate = Math.Min(tierRate + extraRate + generatedRate, shop.MaxDiscountRate);
         decimal discountAmount = VndMoney.Round(subtotal * totalRate);
-        decimal merchandise = Math.Max(0m, subtotal - discountAmount - couponAmount - customDiscount);
+        decimal merchandise = Math.Max(0m, subtotal - discountAmount - couponAmount - autoAmount - customDiscount);
         decimal taxAmount = VndMoney.Round(merchandise * taxRate);
         decimal grandTotal = merchandise + shipping + taxAmount;
         bool hardReject = baseline.Decision == "reject";
@@ -456,7 +466,7 @@ public sealed class WorkflowSimulationService(
                 request.Customer.LoyaltyYears, request.IsCampaignPeriod, request.Customer.IsFirstOrder),
             MaxDiscountRate = shop.MaxDiscountRate,
             RateDiscountAmount = discountAmount,
-            ExtraDiscounts = customLines,
+            ExtraDiscounts = [.. autoLines, .. customLines],
             CouponCode = enteredCoupon,
             CouponStatus = couponStatus,
             CouponAmount = couponAmount,
@@ -497,11 +507,13 @@ public sealed class WorkflowSimulationService(
             Decision = decision,
             Subtotal = subtotal,
             TotalDiscountRate = totalRate,
-            DiscountAmount = discountAmount + customDiscount,
-            TotalDiscountAmount = discountAmount + customDiscount + couponAmount,
+            DiscountAmount = discountAmount + customDiscount + autoAmount,
+            TotalDiscountAmount = discountAmount + customDiscount + autoAmount + couponAmount,
             CouponCode = enteredCoupon,
             CouponStatus = couponStatus,
             CouponDiscountAmount = couponAmount,
+            AutoPromotionDiscountAmount = autoAmount,
+            AutoPromotions = autoLines,
             MerchandiseTotal = merchandise,
             ShippingFee = shipping,
             TaxRate = taxRate,
