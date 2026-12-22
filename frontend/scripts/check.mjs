@@ -244,7 +244,7 @@ if (!dataExchangeJs.includes("muonroi:data-imported") ||
   failed = true;
   console.error('IMPORT REFRESH: data table must reload on muonroi:data-imported');
 }
-if (!workflowsJs.includes('loadSavedWorkflows(saved.id)') ||
+if (!workflowsJs.includes('loadSavedWorkflows(saved.id, saved)') ||
     !workflowsJs.includes('refreshUiOptions(true)')) {
   failed = true;
   console.error('PUBLISH REFRESH: saved/sub-workflow dropdowns must refresh after publish');
@@ -262,5 +262,41 @@ for (const needle of ['hướng dẫn lấy khoá và ô dán khoá chỉ hiện
 if (!apiJs.includes("sessionStorage.removeItem('muonroi-api-key')")) {
   failed = true;
   console.error('LOGOUT CLEANUP: setAuthSession(null) must clear muonroi-api-key');
+}
+// Regression (P5-C): nhãn trạng thái nhất quán + presence/URL.
+// - Dropdown "Đã lưu" gộp bản vừa lưu ngay cả khi list máy chủ chưa kịp
+//   gồm nó; badge nháp nói rõ bản đã xuất bản cũ còn đang chạy.
+// - Mở mẫu/quy trình phải notifyPresence để tiêu đề shell đổi theo.
+// - URL shell quay về tab hiện tại TRƯỚC hộp xác nhận rời nháp.
+// - Tổng quan tách đã xuất bản/nháp; Ruleset trống không bảo "xuất bản
+//   quy trình trước" (hai thứ khác nhau).
+const mainJs = readFileSync(join(frontendDir, 'src', 'main.js'), 'utf8');
+const shellJs = readFileSync(join(frontendDir, 'src', 'shell-dashboard.js'), 'utf8');
+const ruleDepthJs = readFileSync(join(frontendDir, 'src', 'rule-depth.js'), 'utf8');
+for (const needle of ['workflowStatusLabel', 'loadSavedWorkflows(saved.id, saved)',
+    'bản v${w.publishedVersion} đã xuất bản đang chạy'])
+  if (!workflowsJs.includes(needle)) {
+    failed = true;
+    console.error(`STATUS LABEL missing ${needle} in workflows.js`);
+  }
+if ((workflowsJs.match(/notifyPresence\(\);/g) || []).length < 3) {
+  failed = true;
+  console.error('PRESENCE: loadTemplate/openSavedWorkflow/saveWorkflow must notifyPresence');
+}
+if (!embed.includes('notifyDirtyConfirmPending')
+    || !mainJs.includes('notifyDirtyConfirmPending();')
+    || mainJs.indexOf('notifyDirtyConfirmPending();')
+       > mainJs.indexOf("title: 'Canvas còn thay đổi chưa lưu'")) {
+  failed = true;
+  console.error('DIRTY URL: shell route must be corrected before the dirty-confirm dialog opens');
+}
+if (!shellJs.includes('workflowsPublished') || !shellJs.includes('đã xuất bản ·')) {
+  failed = true;
+  console.error('DASHBOARD: workflow card must split published/draft counts');
+}
+if (ruleDepthJs.includes('Xuất bản một quy trình trước')
+    || !ruleDepthJs.includes('không tự tạo ruleset tại đây')) {
+  failed = true;
+  console.error('RULESET EMPTY: must not imply publishing a workflow creates a ruleset');
 }
 process.exit(failed ? 1 : 0);

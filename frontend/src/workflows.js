@@ -63,17 +63,51 @@ export async function loadTemplate(key, name) {
   renderSimPanel();
   refreshWorkflow();
   fitToView();
+  // Tiêu đề shell ("Đang sửa …") phải đổi theo mẫu vừa mở ngay, không
+  // giữ tên quy trình cũ (blind vòng 6: mở mẫu Campaign, tiêu đề cũ).
+  notifyPresence();
   return true;
 }
-export async function loadSavedWorkflows(selectId) {
-  try {
-    const list = await client().workflows.list();
-    const keep = selectId ?? $('wfSaved').value;
-    $('wfSaved').innerHTML = '<option value="">— chọn để mở —</option>' +
-      list.map(w => `<option value="${w.id}">${esc(w.name)} · v${w.version} · ${w.status === 'published' ? 'đã xuất bản' : 'nháp'}</option>`).join('');
-    if (keep && list.some(w => String(w.id) === String(keep)))
-      $('wfSaved').value = String(keep);
-  } catch { /* optional */ }
+/* Nhãn trạng thái nhất quán với dữ liệu thật (P5-C): bản mới nhất là
+   nháp nhưng bản cũ đã xuất bản vẫn đang chạy thì nói rõ cả hai, không
+   chỉ ghi "Nháp" (Tổng quan/danh sách từng lệch nhau vì chỗ này). */
+export function workflowStatusLabel(w) {
+  if (!w) return '';
+  if (w.status === 'published') return 'đã xuất bản';
+  if (w.publishedVersion)
+    return `nháp (bản v${w.publishedVersion} đã xuất bản đang chạy)`;
+  return 'nháp';
+}
+export async function loadSavedWorkflows(selectId, justSaved = null) {
+  const keep = selectId ?? $('wfSaved').value;
+  let list = null;
+  try { list = await client().workflows.list(); } catch { /* giữ danh sách cũ */ }
+  if (!Array.isArray(list)) {
+    // Tải danh sách lỗi: vẫn chèn/cập nhật bản vừa lưu vào dropdown để
+    // người dùng thấy ngay, không tưởng lưu không ăn (blind vòng 6).
+    if (justSaved) upsertSavedOption(justSaved);
+    if (keep) $('wfSaved').value = String(keep);
+    return;
+  }
+  // Bản vừa lưu phải có mặt kể cả khi danh sách máy chủ trả về chưa kịp
+  // gồm nó (cache/tenant lệch) — gộp theo tên, bản vừa lưu thắng.
+  if (justSaved && !list.some(w => String(w.id) === String(justSaved.id)))
+    list = [justSaved, ...list.filter(w => w.name !== justSaved.name)];
+  $('wfSaved').innerHTML = '<option value="">— chọn để mở —</option>' +
+    list.map(w => `<option value="${w.id}">${esc(w.name)} · v${w.version} · ${esc(workflowStatusLabel(w))}</option>`).join('');
+  if (keep && list.some(w => String(w.id) === String(keep)))
+    $('wfSaved').value = String(keep);
+}
+function upsertSavedOption(saved) {
+  const select = $('wfSaved');
+  const label = `${saved.name} · v${saved.version} · ${workflowStatusLabel(saved)}`;
+  let option = [...select.options].find(o => String(o.value) === String(saved.id));
+  if (!option) {
+    option = document.createElement('option');
+    option.value = String(saved.id);
+    select.appendChild(option);
+  }
+  option.textContent = label;
 }
 /* Hạn mức quy trình (P4-B): đầy quota (vd 5/5 gói Miễn phí) thì chặn
    NGAY TỪ ĐẦU — không mở wizard tạo khuyến mãi/tạo workflow rồi mới chặn
@@ -134,7 +168,7 @@ export async function saveWorkflow(status) {
     renderPublishInfo(saved, status);
     // Dropdown “đã lưu” + dropdown quy trình con (uiOptions) cập nhật ngay
     // sau lưu/xuất bản, không chờ mở lại tab hay reload trang.
-    await Promise.all([loadSavedWorkflows(saved.id), loadMyWorkflows(),
+    await Promise.all([loadSavedWorkflows(saved.id, saved), loadMyWorkflows(),
       refreshUiOptions(true)]);
   } catch (e) {
     if (e?.status === 409) {
@@ -207,7 +241,11 @@ export async function loadMyWorkflows() {
             ${w.description ? `<br/><span class="muted">${esc(w.description)}</span>` : ''}</td>
           <td>${esc(TRIGGER_LABELS[w.triggerType] || w.triggerType || '—')}
             ${w.nextRunAtUtc ? `<br/><span class="muted">chạy tới ${esc(fmtDateTime(w.nextRunAtUtc))} (giờ Việt Nam)</span>` : ''}</td>
-          <td>${w.status === 'published' ? '<span class="run-badge ok">Đã xuất bản</span>' : '<span class="run-badge skipped">Nháp</span>'}</td>
+          <td>${w.status === 'published'
+            ? '<span class="run-badge ok">Đã xuất bản</span>'
+            : w.publishedVersion
+              ? `<span class="run-badge skipped">Nháp</span><br/><span class="muted">bản v${w.publishedVersion} đã xuất bản đang chạy</span>`
+              : '<span class="run-badge skipped">Nháp</span>'}</td>
           <td>v${w.version}</td>
           <td>${esc(fmtDateTime(w.updatedAt || w.createdAt))}</td>
           <td style="white-space:nowrap">
@@ -274,5 +312,6 @@ export async function openSavedWorkflow(id) {
   renderPublishInfo(saved, saved.status);
   switchTab('workflow');
   fitToView();
-  toast(`Đã mở “${saved.name}” phiên bản ${saved.version} (${saved.status === 'published' ? 'đã xuất bản' : 'nháp'}).`);
+  notifyPresence();
+  toast(`Đã mở “${saved.name}” phiên bản ${saved.version} (${workflowStatusLabel(saved)}).`);
 }

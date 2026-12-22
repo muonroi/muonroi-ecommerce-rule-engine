@@ -715,6 +715,23 @@ public sealed partial class AdminApiController(
         // It must never fall back to the server license tier (Enterprise),
         // which contradicted the Free billing plan; the license tier is
         // reported separately below with its own label.
+        // Workflow status counts by LATEST version per (tenant, name) —
+        // the same rule the "Quy trình của tôi" list badges use. Counting
+        // distinct names across all versions (and across tenants for the
+        // host) made Tổng quan disagree with the list (blind round 6:
+        // "4 đã xuất bản" while every row read Nháp). A draft whose older
+        // published version still runs is counted separately.
+        var workflowRows = await db.Workflows.AsNoTracking()
+            .Where(w => allTenants || w.TenantId == tenant)
+            .Select(w => new { w.TenantId, w.Name, w.Version, w.Status })
+            .ToListAsync(ct);
+        var latestWorkflows = workflowRows
+            .GroupBy(w => (w.TenantId, w.Name))
+            .Select(g => new
+            {
+                Latest = g.OrderByDescending(w => w.Version).First(),
+                HasPublished = g.Any(w => w.Status == "published")
+            }).ToList();
         string edition = BillingService.PlanFor(shop?.Edition).Key;
         bool isTrial = BillingService.IsTrial(
             shop?.SubscriptionStatus, shop?.IsDemoSession ?? false);
@@ -739,9 +756,13 @@ public sealed partial class AdminApiController(
             permissions = user.PermissionsList,
             counts = new
             {
-                workflows = await db.Workflows
-                    .Where(w => allTenants || w.TenantId == tenant)
-                    .Select(w => w.Name).Distinct().CountAsync(ct),
+                workflows = latestWorkflows.Count,
+                workflowsPublished = latestWorkflows.Count(
+                    w => w.Latest.Status == "published"),
+                workflowsDraft = latestWorkflows.Count(
+                    w => w.Latest.Status != "published"),
+                workflowsDraftWithPublishedVersion = latestWorkflows.Count(
+                    w => w.Latest.Status != "published" && w.HasPublished),
                 pdfTemplates = await db.PdfTemplates
                     .Where(t => allTenants || t.TenantId == tenant)
                     .Select(t => t.Name).Distinct().CountAsync(ct),

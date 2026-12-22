@@ -28,6 +28,8 @@ public sealed class AgentController(
     WorkflowRunService runService,
     DynamicWorkflowEngine engine,
     HttpNodeExecutor httpExecutor,
+    BillingService billing,
+    AuditService audit,
     Muonroi.Logging.Abstractions.IMLog<AgentController> log) : ControllerBase
 {
     private static readonly ConcurrentDictionary<string, List<DateTime>> RateWindow = new();
@@ -275,6 +277,29 @@ public sealed class AgentController(
                 error = "Graph chưa hợp lệ — sửa các lỗi rồi gửi lại.",
                 validation = ReportDto(report)
             });
+        // Same quota gate as Studio/wizard saves (P5-C): a new workflow
+        // name from the Agent API counts against the plan, and a block is
+        // audited with the workflow name — agent creates used to bypass
+        // both quota and the Nhật ký trail entirely.
+        using IDisposable quotaLock = await QuotaGate.AcquireAsync(ct);
+        bool isNewName = !await db.Workflows.AnyAsync(
+            w => w.TenantId == input.TenantId && w.Name == input.Name.Trim(), ct);
+        if (isNewName)
+        {
+            BillingService.QuotaCheck quota =
+                await billing.CheckAsync(input.TenantId, "workflow", ct);
+            if (!quota.Allowed)
+            {
+                await audit.RecordAsync(input.TenantId, "",
+                    "quota.blocked",
+                    (quota.ErrorVi ?? "Vượt hạn mức quy trình.") +
+                    $" (agent “{AgentName}” chưa tạo được quy trình " +
+                    $"“{input.Name.Trim()}”)",
+                    targetType: "Workflow", ct: ct);
+                return StatusCode(StatusCodes.Status403Forbidden,
+                    new { error = quota.ErrorVi });
+            }
+        }
         if (input.ExpectedVersion is { } expected)
         {
             int current = await saveService.CurrentVersionAsync(input.TenantId, input.Name, ct);
@@ -292,6 +317,14 @@ public sealed class AgentController(
             input.TenantId, input.Name, input.Description,
             input.Publish ? "published" : "draft", input.Graph,
             createdBy: "agent", agentName: AgentName, ct);
+        await audit.RecordAsync(input.TenantId, "",
+            input.Publish ? "workflow.publish" : "workflow.save_draft",
+            input.Publish
+                ? $"Agent “{AgentName}” xuất bản quy trình “{def.Name}” " +
+                  $"(phiên bản {def.Version})."
+                : $"Agent “{AgentName}” lưu nháp quy trình “{def.Name}” " +
+                  $"(phiên bản {def.Version}) để chủ shop duyệt.",
+            targetType: "Workflow", targetId: def.Id.ToString(), ct: ct);
         log.Audit(input.Publish ? "agent.workflow.publish" : "agent.workflow.create",
             "Workflow", def.Id.ToString(), isSuccess: true,
             previousStatus: null, newStatus: def.Status,
@@ -323,7 +356,12 @@ public sealed class AgentController(
         if (Guard() is { } error) return error;
         var all = await db.Workflows.AsNoTracking()
             .Where(w => w.TenantId == tenantId).OrderByDescending(w => w.Version).ToListAsync(ct);
-        return Ok(all.GroupBy(w => w.Name).Select(g => g.First()).Select(w => StudioController.WorkflowDto(w)));
+        var publishedByName = all.Where(w => w.Status == "published")
+            .GroupBy(w => w.Name)
+            .ToDictionary(g => g.Key, g => (int?)g.Max(w => w.Version));
+        return Ok(all.GroupBy(w => w.Name).Select(g => g.First())
+            .Select(w => StudioController.WorkflowDto(w, publishedVersion:
+                publishedByName.GetValueOrDefault(w.Name))));
     }
 
     [HttpGet("workflows/{id:int}")]

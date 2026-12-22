@@ -76,8 +76,11 @@ function render() {
       ? `<table class="data-table"><thead><tr>
            <th>Phiên bản</th><th>Trạng thái</th><th>Người gửi</th><th>Chạy thử một phần</th><th></th>
          </tr></thead><tbody>${versionRows || '<tr><td colspan="5">Chưa có phiên bản.</td></tr>'}</tbody></table>`
-      : '<p class="muted">Chưa có bộ quy tắc đã xuất bản nào cho shop này. ' +
-        'Xuất bản một quy trình trước, rồi bấm Tải lại.</p>'}
+      : '<p class="muted">Chưa có bộ quy tắc động (ruleset) nào cho shop này. ' +
+        'Lưu ý: xuất bản quy trình ở mục Quy trình không tự tạo ruleset tại đây — ' +
+        'quy trình đã xuất bản vẫn chạy bình thường; ruleset chỉ xuất hiện khi quản trị ' +
+        'xuất bản bộ quy tắc qua kiểm soát phát hành/API. Danh sách trống ở đây không ' +
+        'có nghĩa shop chưa có quy trình đã xuất bản.</p>'}
     <div id="rdResult"></div>`;
   $('rdRefresh')?.addEventListener('click', () => loadRuleDepth());
   $('rdRuleset')?.addEventListener('change', e => { selected = e.target.value; loadVersions(); });

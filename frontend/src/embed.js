@@ -67,18 +67,34 @@ export function notifyFocusChanged(focus) {
 }
 
 /**
- * Presence phải đúng workflow ĐANG sửa: luôn gửi kèm id + tên hiện tại và
- * tab hiện tại; workflow chưa lưu/mẫu (id null) hoặc rời tab Quy trình thì
- * shell xoá presence thay vì giữ tên workflow cũ.
+ * Presence phải đúng workflow ĐANG sửa: luôn gửi kèm id (null khi là mẫu
+ * chưa lưu) + tên trên canvas hiện tại và tab hiện tại; mở mẫu/quy trình
+ * khác phải gọi notifyPresence ngay để shell đổi tiêu đề, không giữ tên cũ.
  */
 export function notifyPresence() {
   const saved = S.lastSavedWorkflow;
+  // Tên đang sửa trên canvas là nguồn thật cho tiêu đề shell: mẫu chưa
+  // lưu (id null) vẫn gửi tên mẫu, quy trình đã lưu mà đang gõ tên mới
+  // thì gửi tên đang gõ — không giữ tên quy trình cũ (P5-C).
+  const canvasName = $('wfName')?.value?.trim();
   postToShell({
     type: 'muonroi:presence',
     tab: currentTab,
     workflowId: saved?.id ?? null,
-    workflowName: saved ? (saved.name || $('wfName')?.value || '') : null
+    workflowName: canvasName || saved?.name || null
   });
+}
+
+/**
+ * Hộp xác nhận rời canvas nháp sắp mở: báo shell quay URL/sidebar về tab
+ * hiện tại NGAY, trước khi người dùng quyết định — URL không được đổi
+ * sang trang đích trong lúc còn đang hỏi (blind vòng 6). Người dùng
+ * đồng ý thì switchTab/ack đưa shell sang tab đích như thường; huỷ thì
+ * shell đã ở đúng tab thật sẵn. Shell không echo muonroi-nav cho lệnh
+ * sửa route này (đã đặt currentTab trước khi navigate).
+ */
+export function notifyDirtyConfirmPending() {
+  postToShell({type: 'muonroi:tab-changed', tab: currentTab});
 }
 
 /** Gọi từ switchTab sau khi tab đã đổi thật. */

@@ -22,6 +22,7 @@ public sealed class RuleDepthController(
     RuleDepthService depth,
     CepAbuseService cep,
     AuthzShadowService authz,
+    AuditService audit,
     IConfiguration configuration) : ControllerBase
 {
     public sealed record PublishRequest(
@@ -119,6 +120,13 @@ public sealed class RuleDepthController(
                     request.RulesetJson ?? throw new InvalidOperationException(
                         "Hãy gửi graph (quy trình Studio) hoặc rulesetJson (flow-graph)."),
                     actor, request.RequireApproval, compiled: null, ct);
+            // Ruleset publish is a publish like any other: Nhật ký must
+            // show it (searchable by ruleset/workflow name), P5-C.
+            await audit.RecordAsync(tenant!, actor.Contains('@') ? actor : "",
+                "ruleset.publish",
+                $"Xuất bản bộ quy tắc (ruleset) “{name}”" +
+                (request.RequireApproval ? " (chờ duyệt)." : "."),
+                targetType: "Ruleset", targetId: name, ct: ct);
             return result;
         });
     }

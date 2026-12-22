@@ -3,7 +3,7 @@
 import { S } from './state.js';
 import { api, initApiKeyField, loadUiActivation } from './api.js';
 import { closeAuthModal, initAuth } from './auth.js';
-import { TAB_KEYS, embedInitialTab, initEmbed, isEmbed, notifyFocusChanged, onTabChanged } from './embed.js';
+import { TAB_KEYS, embedInitialTab, initEmbed, isEmbed, notifyDirtyConfirmPending, notifyFocusChanged, notifyPresence, onTabChanged } from './embed.js';
 import { fitToView, initWorkflowEditor, refreshUiOptions, refreshWorkflow, renderWizard } from './workflow-editor.js';
 import { loadData, loadSchemas, renderDataForm, saveDataRecord } from './data.js';
 import { cart, loadUiContract, mergeMaskedSecrets, snapshot } from './workflow-utils.js';
@@ -34,6 +34,9 @@ export async function switchTab(name, opts = {}) {
       document.body.dataset.activeTab === 'workflow' &&
       S.canvasDirty && !tabSwitchConfirming) {
     tabSwitchConfirming = true;
+    // URL/sidebar shell quay về tab hiện tại trước khi hộp xác nhận mở,
+    // không đổi sang trang đích rồi mới hỏi (P5-C).
+    notifyDirtyConfirmPending();
     try {
       const ok = await confirmDialog({
         title: 'Canvas còn thay đổi chưa lưu',
@@ -232,7 +235,7 @@ export async function init() {
     refreshWorkflow(); toast('Đã hoàn tác.');
   });
   $('wfReset').addEventListener('click', () => loadTemplate(S.templateType));
-  $('wfName').addEventListener('input', () => { S.canvasDirty = true; });
+  $('wfName').addEventListener('input', () => { S.canvasDirty = true; notifyPresence(); });
   // Tải lại/đóng trang khi canvas còn nháp chưa lưu: trình duyệt hỏi lại.
   window.addEventListener('beforeunload', e => {
     if (!S.canvasDirty) return;
@@ -343,6 +346,11 @@ export async function init() {
   // SaaS shell (sidebar/topbar/user menu from @muonroi/ui-engine-components)
   // wraps the Studio; dashboard/admin load real /api/admin/* data.
   initShell(switchTab);
+  // Đăng nhập/đăng xuất đổi shop: dropdown "Đã lưu" + "Quy trình của tôi"
+  // phải tải lại theo shop mới, không giữ danh sách shop cũ (P5-C).
+  window.addEventListener('muonroi-auth', () => {
+    loadSavedWorkflows(); loadMyWorkflows();
+  });
   initCredentials();
   // Đăng nhập (không tự mở hộp) + huy hiệu bản quyền. Lỗi ở từng phần
   // không được làm kẹt trạng thái "Đang kiểm tra…" của phần còn lại.
