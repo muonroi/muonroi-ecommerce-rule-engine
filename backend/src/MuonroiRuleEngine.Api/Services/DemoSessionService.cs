@@ -207,6 +207,7 @@ public sealed class DemoSessionService(
         // deleted guest shop left API keys / delivery history behind.
         await db.TenantApiKeys.Where(k => k.TenantId == tenantId).ExecuteDeleteAsync(ct);
         await db.NotifyDeliveries.Where(d => d.TenantId == tenantId).ExecuteDeleteAsync(ct);
+        await db.GoldenBaselines.Where(g => g.TenantId == tenantId).ExecuteDeleteAsync(ct);
         await db.RuleSetControls.Where(r => r.TenantId == tenantId).ExecuteDeleteAsync(ct);
         await db.AuditLogs.Where(a => a.TenantId == tenantId).ExecuteDeleteAsync(ct);
         await db.Users.Where(u => u.TenantId == tenantId && !u.IsHostAdmin)

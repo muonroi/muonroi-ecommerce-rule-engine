@@ -34,6 +34,7 @@ using Muonroi.Caching.Redis.Redis;
 using Muonroi.Core.Abstractions.Configuration;
 using Muonroi.RuleEngine.Abstractions;
 using Muonroi.RuleEngine.Abstractions.Rules;
+using Muonroi.RuleEngine.Abstractions.Execution;
 using Muonroi.RuleEngine.DecisionTable.Stores;
 using Muonroi.RuleEngine.Runtime.Rules;
 using Muonroi.Templating.Scriban;
@@ -252,7 +253,13 @@ builder.Services.AddDbContext<AppDbContext>(o =>
 
 // Muonroi Rule Engine: orchestrator + compiled rules + source-generated rules + audit hook,
 // discovered by assembly scan (Scrutor). Rules are scoped => ctor injection works.
-builder.Services.AddRuleEngine<OrderContext>();
+// Core execution limits, explicit: RuleExecutionLimits.Default bounds every
+// orchestrator run (60s timeout, 100k rule steps, 10k facts) unless a call
+// overrides via RuleExecutionRequest. AddRuleEngine also registers the
+// core IRuleIdempotencyStore (in-memory singleton) used to dedupe wizard
+// publish / order-apply retries.
+builder.Services.AddRuleEngine<OrderContext>(
+    o => o.ExecutionLimits = RuleExecutionLimits.Default);
 builder.Services.AddRulesFromAssemblies(typeof(Program).Assembly);
 // (Adapters are picked up by the assembly scan above.)
 // Source-generated rule classes carry a broken Dependencies metadata (IMLog) that makes
@@ -269,7 +276,10 @@ builder.Services.AddScoped<TraceCollector>();
 // Muonroi Decision Table: FEEL executor + validator + detectors.
 // No Postgres/SqlServer connection string => in-memory store registration;
 // this app persists tables itself in SQLite and feeds the executor (see PLAN.md).
-builder.Services.AddDecisionTableEngine();
+// Same core limits for decision-table execution (cell steps / input facts /
+// expression length); Collect sum/min/max/count aggregation is core code.
+builder.Services.AddDecisionTableEngine(
+    o => o.ExecutionLimits = RuleExecutionLimits.Default);
 // Unify decision-table storage: DB-backed IDecisionTableStore (cached via
 // IMCacheService) replaces the package in-memory store, so Studio nodes, the
 // Runtime decision-table adapter and licensed DecisionTable.Web controllers
@@ -279,12 +289,9 @@ foreach (ServiceDescriptor d in builder.Services
              .Where(d => d.ServiceType == typeof(IDecisionTableStore)).ToList())
     builder.Services.Remove(d);
 builder.Services.AddScoped<IDecisionTableStore, DbDecisionTableStore>();
-// Decorating executor: Collect*/OutputOrder aggregation workaround applies to
-// Runtime adapter + DecisionTable.Web too, not only Studio call sites.
-foreach (ServiceDescriptor d in builder.Services
-             .Where(d => d.ServiceType == typeof(IDecisionTableExecutor)).ToList())
-    builder.Services.Remove(d);
-builder.Services.AddSingleton<IDecisionTableExecutor, HitPolicyDecisionTableExecutor>();
+// No decorating executor anymore: the new core DecisionTableExecutor
+// implements every hit policy (incl. Collect aggregation) itself, so the
+// Runtime adapter, DecisionTable.Web and Studio all use it directly.
 
 // Muonroi PDF engine: HTML -> PDF pipeline, governance policy from PdfConfigs section.
 builder.Services.AddPdf(builder.Configuration);
@@ -295,6 +302,7 @@ builder.Services.AddScoped<PdfDocumentService>();
 builder.Services.AddScoped<OrderDocumentService>();
 builder.Services.AddScoped<WorkflowSimulationService>();
 builder.Services.AddScoped<PromotionWizardService>();
+builder.Services.AddScoped<GoldenOrderService>();
 builder.Services.AddScoped<DynamicWorkflowEngine>();
 builder.Services.AddScoped<StudioPdfRenderer>();
 // Phase 3 automation: HTTP node (SSRF-guarded, redirects re-validated per hop),

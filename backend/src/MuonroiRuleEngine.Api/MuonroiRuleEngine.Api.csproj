@@ -25,6 +25,10 @@
          3.1.0 release is published, then bump them all together. -->
     <PackageReference Include="Muonroi.RuleEngine.Core" Version="3.1.0-dev" />
     <PackageReference Include="Muonroi.RuleEngine.DecisionTable" Version="3.1.0-dev" />
+    <!-- GoldenSet capture/replay for the sample-order regression baseline
+         (Services/GoldenOrderService.cs); the Testing package is the
+         shipped home of GoldenSet/GoldenSetRunner in the new core. -->
+    <PackageReference Include="Muonroi.RuleEngine.Testing" Version="3.1.0-dev" />
     <PackageReference Include="Muonroi.Pdf" Version="3.1.0-dev" />
     <!-- OSS license governance (verifier). Commercial .Web packages are only
          registered at startup when a valid license + MUONROI_ENABLE_LICENSED_WEB=true. -->

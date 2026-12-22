@@ -1,6 +1,11 @@
+using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
 using Microsoft.EntityFrameworkCore;
+using Muonroi.RuleEngine.Abstractions.Execution;
+using Muonroi.RuleEngine.DecisionTable;
+using Muonroi.RuleEngine.DecisionTable.Models;
+using DecisionTableModel = Muonroi.RuleEngine.DecisionTable.Models.DecisionTable;
 using MuonroiRuleEngine.Api.Data;
 using MuonroiRuleEngine.Api.Domain;
 
@@ -47,6 +52,10 @@ public static class AutoPromotionService
             Evaluations.Where(e => e.Applied).ToList();
         public IReadOnlyList<ExtraDiscountLine> Lines =>
             Evaluations.Select(e => e.ToLine()).ToList();
+        /// <summary>Row ids the core CollectSum table matched (one per
+        /// applied promotion); empty when the total came from the plain
+        /// in-memory evaluation (unit tests / no executor supplied).</summary>
+        public IReadOnlyList<string> CollectMatchedRowIds { get; init; } = [];
     }
 
     /// <summary>Stable internal key for a wizard promotion name.</summary>
@@ -92,6 +101,109 @@ public static class AutoPromotionService
         }
         return new Result(evaluations,
             evaluations.Where(e => e.Applied).Sum(e => e.Amount));
+    }
+
+    /// <summary>
+    /// Same evaluation as <see cref="Evaluate"/>, but the stacked total is
+    /// produced by the core decision-table engine: every applied promotion
+    /// becomes one row of a CollectSum table (input cells = its minimum
+    /// subtotal + required tier, output cell = its discount amount for this
+    /// order) and the core aggregates the matched rows. The demo no longer
+    /// hand-sums stacked discounts; per-promotion Vietnamese notes/amounts
+    /// still come from <see cref="EvaluateOne"/> so the breakdown explains
+    /// each khoản giảm, and the CollectSum total is cross-checked against
+    /// them — a mismatch is an engine bug and throws instead of silently
+    /// charging a different total than the breakdown shows.
+    /// </summary>
+    public static async Task<Result> EvaluateCollectAsync(
+        IDecisionTableExecutor executor,
+        IReadOnlyList<PromotionRule> promotions, decimal subtotal,
+        string? tier, string? excludeName = null, CancellationToken ct = default)
+    {
+        Result evaluated = Evaluate(promotions, subtotal, tier, excludeName);
+        if (evaluated.Applied.Count == 0)
+            return evaluated;
+
+        DecisionTableModel table = BuildCollectTable(evaluated.Applied);
+        var facts = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["subtotal"] = subtotal,
+            ["tier"] = (tier ?? "").Trim().ToLowerInvariant()
+        };
+        DecisionTableExecutionResult exec =
+            await executor.ExecuteAsync(table, facts, ct);
+        decimal total = exec.Matched && exec.Outputs.Count > 0 &&
+                        exec.Outputs[0].Outputs.TryGetValue("discountAmount", out object? raw) &&
+                        raw is not null
+            ? Convert.ToDecimal(raw, CultureInfo.InvariantCulture)
+            : 0m;
+        if (total != evaluated.TotalAmount ||
+            exec.MatchedRowIds.Count != evaluated.Applied.Count)
+            throw new InvalidOperationException(
+                "Bảng quyết định cộng dồn khuyến mãi (CollectSum) cho tổng " +
+                $"{VndMoney.Format(total)} với {exec.MatchedRowIds.Count} dòng khớp, " +
+                $"khác tổng từng khoản {VndMoney.Format(evaluated.TotalAmount)} " +
+                $"({evaluated.Applied.Count} khuyến mãi). Không áp đơn để tránh " +
+                "tính tiền khác bảng chi tiết.");
+        return evaluated with
+        {
+            TotalAmount = total,
+            CollectMatchedRowIds = exec.MatchedRowIds
+        };
+    }
+
+    /// <summary>The CollectSum table behind <see cref="EvaluateCollectAsync"/>:
+    /// one row per applied promotion, so the core — not demo code — cộng
+    /// dồn nhiều khoản giảm. Row id = promotion rule id.</summary>
+    public static DecisionTableModel BuildCollectTable(IReadOnlyList<Evaluation> applied)
+    {
+        var subtotalCol = new DecisionTableColumn
+            { Id = "in-subtotal", Name = "subtotal", DataType = "number" };
+        var tierCol = new DecisionTableColumn
+            { Id = "in-tier", Name = "tier", DataType = "string" };
+        var amountCol = new DecisionTableColumn
+            { Id = "out-discount", Name = "discountAmount", DataType = "number" };
+        return new DecisionTableModel
+        {
+            Id = "auto-promotion-collect",
+            Name = "Khuyến mãi tự động cộng dồn (CollectSum)",
+            Description = "Mỗi khuyến mãi không mã đang bật là một dòng; " +
+                          "engine cộng dồn mọi dòng khớp.",
+            HitPolicy = HitPolicy.CollectSum,
+            InputColumns = [subtotalCol, tierCol],
+            OutputColumns = [amountCol],
+            Rows = [.. applied.Select((e, i) => new DecisionTableRow
+            {
+                Id = $"auto-promo-{e.Rule.Id}",
+                Order = i + 1,
+                InputCells =
+                [
+                    new DecisionTableCell
+                    {
+                        ColumnId = subtotalCol.Id,
+                        Expression = e.Rule.MinSubtotal > 0
+                            ? ">= " + e.Rule.MinSubtotal.ToString(
+                                CultureInfo.InvariantCulture)
+                            : "-"
+                    },
+                    new DecisionTableCell
+                    {
+                        ColumnId = tierCol.Id,
+                        Expression = e.Rule.RequiredTier is { Length: > 0 } required
+                            ? "\"" + required.Trim().ToLowerInvariant() + "\""
+                            : "-"
+                    }
+                ],
+                OutputCells =
+                [
+                    new DecisionTableCell
+                    {
+                        ColumnId = amountCol.Id,
+                        Expression = e.Amount.ToString(CultureInfo.InvariantCulture)
+                    }
+                ]
+            })]
+        };
     }
 
     private static Evaluation EvaluateOne(
@@ -160,7 +272,8 @@ public static class AutoPromotionService
     public static async Task<decimal> ApplyToOrderRecordAsync(
         AppDbContext db, string tenantId, Dictionary<string, object?> record,
         IReadOnlyDictionary<string, object?>? previous, CancellationToken ct,
-        IReadOnlyList<PromotionRule>? promotions = null)
+        IReadOnlyList<PromotionRule>? promotions = null,
+        IDecisionTableExecutor? executor = null)
     {
         decimal entered = Number(record, "total") ?? 0m;
         decimal baseTotal = entered;
@@ -177,7 +290,12 @@ public static class AutoPromotionService
         promotions ??= await LatestAsync(db, tenantId, ct);
         string? tier = promotions.Any(p => p.RequiredTier is { Length: > 0 })
             ? await CustomerTierAsync(db, tenantId, record, ct) : null;
-        Result result = Evaluate(promotions, baseTotal, tier);
+        // Stacked total via the core CollectSum table (limits: core
+        // defaults — the DI executor is configured in Program.cs; the
+        // fallback executor here carries the same defaults explicitly).
+        Result result = await EvaluateCollectAsync(
+            executor ?? new DecisionTableExecutor(limits: RuleExecutionLimits.Default),
+            promotions, baseTotal, tier, ct: ct);
 
         record["originalTotal"] = baseTotal;
         record["promotionDiscount"] = result.TotalAmount;

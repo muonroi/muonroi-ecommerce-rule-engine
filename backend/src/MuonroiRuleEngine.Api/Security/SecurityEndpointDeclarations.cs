@@ -200,6 +200,11 @@ public sealed class SecurityEndpointDeclarations : IApplicationModelConvention
         // trình (TenantScope chặn tenant riêng tư); bật/tắt như sửa quy trình.
         ["GET api/studio/promotion-wizard/auto-promotions"] = null,
         ["POST api/studio/promotion-wizard/auto-promotions/{id:int}/toggle"] = Permissions.WorkflowsManage,
+        // Golden-set bộ đơn mẫu: read/run are preview-like (no mutation,
+        // tenant-scoped); capturing a baseline mutates shop state.
+        ["GET api/studio/golden-orders"] = null,
+        ["POST api/studio/golden-orders/capture"] = Permissions.WorkflowsManage,
+        ["POST api/studio/golden-orders/run"] = null,
         ["POST api/studio/workflows/{id:int}/duplicate"] = Permissions.WorkflowsManage,
         ["PUT api/studio/workflows/{id:int}/rename"] = Permissions.WorkflowsManage,
         ["DELETE api/studio/workflows/{id:int}"] = Permissions.WorkflowsManage,

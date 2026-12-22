@@ -3,6 +3,8 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using MuonroiRuleEngine.Api.Data;
 using MuonroiRuleEngine.Api.Domain;
+using Muonroi.RuleEngine.Abstractions.Execution;
+using Muonroi.RuleEngine.DecisionTable;
 using MuonroiRuleEngine.Api.Services;
 
 namespace MuonroiRuleEngine.Api.Controllers;
@@ -25,7 +27,9 @@ public sealed class DynamicController(AppDbContext db, DynamicWorkflowEngine eng
     WorkflowRunService runService, TenantScope tenantScope,
     Muonroi.Logging.Abstractions.IMLog<DynamicController> log,
     AuditService? audit = null, UserAuthService? userAuth = null,
-    DataTriggerService? dataTrigger = null) : ControllerBase
+    DataTriggerService? dataTrigger = null,
+    IRuleIdempotencyStore? idempotency = null,
+    IDecisionTableExecutor? tableExecutor = null) : ControllerBase
 {
     [HttpGet("schemas")]
     public IActionResult Schemas() => Ok(DynamicSchemas.All.Select(e => new
@@ -58,21 +62,50 @@ public sealed class DynamicController(AppDbContext db, DynamicWorkflowEngine eng
         TenantScope.Result scope = await tenantScope.ResolveAsync(db, HttpContext, tenantId, ct);
         if (!scope.Ok) return scope.Error!;
         tenantId = scope.TenantId!;
+
+        // Chống chạy trùng khi áp đơn: a retried create (double-click,
+        // network retry) with the same Idempotency-Key replays the first
+        // result — no second order, no second promotion application, no
+        // second data-trigger run (core IRuleIdempotencyStore).
+        string? idempotencyKey;
+        try { idempotencyKey = IdempotentResponses.KeyFrom(HttpContext); }
+        catch (ArgumentException ex) { return BadRequest(new { error = ex.Message }); }
+        if (idempotencyKey is null || idempotency is null)
+        {
+            (int status, object payload, string? location) =
+                await CreateCoreAsync(entity, input, tenantId, ct);
+            return IdempotentResponses.ToResult(this,
+                IdempotentResponses.From(status, payload, location),
+                replayed: false);
+        }
+        (IdempotentResponses.Stored stored, bool replayed) =
+            await IdempotentResponses.ExecuteOnceAsync(
+                idempotency,
+                $"dynamic-create:{tenantId}:{entity.ToLowerInvariant()}:{idempotencyKey}",
+                token => CreateCoreAsync(entity, input, tenantId, token), ct);
+        return IdempotentResponses.ToResult(this, stored, replayed);
+    }
+
+    private async Task<(int Status, object Payload, string? Location)> CreateCoreAsync(
+        string entity, Dictionary<string, JsonElement> input,
+        string tenantId, CancellationToken ct)
+    {
         // Demo-session storage cap (plan quota covers workflows/users/runs).
         Shop? shop = await db.Shops.AsNoTracking()
             .FirstOrDefaultAsync(x => x.TenantId == tenantId, ct);
         if (shop is { IsDemoSession: true } &&
             await db.DynamicRecords.CountAsync(r => r.TenantId == tenantId, ct)
                 >= DemoSessionService.MaxDynamicRecords)
-            return StatusCode(StatusCodes.Status403Forbidden, new
+            return (StatusCodes.Status403Forbidden, new
             {
                 error = $"Phiên dùng thử đã đạt giới hạn {DemoSessionService.MaxDynamicRecords} " +
                         "bản ghi dữ liệu. Hãy xoá bớt bản ghi cũ, hoặc đăng ký tài khoản thật để lưu lâu dài."
-            });
+            }, null);
         var record = DynamicWorkflowEngine.NormalizeRecord(input);
         var (rejected, trace, actions, finalRecord) =
             await RunBeforeAsync(tenantId, entity, "Create", record, ct);
-        if (rejected is not null) return rejected;
+        if (rejected is not null)
+            return (StatusCodes.Status400BadRequest, rejected, null);
 
         var entityRecord = new DynamicRecord
         {
@@ -103,13 +136,12 @@ public sealed class DynamicController(AppDbContext db, DynamicWorkflowEngine eng
             trace.AddRange(outcome.Trace);
             actions.AddRange(outcome.Actions);
         }
-        return Created($"/api/dynamic/{entity}/{entityRecord.Id}",
-            new
-            {
-                record = RecordDto(entityRecord), trace, actions,
-                workflowsTriggered = outcome.Ran,
-                workflowsBlockedByQuota = outcome.BlockedByQuota
-            });
+        return (StatusCodes.Status201Created, new
+        {
+            record = RecordDto(entityRecord), trace, actions,
+            workflowsTriggered = outcome.Ran,
+            workflowsBlockedByQuota = outcome.BlockedByQuota
+        }, $"/api/dynamic/{entity}/{entityRecord.Id}");
     }
 
     [HttpPut("{entity}/{id:int}")]
@@ -129,7 +161,7 @@ public sealed class DynamicController(AppDbContext db, DynamicWorkflowEngine eng
         var record = DynamicWorkflowEngine.NormalizeRecord(input);
         var (rejected, trace, actions, finalRecord) =
             await RunBeforeAsync(tenantId, entity, "Update", record, ct);
-        if (rejected is not null) return rejected;
+        if (rejected is not null) return BadRequest(rejected);
 
         existing.DataJson = JsonSerializer.Serialize(finalRecord, SeedData.JsonOptions);
         existing.UpdatedAt = DateTime.UtcNow;
@@ -159,7 +191,7 @@ public sealed class DynamicController(AppDbContext db, DynamicWorkflowEngine eng
         var record = DynamicWorkflowEngine.ParseRecordJson(existing.DataJson);
         var (rejected, trace, actions, _) =
             await RunBeforeAsync(tenantId, entity, "Delete", record, ct);
-        if (rejected is not null) return rejected;
+        if (rejected is not null) return BadRequest(rejected);
 
         db.DynamicRecords.Remove(existing);
         await db.SaveChangesAsync(ct);
@@ -168,7 +200,7 @@ public sealed class DynamicController(AppDbContext db, DynamicWorkflowEngine eng
         return Ok(new { deleted = true, id, trace, actions });
     }
 
-    private async Task<(IActionResult? Rejected, List<WorkflowStepTrace> Trace,
+    private async Task<(object? Rejected, List<WorkflowStepTrace> Trace,
         List<string> Actions, Dictionary<string, object?> Record)> RunBeforeAsync(
         string tenantId, string entity, string operation,
         Dictionary<string, object?> record, CancellationToken ct)
@@ -193,13 +225,13 @@ public sealed class DynamicController(AppDbContext db, DynamicWorkflowEngine eng
             {
                 log.Warn("CRUD rule rejected {Operation} on {Entity} by workflow {WorkflowName}: {RejectMessage}",
                     operation, entity, def.Name, run.RejectMessage);
-                return (BadRequest(new
+                return (new
                 {
                     error = run.RejectMessage,
                     workflow = def.Name,
                     trace,
                     actions
-                }), trace, actions, record);
+                }, trace, actions, record);
             }
         }
         return (null, trace, actions, record);
@@ -239,7 +271,7 @@ public sealed class DynamicController(AppDbContext db, DynamicWorkflowEngine eng
         if (!string.Equals(entity, "orders", StringComparison.OrdinalIgnoreCase))
             return;
         decimal discount = await AutoPromotionService.ApplyToOrderRecordAsync(
-            db, tenantId, record, previous, ct);
+            db, tenantId, record, previous, ct, executor: tableExecutor);
         if (audit is null || discount <= 0) return;
         UserAuthService.SessionUser? actor = userAuth?.Resolve(HttpContext);
         string code = record.TryGetValue("code", out object? c) &&

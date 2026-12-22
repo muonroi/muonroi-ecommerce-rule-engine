@@ -34,7 +34,10 @@ public sealed class PricingService(
         // Traced path (core DecisionTrace): same run, plus the explanation
         // tree — every rule applied/not-applied/skipped/failed with reason
         // and before/after fact changes, decision tables nested under their
-        // rule. Plain ExecuteWithResultAsync collects no trace.
+        // rule. Plain ExecuteWithResultAsync collects no trace. Resource
+        // limits still apply on the traced path: the core resolves
+        // RuleExecutionLimits.Default (configured in Program.cs) when the
+        // call passes no explicit RuleExecutionRequest.
         OrchestratorResult result = await orchestrator.ExecuteWithTraceAsync(
             context, ExecutionMode.BestEffort, cancellationToken: ct);
         sw.Stop();
