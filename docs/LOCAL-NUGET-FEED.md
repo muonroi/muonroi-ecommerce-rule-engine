@@ -25,10 +25,12 @@ dotnet build backend/MuonroiRuleEngine.sln
 
 What the script does:
 
-1. Pins core commit **`2bf31c13`** (`core/p7-foundation-integrated` on
-   `develop` `1d19d1b2`: static rule analysis + PDF nested grouping/
+1. Pins core commit **`9d53f86c`** (`core/wave15-oracle-audit-exclude`
+   on `develop` `81d2f6f3`: Wave 15 passive log/audit/telemetry write
+   exclusion in every SecurityTesting mutation oracle, on top of the
+   p7 foundation — static rule analysis + PDF nested grouping/
    anchored forms + unified idempotency-trace + SecurityTesting
-   Waves 1-12). One unified pin for every package — the earlier
+   Waves 1-14). One unified pin for every package — the earlier
    `3.1.0-dev-static` branch pin and the mixed-pin repack are gone.
    Re-pin to the merge commit once it lands on `develop`.
    Override with `--ref`.

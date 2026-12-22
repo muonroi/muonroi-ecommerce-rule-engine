@@ -13,7 +13,7 @@
 #                               [--out DIR] [--keep-cache]
 #
 # Defaults: core = $MUONROI_CORE_DIR or ../muonroi-bb-core next to this repo,
-# ref = 2bf31c13 (core/p7-foundation-integrated on develop 1d19d1b2),
+# ref = 9d53f86c (core/wave15-oracle-audit-exclude on develop 81d2f6f3),
 # version = 3.1.0-dev, out = ./local-feed.
 #
 # The core checkout is never modified: the pinned ref is packed from a
@@ -25,7 +25,7 @@ set -euo pipefail
 
 REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 CORE_DIR="${MUONROI_CORE_DIR:-$REPO_DIR/../muonroi-bb-core}"
-CORE_REF="2bf31c13d288c64c1a1b5124c53b71b75ec21052"
+CORE_REF="9d53f86cdcdb523ab315550ff147dc7d159dc8f6"
 VERSION="3.1.0-dev"
 OUT_DIR="$REPO_DIR/local-feed"
 CLEAR_CACHE=1
