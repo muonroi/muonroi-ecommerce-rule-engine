@@ -338,6 +338,14 @@
         <label class="inline">Đã lưu
           <select id="pdfSaved"><option value="">— chọn để mở —</option></select></label>
       </div>
+      <div class="toolbar-group" aria-label="Xuất hoá đơn và phiếu điền">
+        <button class="btn secondary" id="pdfInvoiceDownload" title="Hoá đơn PDF: mặt hàng nhóm theo danh mục, có tổng phụ từng nhóm và tổng cuối"><span data-icon="download" data-icon-size="15"></span> Tải hoá đơn (nhóm + tổng phụ)</button>
+        <button class="btn secondary" id="pdfFormDownload" title="Phiếu xác nhận PDF điền trực tiếp được: ô chữ, ô tick, danh sách chọn — không cần in"><span data-icon="download" data-icon-size="15"></span> Tải phiếu điền được (PDF)</button>
+        <button class="btn secondary" id="pdfExcelDownload" title="Cùng hoá đơn đó xuất ra file Excel, sửa số liệu được"><span data-icon="download" data-icon-size="15"></span> Xuất Excel (.xlsx)</button>
+        <button class="btn secondary" id="pdfWordDownload" title="Cùng hoá đơn đó xuất ra file Word, sửa nội dung được"><span data-icon="download" data-icon-size="15"></span> Xuất Word (.docx)</button>
+      </div>
+      <p class="muted" style="margin:6px 2px 0">Bốn nút trên dùng đơn mẫu nhiều nhóm hàng (thời trang, điện tử, làm đẹp) để bạn thấy rõ
+        tổng phụ từng nhóm. “Phiếu điền được” là PDF có ô trống gõ/tick/chọn trực tiếp trong Acrobat hoặc trình duyệt.</p>
     </div>
 
     <div class="pdf-grid">

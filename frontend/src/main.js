@@ -7,7 +7,7 @@ import { TAB_KEYS, embedInitialTab, initEmbed, isEmbed, notifyDirtyConfirmPendin
 import { fitToView, initWorkflowEditor, refreshUiOptions, refreshWorkflow, renderWizard } from './workflow-editor.js';
 import { loadData, loadSchemas, renderDataForm, saveDataRecord } from './data.js';
 import { cart, loadUiContract, mergeMaskedSecrets, snapshot } from './workflow-utils.js';
-import { BAND_LABELS, loadSavedPdfTemplates, renderBands, renderFieldList, renderPdfPreview, renderPdfProps, savePdfTemplate, schedulePdfPreview } from './pdf-designer.js';
+import { BAND_LABELS, downloadOrderDocument, loadSavedPdfTemplates, renderBands, renderFieldList, renderPdfPreview, renderPdfProps, savePdfTemplate, schedulePdfPreview } from './pdf-designer.js';
 import { loadLogs, loadOutbox, loadRuns } from './runs-logs.js';
 import { initCredentials, loadCredentials } from './credentials.js';
 import { renderSimPanel, runPricingSim } from './simulation.js';
@@ -274,6 +274,10 @@ export async function init() {
 
   // PDF tab
   $('pdfPreviewBtn').addEventListener('click', renderPdfPreview);
+  $('pdfInvoiceDownload').addEventListener('click', () => downloadOrderDocument('invoice'));
+  $('pdfFormDownload').addEventListener('click', () => downloadOrderDocument('form'));
+  $('pdfExcelDownload').addEventListener('click', () => downloadOrderDocument('excel'));
+  $('pdfWordDownload').addEventListener('click', () => downloadOrderDocument('word'));
   $('pdfSaveDraft').addEventListener('click', () => savePdfTemplate('draft'));
   $('pdfPublish').addEventListener('click', () => savePdfTemplate('published'));
   $('pdfFocus').addEventListener('click', () => toggleFocusMode('pdf'));

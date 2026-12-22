@@ -16,6 +16,12 @@
     <!-- Muonroi OSS packages (Apache 2.0). Versions aligned at 3.0.0 on NuGet. -->
     <PackageReference Include="Muonroi.RuleEngine.Core" Version="3.0.0" />
     <PackageReference Include="Muonroi.RuleEngine.DecisionTable" Version="3.0.0" />
+    <!-- CHỜ FEED (core-demo-b): Pdf/OrderDocumentService.cs dùng API mới của lõi
+         (PdfReportBuilder master-detail, PdfFormField AcroForm, IDocumentExporter
+         Excel/Word — muonroi-bb-core HEAD 56d2657e) chưa có trong Muonroi.Pdf
+         3.0.0 công khai. Nhánh A cấp package mới qua local NuGet feed; khi feed
+         sẵn sàng chỉ cần bump Version ở dòng dưới lên bản đó (giữ PackageReference,
+         không đổi sang ProjectReference). -->
     <PackageReference Include="Muonroi.Pdf" Version="3.0.0" />
     <!-- OSS license governance (verifier). Commercial .Web packages are only
          registered at startup when a valid license + MUONROI_ENABLE_LICENSED_WEB=true. -->

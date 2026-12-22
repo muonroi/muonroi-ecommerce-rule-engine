@@ -54,6 +54,10 @@ public static class PricingLabels
     {
         "electronics" => "Điện tử",
         "fashion" => "Thời trang",
+        "beauty" => "Làm đẹp",
+        "food" => "Thực phẩm",
+        "home" => "Gia dụng",
+        "health" => "Sức khoẻ",
         "general" or "" or null => "Tổng hợp",
         var other => other
     };

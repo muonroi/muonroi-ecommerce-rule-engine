@@ -284,3 +284,52 @@ export async function savePdfTemplate(status) {
     loadSavedPdfTemplates();
   } catch (e) { handleApiKeyError(e, 'Không lưu được mẫu'); }
 }
+
+/* ── Hoá đơn master-detail / phiếu điền được / xuất Excel-Word ──────────
+   Cùng một đơn mẫu nhiều nhóm hàng cho cả 4 nút, để tổng phụ từng nhóm
+   (thời trang / điện tử / làm đẹp) hiện rõ trong mọi định dạng. */
+export function orderDocumentRequest() {
+  const req = pdfSampleRequest();
+  req.items = [
+    ...req.items,
+    {sku:'TAI-NGHE-BT', name:'Tai nghe Bluetooth', category:'electronics', unitPrice:450000, quantity:1, stock:30},
+    {sku:'SON-MOI-DO', name:'Son môi đỏ lì', category:'beauty', unitPrice:180000, quantity:2, stock:50}
+  ];
+  return req;
+}
+
+const ORDER_DOCUMENTS = {
+  invoice: {path:'/api/studio/pdf-documents/invoice', fallback:'hoa-don.pdf',
+    done:'Đã tải hoá đơn PDF (nhóm hàng + tổng phụ + tổng cuối).'},
+  form: {path:'/api/studio/pdf-documents/form', fallback:'phieu-xac-nhan.pdf',
+    done:'Đã tải phiếu xác nhận — mở file PDF và bấm vào ô trống để điền.'},
+  excel: {path:'/api/studio/pdf-documents/invoice/excel', fallback:'hoa-don.xlsx',
+    done:'Đã xuất hoá đơn ra Excel (.xlsx).'},
+  word: {path:'/api/studio/pdf-documents/invoice/word', fallback:'hoa-don.docx',
+    done:'Đã xuất hoá đơn ra Word (.docx).'}
+};
+
+export async function downloadOrderDocument(kind) {
+  const doc = ORDER_DOCUMENTS[kind];
+  if (!doc) return;
+  try {
+    const res = await fetch(doc.path, {method:'POST', headers: apiHeaders(),
+      body: JSON.stringify(orderDocumentRequest())});
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.error || ('Máy chủ trả lỗi ' + res.status));
+    }
+    const blob = await res.blob();
+    const disposition = res.headers.get('Content-Disposition') || '';
+    const name = /filename\*?=(?:UTF-8'')?"?([^";]+)"?/i.exec(disposition)?.[1];
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = name ? decodeURIComponent(name) : doc.fallback;
+    a.click();
+    URL.revokeObjectURL(url);
+    toast(doc.done);
+  } catch (e) {
+    toast('Không tải được file: ' + e.message, 8000);
+  }
+}
