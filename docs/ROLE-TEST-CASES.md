@@ -2711,3 +2711,71 @@ Test tự động tương ứng: `P4AuditSessionTests` (3 test).
 - **Kết quả kỳ vọng:** Đơn nhập thành công; thông báo nhập nói rõ có lượt quy trình chưa chạy vì hết hạn mức (dữ liệu vẫn nhập bình thường, gợi ý nâng gói); Lịch sử không có lượt mới của quy trình; Nhật ký có dòng "Bị chặn hạn mức (quota)" mức Warning nêu tên quy trình + nguồn nhập Excel/CSV.
 - **PASS/FAIL:** PASS khi dữ liệu lưu + chặn có audit + thông báo rõ. FAIL nếu quy trình vẫn chạy vượt quota, đơn bị mất, hoặc chặn im lặng không audit/thông báo.
 - **Hậu điều kiện:** Nâng gói giả lập nếu cần chạy tiếp các case sau; ghi bằng chứng dòng audit.
+## 14. Regression P5 nhánh C — audit lưu nháp/quota + nhãn trạng thái (AUD6)
+
+Bốn case khoá lại lỗi blind vòng 6 (người khó tính 7,5/10): Nhật ký thiếu
+sự kiện lưu nháp quy trình và bị chặn lưu do đầy quota; nhãn trạng thái cũ
+(Tổng quan ghi số đã xuất bản lệch danh sách toàn Nháp, Ruleset rỗng gây
+hiểu nhầm, dropdown "Đã lưu" không cập nhật sau lưu, tiêu đề "Đang sửa …"
+giữ tên quy trình cũ khi mở mẫu Campaign, URL đổi trước khi xác nhận rời
+nháp chưa lưu). Tính điểm regression riêng, không đổi mẫu số tập chung.
+
+### AUD6-01 — Nhật ký ghi lưu nháp + xuất bản, tìm được theo tên quy trình
+
+| Trường | Giá trị |
+|---|---|
+| **ID / Role / Module** | AUD6-01 / BUY / Nhật ký hệ thống + Quy trình |
+| **Loại / Priority / Severity** | functional / P1 / major |
+| **Truy vết** | FB-BLIND-R6 (audit thiếu lưu nháp) · P5-C · TRUST-09 |
+
+- **Tiền điều kiện:** Phiên dùng thử mới (gói Miễn phí), ghi lại tên quy trình sẽ tạo chứa hậu tố duy nhất của vòng test.
+- **Dữ liệu test:** Một quy trình mẫu bất kỳ; tên duy nhất vd `Quy trình AUD6-<hậu tố>`.
+- **Bước thực hiện:** 1. Mở mẫu, đặt tên duy nhất, bấm Lưu nháp. 2. Bấm Xuất bản. 3. Sửa một bước rồi Lưu nháp tiếp. 4. Mở Nhật ký hệ thống, tìm đúng tên quy trình. 5. Xoá tìm kiếm, tìm `lưu nháp quy trình`.
+- **Kết quả kỳ vọng:** 1–3. Mỗi lần lưu có thông báo tiếng Việt kèm phiên bản. 4. Nhật ký có dòng "Lưu nháp quy trình" và "Xuất bản quy trình" kèm tên quy trình + phiên bản + người làm + giờ Việt Nam. 5. Tìm theo nhãn tiếng Việt cũng ra dòng lưu nháp của quy trình đó.
+- **PASS/FAIL:** PASS khi đủ cả lưu nháp lẫn xuất bản tìm được theo tên và theo nhãn. FAIL nếu chỉ có xuất bản, thiếu lưu nháp, hoặc tìm theo tên không ra.
+- **Hậu điều kiện / Dọn dữ liệu:** Giữ quy trình cho AUD6-03 nếu chạy nối tiếp; không xoá audit.
+
+### AUD6-02 — Bị chặn quota ở mọi đường lưu/tạo đều ghi Nhật ký kèm tên
+
+| Trường | Giá trị |
+|---|---|
+| **ID / Role / Module** | AUD6-02 / OPS / Quota + Nhật ký |
+| **Loại / Priority / Severity** | negative / P1 / major |
+| **Truy vết** | FB-BLIND-R6 (audit thiếu chặn quota khi lưu) · P5-C · UX5-07 |
+
+- **Tiền điều kiện:** Shop gói Miễn phí đã dùng hết 5/5 quy trình (kể cả 2 quy trình mẫu sẵn có).
+- **Dữ liệu test:** Ba tên duy nhất cho ba đường: lưu Studio, wizard khuyến mãi, nhân bản một quy trình đã có.
+- **Bước thực hiện:** 1. Tạo/lưu nháp quy trình mới tên A ở Studio (qua API nếu giao diện chặn từ đầu). 2. Lưu khuyến mãi mới tên B bằng wizard. 3. Nhân bản một quy trình đã có. 4. Mở Nhật ký, tìm lần lượt tên A, tên B và tên quy trình gốc ở bước 3. 5. Lưu phiên bản mới của một quy trình đã có.
+- **Kết quả kỳ vọng:** 1–3. Cả ba bị chặn bằng tiếng Việt nêu hạn mức 5/5 và lối nâng gói/xoá cũ, không tạo thêm quy trình. 4. Mỗi lần chặn có dòng "Bị chặn hạn mức (quota)" mức cảnh báo kèm đúng tên quy trình bị chặn. 5. Lưu bản mới của quy trình đã có vẫn thành công (không tốn suất) và có dòng lưu nháp/xuất bản.
+- **PASS/FAIL:** PASS khi đủ 3 đường bị chặn đều có audit kèm tên tìm được, và bước 5 vẫn lưu được. FAIL nếu bất kỳ đường nào tạo lọt qua quota, bị chặn mà không có audit, hoặc audit không kèm tên nên tìm không ra.
+- **Hậu điều kiện / Dọn dữ liệu:** Không nâng gói trong case này; ghi tên A/B vào báo cáo.
+
+### AUD6-03 — Tổng quan, danh sách và Ruleset nói cùng một trạng thái
+
+| Trường | Giá trị |
+|---|---|
+| **ID / Role / Module** | AUD6-03 / SHOP / Tổng quan + Quy trình của tôi + Ruleset động |
+| **Loại / Priority / Severity** | functional / P1 / major |
+| **Truy vết** | FB-BLIND-R6 (Tổng quan "4 đã xuất bản" lệch danh sách Nháp, Ruleset rỗng) · P5-C |
+
+- **Tiền điều kiện:** Shop có ít nhất một quy trình đã xuất bản rồi lưu nháp tiếp (bản mới nhất là nháp, bản xuất bản cũ còn chạy) và ít nhất một quy trình chỉ có nháp.
+- **Dữ liệu test:** Quy trình ở AUD6-01 (xuất bản v2, nháp v3) + một quy trình nháp thuần.
+- **Bước thực hiện:** 1. Mở Tổng quan, đọc thẻ Quy trình đã lưu. 2. Mở Quy trình của tôi, đọc huy hiệu trạng thái từng dòng. 3. Mở Ruleset động & phân quyền, đọc danh sách bộ quy tắc và dòng giải thích khi trống.
+- **Kết quả kỳ vọng:** 1. Thẻ tách rõ tổng số + số đã xuất bản + số nháp theo bản mới nhất, khớp đếm tay ở bước 2; nháp còn bản xuất bản đang chạy được nêu riêng. 2. Dòng AUD6-01 ghi Nháp kèm "bản v2 đã xuất bản đang chạy", dòng nháp thuần chỉ ghi Nháp, dòng xuất bản ghi Đã xuất bản. 3. Nếu ruleset trống, trang nói rõ xuất bản quy trình không tự tạo ruleset và trống ở đây không có nghĩa chưa có quy trình đã xuất bản.
+- **PASS/FAIL:** PASS khi số Tổng quan khớp danh sách và cả ba nơi không mâu thuẫn. FAIL nếu Tổng quan ghi tổng số như thể tất cả đã xuất bản, huy hiệu chỉ ghi Nháp cho quy trình đang chạy bản xuất bản, hoặc Ruleset trống bảo "xuất bản quy trình trước".
+- **Hậu điều kiện / Dọn dữ liệu:** Không đổi trạng thái quy trình trong case này.
+
+### AUD6-04 — Dropdown Đã lưu, tiêu đề Đang sửa và URL khớp canvas hiện tại
+
+| Trường | Giá trị |
+|---|---|
+| **ID / Role / Module** | AUD6-04 / OPS / Quy trình (editor) + shell |
+| **Loại / Priority / Severity** | functional / P1 / major |
+| **Truy vết** | FB-BLIND-R6 (dropdown không cập nhật, tiêu đề giữ tên cũ, URL đổi trước xác nhận) · P5-C · UX5-05 |
+
+- **Tiền điều kiện:** Đang sửa một quy trình đã lưu (tiêu đề shell hiện "Đang sửa <tên cũ>"), canvas có thay đổi chưa lưu.
+- **Dữ liệu test:** Mẫu Campaign; một quy trình mới tên duy nhất để lưu nháp.
+- **Bước thực hiện:** 1. Bấm mẫu Campaign, xác nhận bỏ thay đổi nếu được hỏi; đọc tiêu đề shell + tên trên canvas. 2. Đặt tên duy nhất, Lưu nháp; mở dropdown "Đã lưu" ngay, không tải lại trang. 3. Sửa một bước (canvas bẩn), bấm sang mục khác ở sidebar; quan sát URL trong lúc hộp xác nhận rời nháp đang mở, rồi bấm Ở lại. 4. Bấm sang mục khác lần nữa và xác nhận Vẫn chuyển mục.
+- **Kết quả kỳ vọng:** 1. Tiêu đề đổi theo mẫu Campaign/tên trên canvas ngay, không còn tên quy trình cũ. 2. Dropdown có quy trình vừa lưu kèm phiên bản + nhãn nháp và đang được chọn. 3. URL/sidebar vẫn ở mục Quy trình trong lúc hộp xác nhận mở; bấm Ở lại thì ở nguyên canvas. 4. Chỉ sau khi xác nhận, URL/mục mới chuyển.
+- **PASS/FAIL:** PASS khi đủ 4 ý. FAIL nếu tiêu đề giữ tên cũ, dropdown thiếu bản vừa lưu, hoặc URL đã sang trang đích trước khi người dùng xác nhận.
+- **Hậu điều kiện / Dọn dữ liệu:** Lưu hoặc bỏ nháp canvas sau case; ghi tên quy trình test vào báo cáo.

@@ -156,11 +156,20 @@ export async function loadDashboard() {
     const counts = stats.counts || {};
     if (shellEl && stats.edition) shellEl.setAttribute('edition', stats.edition);
     if (shellEl && stats.shopName) shellEl.setAttribute('tenant-name', stats.shopName);
-    const cards = COUNT_CARDS.map(([key, label, tab]) =>
-      `<button class="stat-card" data-goto="${tab}" type="button">
+    const cards = COUNT_CARDS.map(([key, label, tab]) => {
+      // Thẻ quy trình tách rõ đã xuất bản/nháp theo bản mới nhất — khớp
+      // huy hiệu ở "Quy trình của tôi", không ghi tổng số như thể tất cả
+      // đã xuất bản (blind vòng 6).
+      const sub = key === 'workflows' && counts.workflowsPublished != null
+        ? `<span class="stat-label">${esc(counts.workflowsPublished)} đã xuất bản · ${esc(counts.workflowsDraft ?? 0)} nháp${
+            counts.workflowsDraftWithPublishedVersion
+              ? ` (trong đó ${esc(counts.workflowsDraftWithPublishedVersion)} nháp vẫn có bản đã xuất bản đang chạy)` : ''}</span>`
+        : '';
+      return `<button class="stat-card" data-goto="${tab}" type="button">
          <span class="stat-num">${esc(counts[key] ?? 0)}</span>
-         <span class="stat-label">${esc(label)}</span>
-       </button>`).join('');
+         <span class="stat-label">${esc(label)}</span>${sub}
+       </button>`;
+    }).join('');
     const runs = (stats.recentRuns || []).length
       ? `<div class="table-wrap"><table><tr><th>Lượt chạy</th><th>Quy trình</th><th>Trạng thái</th><th>Thời gian</th></tr>
          ${stats.recentRuns.map(r => `<tr><td>#${esc(r.id ?? '')}</td>

@@ -510,8 +510,9 @@ public sealed class LogsController(
             tenantId = allTenants ? null : tenantId,
             scope = allTenants ? "all-tenants" : "own-tenant",
             note = "Nhật ký gồm hoạt động kiểm toán của shop (khoá API, khoá " +
-                   "kết nối, gửi thông báo, đổi gói, chặn hạn mức, xuất bản " +
-                   "quy trình — lưu bền, nhãn tiếng Việt, không lộ khoá bí mật) " +
+                   "kết nối, gửi thông báo, đổi gói, chặn hạn mức, lưu nháp/" +
+                   "xuất bản quy trình — lưu bền, nhãn tiếng Việt, không lộ " +
+                   "khoá bí mật; tìm theo tên quy trình được) " +
                    "và log hệ thống trong bộ nhớ (500 dòng gần nhất, đã che " +
                    "khoá bí mật), " +
                    (allTenants

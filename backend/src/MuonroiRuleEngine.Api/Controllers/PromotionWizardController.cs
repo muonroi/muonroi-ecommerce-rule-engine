@@ -124,18 +124,24 @@ public sealed class PromotionWizardController(
             "Tạo bằng wizard khuyến mãi: " + promo.Summary + ".",
             input.Status, graph, createdBy: "user", agentName: null, ct,
             savedByName: userAuth.Resolve(HttpContext)?.DisplayName);
-        if (userAuth.Resolve(HttpContext) is { } actor)
-            await audit.RecordAsync(tenantId, actor.Email,
-                input.Status == "published"
-                    ? "promotion.wizard.publish" : "promotion.wizard.save",
-                $"Wizard khuyến mãi “{promo.Name}” ({promo.Summary}), " +
-                $"phiên bản {def.Version}, trạng thái {input.Status}." +
-                (autoRule is null ? ""
-                    : autoRule.IsActive
-                        ? " Khuyến mãi tự động (không mã) đang bật: đơn thật đủ điều kiện sẽ tự được giảm."
-                        : " Khuyến mãi tự động (không mã) chưa bật nên đơn thật chưa giảm."),
-                actorUserId: actor.Id, targetType: "Workflow",
-                targetId: def.Id.ToString(), ct: ct);
+        // Always audit (actor blank without a session), like the Studio
+        // save path — a wizard draft must show in Nhật ký too (P5-C).
+        UserAuthService.SessionUser? actor = scope.User ??
+            userAuth.Resolve(HttpContext);
+        await audit.RecordAsync(tenantId, actor?.Email ?? "",
+            input.Status == "published"
+                ? "promotion.wizard.publish" : "promotion.wizard.save",
+            (input.Status == "published"
+                ? $"Xuất bản khuyến mãi “{promo.Name}” ({promo.Summary}), " +
+                  $"phiên bản {def.Version}."
+                : $"Lưu nháp khuyến mãi “{promo.Name}” ({promo.Summary}), " +
+                  $"phiên bản {def.Version}.") +
+            (autoRule is null ? ""
+                : autoRule.IsActive
+                    ? " Khuyến mãi tự động (không mã) đang bật: đơn thật đủ điều kiện sẽ tự được giảm."
+                    : " Khuyến mãi tự động (không mã) chưa bật nên đơn thật chưa giảm."),
+            actorUserId: actor?.Id ?? 0, targetType: "Workflow",
+            targetId: def.Id.ToString(), ct: ct);
 
         string howToUse = promo.CouponCode is not null
             ? input.Status == "published"

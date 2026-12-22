@@ -279,7 +279,15 @@ public sealed class StudioController(
         tenantId = scope.TenantId!;
         var all = await db.Workflows.AsNoTracking()
             .Where(w => w.TenantId == tenantId).OrderByDescending(w => w.Version).ToListAsync(ct);
-        return Ok(all.GroupBy(w => w.Name).Select(g => g.First()).Select(w => WorkflowDto(w)));
+        // Latest version decides the badge, but an older published version
+        // keeps running while a newer draft is edited — surface both so
+        // the list never reads "Nháp" for a workflow that is live (P5-C).
+        var publishedByName = all.Where(w => w.Status == "published")
+            .GroupBy(w => w.Name)
+            .ToDictionary(g => g.Key, g => (int?)g.Max(w => w.Version));
+        return Ok(all.GroupBy(w => w.Name).Select(g => g.First())
+            .Select(w => WorkflowDto(w, publishedVersion:
+                publishedByName.GetValueOrDefault(w.Name))));
     }
 
     [HttpGet("workflows/{id:int}")]
@@ -288,7 +296,12 @@ public sealed class StudioController(
         WorkflowDefinition? w = await db.Workflows.AsNoTracking().FirstOrDefaultAsync(x => x.Id == id, ct);
         if (w is null) return NotFound(new { error = "Không tìm thấy quy trình." });
         IActionResult? rowError = await tenantScope.CheckRowAsync(db, HttpContext, w.TenantId, ct);
-        return rowError ?? Ok(WorkflowDto(w));
+        if (rowError is not null) return rowError;
+        int? publishedVersion = await db.Workflows.AsNoTracking()
+            .Where(x => x.TenantId == w.TenantId && x.Name == w.Name &&
+                        x.Status == "published")
+            .MaxAsync(x => (int?)x.Version, ct);
+        return Ok(WorkflowDto(w, publishedVersion: publishedVersion));
     }
 
     [HttpGet("workflows/versions")]
@@ -297,9 +310,13 @@ public sealed class StudioController(
     {
         TenantScope.Result scope = await tenantScope.ResolveAsync(db, HttpContext, tenantId, ct);
         if (!scope.Ok) return scope.Error!;
-        return Ok((await db.Workflows.AsNoTracking()
+        var versions = await db.Workflows.AsNoTracking()
             .Where(w => w.TenantId == scope.TenantId && w.Name == name)
-            .OrderByDescending(w => w.Version).ToListAsync(ct)).Select(w => WorkflowDto(w)));
+            .OrderByDescending(w => w.Version).ToListAsync(ct);
+        int? publishedVersion = versions.Where(w => w.Status == "published")
+            .Select(w => (int?)w.Version).Max();
+        return Ok(versions.Select(w =>
+            WorkflowDto(w, publishedVersion: publishedVersion)));
     }
 
     [HttpPost("workflows")]
@@ -328,7 +345,10 @@ public sealed class StudioController(
             {
                 UserAuthService.SessionUser? actor = userAuth.Resolve(HttpContext);
                 await audit.RecordAsync(input.TenantId, actor?.Email ?? "",
-                    "quota.blocked", quota.ErrorVi ?? "Vượt hạn mức quy trình.",
+                    "quota.blocked",
+                    (quota.ErrorVi ?? "Vượt hạn mức quy trình.") +
+                    $" (chưa lưu được quy trình “{input.Name.Trim()}” ở trạng thái " +
+                    $"{(input.Status == "published" ? "xuất bản" : "nháp")})",
                     actorUserId: actor?.Id ?? 0, targetType: "Workflow", ct: ct);
                 return StatusCode(StatusCodes.Status403Forbidden,
                     new { error = quota.ErrorVi });
@@ -354,26 +374,34 @@ public sealed class StudioController(
             input.TenantId, input.Name, input.Description, input.Status, input.Graph,
             createdBy: "user", agentName: null, ct,
             savedByName: userAuth.Resolve(HttpContext)?.DisplayName);
-        if (input.Status == "published")
-        {
-            // Audit even for ApiKey/public-tenant publishes with no user
-            // session (actor blank) — publish must never be invisible in
-            // the Nhật ký page.
-            UserAuthService.SessionUser? publisher = scope.User ??
-                userAuth.Resolve(HttpContext);
-            await audit.RecordAsync(input.TenantId, publisher?.Email ?? "",
-                "workflow.publish",
-                $"Xuất bản quy trình “{def.Name}” (phiên bản {def.Version}).",
-                actorUserId: publisher?.Id ?? 0, targetType: "Workflow",
-                targetId: def.Id.ToString(), ct: ct);
-        }
+        // Audit EVERY save (draft and publish), even for ApiKey/public-
+        // tenant saves with no user session (actor blank) — a saved draft
+        // must never be invisible in the Nhật ký page (blind round 6:
+        // only publishes were recorded). Details carry the workflow name
+        // so Nhật ký search by name finds the row.
+        UserAuthService.SessionUser? saver = scope.User ??
+            userAuth.Resolve(HttpContext);
+        await audit.RecordAsync(input.TenantId, saver?.Email ?? "",
+            input.Status == "published" ? "workflow.publish" : "workflow.save_draft",
+            input.Status == "published"
+                ? $"Xuất bản quy trình “{def.Name}” (phiên bản {def.Version})."
+                : $"Lưu nháp quy trình “{def.Name}” (phiên bản {def.Version}).",
+            actorUserId: saver?.Id ?? 0, targetType: "Workflow",
+            targetId: def.Id.ToString(), ct: ct);
+        int? publishedVersion = input.Status == "published" ? def.Version
+            : await db.Workflows.AsNoTracking()
+                .Where(w => w.TenantId == def.TenantId && w.Name == def.Name &&
+                            w.Status == "published")
+                .MaxAsync(w => (int?)w.Version, ct);
         log.Audit(input.Status == "published" ? "studio.workflow.publish" : "studio.workflow.save",
             "Workflow", def.Id.ToString(), isSuccess: true, newStatus: def.Status,
             extraData: new { name = def.Name, version = def.Version, tenant = def.TenantId });
-        return Created($"/api/studio/workflows/{def.Id}", WorkflowDto(def));
+        return Created($"/api/studio/workflows/{def.Id}",
+            WorkflowDto(def, publishedVersion: publishedVersion));
     }
 
-    public static object WorkflowDto(WorkflowDefinition w, bool secretCleared = false)
+    public static object WorkflowDto(WorkflowDefinition w, bool secretCleared = false,
+        int? publishedVersion = null)
     {
         string triggerType = "manual";
         string? scheduleCron = null;
@@ -406,6 +434,10 @@ public sealed class StudioController(
         return new
         {
             w.Id, w.TenantId, w.Name, w.Status, w.Version, w.CreatedAt, w.UpdatedAt,
+            // Latest published version of this workflow name (null = never
+            // published). When Status is draft but this is set, that older
+            // published version is still the one running.
+            PublishedVersion = publishedVersion,
             w.Description, w.WebhookKey,
             WebhookPath = w.WebhookKey is null ? null : $"/api/hooks/{w.WebhookKey}",
             w.NextRunAtUtc, w.LastRunAtUtc,
@@ -470,6 +502,12 @@ public sealed class StudioController(
         };
         db.Workflows.Add(copy);
         await db.SaveChangesAsync(ct);
+        UserAuthService.SessionUser? dupActor = userAuth.Resolve(HttpContext);
+        await audit.RecordAsync(source.TenantId, dupActor?.Email ?? "",
+            "workflow.duplicate",
+            $"Nhân bản quy trình “{source.Name}” thành bản nháp “{copy.Name}”.",
+            actorUserId: dupActor?.Id ?? 0, targetType: "Workflow",
+            targetId: copy.Id.ToString(), ct: ct);
         return Created($"/api/studio/workflows/{copy.Id}",
             WorkflowDto(copy, secretCleared));
     }
@@ -493,6 +531,7 @@ public sealed class StudioController(
         if (await db.Workflows.AnyAsync(w => w.TenantId == source.TenantId &&
                 w.Name == newName && w.Name != source.Name, ct))
             return BadRequest(new { error = $"Đã có quy trình tên “{newName}”. Hãy chọn tên khác." });
+        string oldName = source.Name;
         var versions = await db.Workflows
             .Where(w => w.TenantId == source.TenantId && w.Name == source.Name).ToListAsync(ct);
         foreach (WorkflowDefinition v in versions)
@@ -501,7 +540,15 @@ public sealed class StudioController(
             v.UpdatedAt = DateTime.UtcNow;
         }
         await db.SaveChangesAsync(ct);
-        return Ok(WorkflowDto(versions.OrderByDescending(v => v.Version).First()));
+        UserAuthService.SessionUser? renameActor = userAuth.Resolve(HttpContext);
+        await audit.RecordAsync(source.TenantId, renameActor?.Email ?? "",
+            "workflow.rename",
+            $"Đổi tên quy trình “{oldName}” thành “{newName}”.",
+            actorUserId: renameActor?.Id ?? 0, targetType: "Workflow",
+            targetId: source.Id.ToString(), ct: ct);
+        return Ok(WorkflowDto(versions.OrderByDescending(v => v.Version).First(),
+            publishedVersion: versions.Where(v => v.Status == "published")
+                .Select(v => (int?)v.Version).Max()));
     }
 
     [HttpDelete("workflows/{id:int}")]
@@ -516,6 +563,12 @@ public sealed class StudioController(
         int deleted = await db.Workflows
             .Where(w => w.TenantId == source.TenantId && w.Name == source.Name)
             .ExecuteDeleteAsync(ct);
+        UserAuthService.SessionUser? deleteActor = userAuth.Resolve(HttpContext);
+        await audit.RecordAsync(source.TenantId, deleteActor?.Email ?? "",
+            "workflow.delete",
+            $"Xoá quy trình “{source.Name}” ({deleted} phiên bản).",
+            actorUserId: deleteActor?.Id ?? 0, targetType: "Workflow",
+            targetId: source.Id.ToString(), ct: ct);
         return Ok(new { deleted = true, name = source.Name, versionsDeleted = deleted });
     }
 
@@ -584,6 +637,16 @@ public sealed class StudioController(
         };
         db.PdfTemplates.Add(def);
         await db.SaveChangesAsync(ct);
+        UserAuthService.SessionUser? pdfActor = scope.User ??
+            userAuth.Resolve(HttpContext);
+        await audit.RecordAsync(input.TenantId, pdfActor?.Email ?? "",
+            input.Status == "published"
+                ? "pdf-template.publish" : "pdf-template.save_draft",
+            input.Status == "published"
+                ? $"Xuất bản mẫu PDF “{def.Name}” (phiên bản {def.Version})."
+                : $"Lưu nháp mẫu PDF “{def.Name}” (phiên bản {def.Version}).",
+            actorUserId: pdfActor?.Id ?? 0, targetType: "PdfTemplate",
+            targetId: def.Id.ToString(), ct: ct);
         return Created($"/api/studio/pdf-templates/{def.Id}", PdfTemplateDto(def));
     }
 
