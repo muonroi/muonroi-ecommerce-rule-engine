@@ -34,6 +34,22 @@ jobs:
             8.0.x
             9.0.x
 
+      # Muonroi.* 3.1.0-dev is not on nuget.org yet: nuget.config resolves
+      # it only from ./local-feed, packed from the pinned public core commit
+      # (docs/LOCAL-NUGET-FEED.md). Retire both steps with the feed when
+      # Muonroi 3.1.0 is published.
+      - name: Check out Muonroi core (pinned feed source)
+        uses: actions/checkout@v4
+        with:
+          repository: muonroi/muonroi-building-block
+          ref: 182ab6fa057b902f30a112eb0894b1662599e07c
+          path: muonroi-bb-core
+
+      - name: Build local NuGet feed (Muonroi 3.1.0-dev)
+        env:
+          MUONROI_CORE_DIR: ${{ github.workspace }}/muonroi-bb-core
+        run: bash scripts/build-local-feed.sh
+
       - name: Backend build + tests (incl. golden snapshots)
         run: dotnet test backend/MuonroiRuleEngine.sln --nologo
 
