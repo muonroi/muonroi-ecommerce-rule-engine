@@ -302,6 +302,9 @@ builder.Services.AddScoped<PdfDocumentService>();
 builder.Services.AddScoped<OrderDocumentService>();
 builder.Services.AddScoped<WorkflowSimulationService>();
 builder.Services.AddScoped<PromotionWizardService>();
+// Pre-publish static rule analysis (core IRuleStaticAnalyzer via
+// AddDecisionTableEngine): overlap/conflict/gap warnings in Vietnamese.
+builder.Services.AddScoped<RuleStaticAnalysisService>();
 builder.Services.AddScoped<GoldenOrderService>();
 builder.Services.AddScoped<DynamicWorkflowEngine>();
 builder.Services.AddScoped<StudioPdfRenderer>();

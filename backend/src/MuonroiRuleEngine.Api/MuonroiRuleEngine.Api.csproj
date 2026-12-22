@@ -13,32 +13,33 @@
     <PackageReference Include="Npgsql.EntityFrameworkCore.PostgreSQL" Version="8.0.11" />
     <!-- 8.1.4 aligns with Muonroi.AspNetCore 3.0.0's transitive requirement (NU1605). -->
     <PackageReference Include="Swashbuckle.AspNetCore" Version="8.1.4" />
-    <!-- Muonroi packages: 3.1.0-dev is the placeholder for the next core
-         release (DecisionTrace explanation tree, full DMN hit policies incl.
-         Collect sum/min/max/count, rule idempotency + execution limits,
-         GoldenSet in Muonroi.RuleEngine.Testing, PDF master-detail/AcroForm/
-         Excel-Word export). It is NOT on nuget.org yet: build the local feed
-         from muonroi-building-block develop 182ab6fa with
-         scripts/build-local-feed.sh (see docs/LOCAL-NUGET-FEED.md); the
-         repo-root nuget.config resolves Muonroi.* from ./local-feed.
-         Keep every Muonroi reference on the same placeholder until the
-         3.1.0 release is published, then bump them all together. -->
-    <PackageReference Include="Muonroi.RuleEngine.Core" Version="3.1.0-dev" />
-    <PackageReference Include="Muonroi.RuleEngine.DecisionTable" Version="3.1.0-dev" />
+    <!-- Muonroi packages: 3.1.0-dev-static is the branch-A placeholder
+         (next core release + IRuleStaticAnalyzer static rule analysis,
+         core branch core/rule-static-analysis). It is NOT on nuget.org:
+         build the local feed from that core branch with
+         scripts/build-local-feed.sh (core dir ../muonroi-bb-static-analysis,
+         ref core/rule-static-analysis, version 3.1.0-dev-static)
+         (see docs/LOCAL-NUGET-FEED.md and docs/RULE-STATIC-ANALYSIS.md);
+         the repo-root nuget.config resolves Muonroi.* from ./local-feed.
+         When the core branch merges to develop, rebuild the feed at
+         3.1.0-dev from the merged commit and move every reference back
+         together; bump all to 3.1.0 when that release is published. -->
+    <PackageReference Include="Muonroi.RuleEngine.Core" Version="3.1.0-dev-static" />
+    <PackageReference Include="Muonroi.RuleEngine.DecisionTable" Version="3.1.0-dev-static" />
     <!-- GoldenSet capture/replay for the sample-order regression baseline
          (Services/GoldenOrderService.cs); the Testing package is the
          shipped home of GoldenSet/GoldenSetRunner in the new core. -->
-    <PackageReference Include="Muonroi.RuleEngine.Testing" Version="3.1.0-dev" />
-    <PackageReference Include="Muonroi.Pdf" Version="3.1.0-dev" />
+    <PackageReference Include="Muonroi.RuleEngine.Testing" Version="3.1.0-dev-static" />
+    <PackageReference Include="Muonroi.Pdf" Version="3.1.0-dev-static" />
     <!-- OSS license governance (verifier). Commercial .Web packages are only
          registered at startup when a valid license + MUONROI_ENABLE_LICENSED_WEB=true. -->
-    <PackageReference Include="Muonroi.Governance" Version="3.1.0-dev" />
+    <PackageReference Include="Muonroi.Governance" Version="3.1.0-dev-static" />
     <!-- Muonroi structured logging: IMLog<T> + ECS console formatter + masking. -->
-    <PackageReference Include="Muonroi.Logging" Version="3.1.0-dev" />
-    <PackageReference Include="Muonroi.Logging.Console" Version="3.1.0-dev" />
-    <PackageReference Include="Muonroi.RuleEngine.Runtime.Web" Version="3.1.0-dev" />
-    <PackageReference Include="Muonroi.RuleEngine.DecisionTable.Web" Version="3.1.0-dev" />
-    <PackageReference Include="Muonroi.RuleEngine.SourceGenerators" Version="3.1.0-dev"
+    <PackageReference Include="Muonroi.Logging" Version="3.1.0-dev-static" />
+    <PackageReference Include="Muonroi.Logging.Console" Version="3.1.0-dev-static" />
+    <PackageReference Include="Muonroi.RuleEngine.Runtime.Web" Version="3.1.0-dev-static" />
+    <PackageReference Include="Muonroi.RuleEngine.DecisionTable.Web" Version="3.1.0-dev-static" />
+    <PackageReference Include="Muonroi.RuleEngine.SourceGenerators" Version="3.1.0-dev-static"
                       OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
     <!-- Building-block packages adopted instead of hand-rolling (see
          docs/BUILDING-BLOCK-ADOPTION.md): Integration connectors send real
@@ -46,41 +47,41 @@
          contract the vault implements; Secrets resolves named secrets from
          configuration (vault key, {{env:}}); Auth provides the BCrypt
          password hasher; Tenancy.Core provides the ambient TenantContext. -->
-    <PackageReference Include="Muonroi.Integration.Connectors" Version="3.1.0-dev" />
-    <PackageReference Include="Muonroi.Secrets" Version="3.1.0-dev" />
-    <PackageReference Include="Muonroi.Auth" Version="3.1.0-dev" />
-    <PackageReference Include="Muonroi.Tenancy.Core" Version="3.1.0-dev" />
+    <PackageReference Include="Muonroi.Integration.Connectors" Version="3.1.0-dev-static" />
+    <PackageReference Include="Muonroi.Secrets" Version="3.1.0-dev-static" />
+    <PackageReference Include="Muonroi.Auth" Version="3.1.0-dev-static" />
+    <PackageReference Include="Muonroi.Tenancy.Core" Version="3.1.0-dev-static" />
     <!-- Billing/Quota seams (record-only provider + usage aggregator + quota
          presets/tracker) and BackgroundJobs (Quartz in-memory provider drives
          the demo-session TTL cleanup recurring job). -->
-    <PackageReference Include="Muonroi.Billing.Abstractions" Version="3.1.0-dev" />
-    <PackageReference Include="Muonroi.Quota.Abstractions" Version="3.1.0-dev" />
-    <PackageReference Include="Muonroi.BackgroundJobs.Abstractions" Version="3.1.0-dev" />
-    <PackageReference Include="Muonroi.BackgroundJobs.Quartz" Version="3.1.0-dev" />
+    <PackageReference Include="Muonroi.Billing.Abstractions" Version="3.1.0-dev-static" />
+    <PackageReference Include="Muonroi.Quota.Abstractions" Version="3.1.0-dev-static" />
+    <PackageReference Include="Muonroi.BackgroundJobs.Abstractions" Version="3.1.0-dev-static" />
+    <PackageReference Include="Muonroi.BackgroundJobs.Quartz" Version="3.1.0-dev-static" />
     <!-- Realtime Studio presence/run progress: Muonroi.SignalR registration
          (AddSignalRWithTenant + TenantHubFilter). Adapters in
          Services/StudioRealtime.cs bridge the filter to this app's session
          auth; see docs/REALTIME-FOCUS-BARCODE.md for the friction notes. -->
-    <PackageReference Include="Muonroi.SignalR" Version="3.1.0-dev" />
+    <PackageReference Include="Muonroi.SignalR" Version="3.1.0-dev-static" />
     <!-- Rule-engine depth batch (docs/RULE-ENGINE-DEPTH-PLAN.md): dynamic
          ruleset Runtime (hot-reload, signed file store, JS/FEEL/Liquid/
          decision-table/sub-flow adapters), CEP windows, deterministic
          Proliferation scenario generation, caching (memory + optional
          Redis), Scriban template engine for the Liquid adapter, and
          rule-driven AuthZ (shadow mode). -->
-    <PackageReference Include="Muonroi.RuleEngine.Runtime" Version="3.1.0-dev" />
-    <PackageReference Include="Muonroi.RuleEngine.CEP" Version="3.1.0-dev" />
-    <PackageReference Include="Muonroi.RuleEngine.Proliferation" Version="3.1.0-dev" />
-    <PackageReference Include="Muonroi.Caching.Memory" Version="3.1.0-dev" />
-    <PackageReference Include="Muonroi.Caching.Redis" Version="3.1.0-dev" />
-    <PackageReference Include="Muonroi.Templating.Scriban" Version="3.1.0-dev" />
-    <PackageReference Include="Muonroi.AuthZ" Version="3.1.0-dev" />
+    <PackageReference Include="Muonroi.RuleEngine.Runtime" Version="3.1.0-dev-static" />
+    <PackageReference Include="Muonroi.RuleEngine.CEP" Version="3.1.0-dev-static" />
+    <PackageReference Include="Muonroi.RuleEngine.Proliferation" Version="3.1.0-dev-static" />
+    <PackageReference Include="Muonroi.Caching.Memory" Version="3.1.0-dev-static" />
+    <PackageReference Include="Muonroi.Caching.Redis" Version="3.1.0-dev-static" />
+    <PackageReference Include="Muonroi.Templating.Scriban" Version="3.1.0-dev-static" />
+    <PackageReference Include="Muonroi.AuthZ" Version="3.1.0-dev-static" />
     <!-- Muonroi Security Testing declarations: AuthorizePermissionAttribute
          (Muonroi.AspNetCore) + MPublicEndpoint (Core.Abstractions) stamp the
          public/auth classification the OSS MSEC001 gate audits; see
          Security/SecurityEndpointDeclarations.cs. Attribute metadata only,
          no AspNetCore pipeline registration. -->
-    <PackageReference Include="Muonroi.AspNetCore" Version="3.1.0-dev" />
+    <PackageReference Include="Muonroi.AspNetCore" Version="3.1.0-dev-static" />
   </ItemGroup>
   <!-- Muonroi.RuleEngine.DecisionTable.Web 3.0.0 declares a static web asset
        (css/decision-table-editor.css) that is missing from the nupkg; without

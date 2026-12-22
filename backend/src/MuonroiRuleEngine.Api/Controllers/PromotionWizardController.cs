@@ -26,7 +26,8 @@ public sealed class PromotionWizardController(
     BillingService billing,
     AuditService audit,
     UserAuthService userAuth,
-    IRuleIdempotencyStore idempotency) : ControllerBase
+    IRuleIdempotencyStore idempotency,
+    RuleStaticAnalysisService ruleAnalysis) : ControllerBase
 {
     [HttpPost("preview")]
     public async Task<IActionResult> Preview(
@@ -93,6 +94,20 @@ public sealed class PromotionWizardController(
         PromotionWizardService.Input input, PromotionWizardService.Normalized promo,
         TenantScope.Result scope, string tenantId, CancellationToken ct)
     {
+        // Static analysis vs the shop's active auto promotions (branch
+        // A): duplicate/stacking findings are warnings the owner sees
+        // before publishing and may accept; only a severe conflict
+        // blocks a publish. Drafts are never blocked.
+        RuleStaticAnalysisService.Report staticAnalysis =
+            await ruleAnalysis.AnalyzePromotionAsync(tenantId, promo, ct);
+        if (input.Status == "published" && staticAnalysis.HasBlockingConflicts)
+            return (StatusCodes.Status400BadRequest, new
+            {
+                error = staticAnalysis.SummaryVi,
+                code = "static-analysis-conflict",
+                staticAnalysis
+            }, null);
+
         WorkflowGraph graph = PromotionWizardService.BuildGraph(promo);
         var graphErrors = WorkflowValidator.Validate(graph).Errors;
         if (graphErrors.Count > 0)
@@ -199,7 +214,8 @@ public sealed class PromotionWizardController(
             },
             autoPromotion = autoRule is null ? null : AutoDto(autoRule),
             summary = promo.Summary,
-            howToUse
+            howToUse,
+            staticAnalysis
         }, $"/api/studio/workflows/{def.Id}");
     }
 
