@@ -151,6 +151,57 @@ Kết quả (so vòng 2026-12-21: 126 endpoint / 410 persona / 220 IAST /
 - Full backend: 293/297; 4 fail là `wwwroot` frontend chưa build
   trong worktree (gitignored) — có từ trước, không liên quan.
 
+## Vòng chốt xanh Enterprise audit (wave15, 2026-12-22)
+
+Audit licensed trên VPS (main `355fcf6`, lõi develop `81d2f6f3`) cho 337
+finding, đa số false positive do SystemLogs (oracle lõi sửa riêng).
+Phần thật thuộc demo đã xử lý (`Wave15EnterpriseFixTests`):
+
+- **MSEC101×2 (agent manifest/list nhận RevokedToken) — sửa thật.**
+  PersonaAdapter gắn AgentApiKey cho owner kể cả khi persona đã revoke.
+  Nay adapter chỉ gắn key cho owner có session sống; đồng thời
+  `AgentController.Guard` fail-closed: request trình Bearer session demo
+  đã revoke/hết hạn/sai chữ ký thì 401 dù X-Api-Key đúng (agent thật chỉ
+  gửi key, không Bearer, không bị ảnh hưởng). Test: revoked+key → 401 ở
+  manifest + workflows list; key đơn độc / session sống+key → 200;
+  persona revoked qua adapter → 401, persona sống → 200.
+- **MSEC307×2 (Nhật ký lộ stack trace) — sửa thật.**
+  `AuditService.SanitizeDetails` nay scrub stack frame
+  (`at Ns.Type.Method() in …cs:line N`), dòng `--- End of … ---`,
+  header/tail exception (`System.XException: …`) và đường dẫn mã nguồn,
+  áp cả lúc ghi (DurableLogWriter/RecordAsync) lẫn lúc đọc/xuất
+  (LogsController GET + export CSV/JSON) nên dòng cũ trong DB cũng được
+  che. Chi tiết exception đầy đủ vẫn ở log console phía máy chủ (ECS),
+  không vào journal của tenant. Test unit + integration (dòng SystemLogs
+  chứa stack có sẵn → journal/export không còn dấu vết stack).
+- **MSEC204×2 (billing cancel/cancel-renewal lần hai trả 200) — quyết
+  định: giữ idempotent, documented.** Chuẩn API billing: huỷ gia hạn
+  retry/double-click không được lỗi hay áp hai lần. Cả hai endpoint nhất
+  quán: lần đầu lật `CancelAtPeriodEnd` + ghi 1 audit; lần sau 200 cùng
+  trạng thái cuối + `alreadyCancelled=true`, không audit trùng, không
+  đổi trạng thái. Không đổi sang 409. Test cả hai endpoint.
+- **MSEC201 (quota-blocked 8 request đồng thời → 2 exception trên test
+  host SQLite) — sửa thật.** Endpoint `POST
+  /api/studio/workflows/quota-blocked` trước đây không qua QuotaGate:
+  `CheckAsync` reset/ghi snapshot quota tracker dùng chung và audit
+  insert là write — SQLite single-writer nên request song song văng
+  "database is locked" 500. Nay serialize check+audit qua `QuotaGate`
+  như mọi đường quota khác, và connection SQLite được thêm
+  `Default Timeout=30` (busy_timeout) để write đồng thời xếp hàng thay
+  vì fail ngay. Trên Postgres (VPS demo live) insert đồng thời không
+  khoá nhau kiểu đó (row-level locking), nhưng reset tracker dùng chung
+  vẫn cần gate; chi phí không đáng kể cho endpoint hiếm này. Test: 16
+  report song song trên tenant Free đầy 5/5 → tất cả 200 blocked, đủ 16
+  audit, không 5xx.
+- MSEC303×4 (endpoint public rule-depth) giữ nguyên documented model
+  mismatch như vòng trước; MSEC103×12/201/204 trong persona run phần
+  lớn thuộc lớp SystemLogs false positive — không sửa mù.
+- Test thật (VPS, Docker SDK 9 + ASP.NET runtime 8, feed 3.1.0-dev):
+  `Wave15EnterpriseFixTests` 7/7; regression Security + durable audit +
+  quota/billing/agent 53/53; full backend 315/319 (4 fail là `wwwroot`
+  frontend chưa build trong bản copy test — có từ trước). Chưa chạy lại
+  licensed Enterprise audit (integrator chạy sau khi lõi xong).
+
 ## Giới hạn
 
 - Enterprise MSEC101–110 (persona/IAST plugin) chưa chạy lại ở vòng

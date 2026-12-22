@@ -289,6 +289,41 @@ public sealed class UserAuthService
     public SessionUser? TryValidate(string? token) =>
         TryValidate(token, ignoreExpiry: false);
 
+    /// <summary>MSEC101 (wave15): true when the request PRESENTED a demo
+    /// session Bearer token (our issuer + user-session scope) that no
+    /// longer validates — revoked jti, expired, or bad signature. API-key
+    /// surfaces (Agent API) must fail closed on a dead presented session
+    /// instead of silently falling back to the key: a revoked persona
+    /// replaying its token next to a valid AgentApiKey is still a
+    /// post-revoke replay. No Bearer, or a Bearer that is not a demo
+    /// session token at all, returns false (the key alone governs, as
+    /// before — real agent clients send only X-Api-Key).</summary>
+    public bool PresentedSessionIsDead(HttpContext context)
+    {
+        string auth = context.Request.Headers.Authorization.ToString();
+        if (!auth.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase))
+            return false;
+        string token = auth["Bearer ".Length..].Trim();
+        string[] parts = token.Split('.');
+        if (parts.Length != 3) return false;
+        try
+        {
+            using JsonDocument payload =
+                JsonDocument.Parse(Base64UrlDecode(parts[1]));
+            JsonElement root = payload.RootElement;
+            bool looksLikeDemoSession =
+                root.TryGetProperty("iss", out JsonElement iss) &&
+                iss.GetString() == UiActivationTokenService.Issuer &&
+                root.TryGetProperty("scope", out JsonElement scope) &&
+                scope.GetString() == SessionScope;
+            return looksLikeDemoSession && TryValidate(token) is null;
+        }
+        catch (Exception ex) when (ex is FormatException or JsonException)
+        {
+            return false;
+        }
+    }
+
     private SessionUser? TryValidate(string? token, bool ignoreExpiry)
     {
         if (string.IsNullOrWhiteSpace(token)) return null;

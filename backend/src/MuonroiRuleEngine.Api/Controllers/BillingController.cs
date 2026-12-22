@@ -108,7 +108,8 @@ public sealed class BillingController(
     }
 
     private async Task<object> MePayloadAsync(
-        UserAuthService.SessionUser user, Shop shop, CancellationToken ct)
+        UserAuthService.SessionUser user, Shop shop, CancellationToken ct,
+        bool? alreadyCancelled = null)
     {
         Subscription sub = await billing.EnsureSubscriptionAsync(shop!, ct);
         // Subscription plan is the single source of truth (EnsureSubscription
@@ -121,6 +122,8 @@ public sealed class BillingController(
         return new
         {
             simulated = true,
+            // Only set by cancel-renewal (idempotency marker, MSEC204).
+            alreadyCancelled,
             tenantId = shop.TenantId,
             isDemoSession = shop.IsDemoSession,
             demoExpiresAt = shop.DemoExpiresAt,
@@ -211,38 +214,58 @@ public sealed class BillingController(
         return Ok(await MePayloadAsync(user!, shop, ct));
     }
 
-    /// <summary>Cancel renewal (simulated), returning the /me payload.</summary>
+    // MSEC204 (wave15) decision: cancel / cancel-renewal are IDEMPOTENT
+    // by design (standard billing API behaviour — a retried/double-clicked
+    // cancel must not error or double-apply). First call flips
+    // CancelAtPeriodEnd + writes one audit row; repeats return 200 with
+    // the same end state, alreadyCancelled=true, and no duplicate audit
+    // or state change. Both endpoints behave identically. Documented in
+    // docs/SECURITY-TESTING.md; do not "fix" to 409.
+
+    /// <summary>Cancel renewal (simulated, idempotent), returning the
+    /// /me payload plus alreadyCancelled.</summary>
     [HttpPost("cancel-renewal")]
     public async Task<IActionResult> CancelRenewal(CancellationToken ct)
     {
         var (user, shop, error) = await RequireShopAsync(Permissions.BillingManage, ct);
         if (error is not null) return error;
         Subscription sub = await billing.EnsureSubscriptionAsync(shop!, ct);
-        sub.CancelAtPeriodEnd = true;
-        sub.UpdatedAt = DateTime.UtcNow;
-        shop!.SubscriptionStatus = "cancelled";
-        Audit(user!, "billing.cancel_renewal", shop.TenantId,
-            $"Huỷ gia hạn gói {sub.Plan}; gói hiện tại vẫn dùng tới hết kỳ giả lập.");
-        await db.SaveChangesAsync(ct);
-        return Ok(await MePayloadAsync(user!, shop, ct));
+        bool alreadyCancelled = sub.CancelAtPeriodEnd;
+        if (!alreadyCancelled)
+        {
+            sub.CancelAtPeriodEnd = true;
+            sub.UpdatedAt = DateTime.UtcNow;
+            shop!.SubscriptionStatus = "cancelled";
+            Audit(user!, "billing.cancel_renewal", shop.TenantId,
+                $"Huỷ gia hạn gói {sub.Plan}; gói hiện tại vẫn dùng tới hết kỳ giả lập.");
+            await db.SaveChangesAsync(ct);
+        }
+        return Ok(await MePayloadAsync(user!, shop!, ct, alreadyCancelled));
     }
 
-    /// <summary>Cancel at period end (simulated; plan stays until period end).</summary>
+    /// <summary>Cancel at period end (simulated, idempotent; plan stays
+    /// until period end). Repeat calls: 200 + alreadyCancelled=true.</summary>
     [HttpPost("cancel")]
     public async Task<IActionResult> Cancel(CancellationToken ct)
     {
         var (user, shop, error) = await RequireShopAsync(Permissions.BillingManage, ct);
         if (error is not null) return error;
         Subscription sub = await billing.EnsureSubscriptionAsync(shop!, ct);
-        sub.CancelAtPeriodEnd = true;
-        sub.UpdatedAt = DateTime.UtcNow;
-        Audit(user!, "billing.cancel", shop!.TenantId,
-            $"Huỷ gia hạn gói {sub.Plan} vào cuối kỳ (giả lập).");
-        await db.SaveChangesAsync(ct);
+        bool alreadyCancelled = sub.CancelAtPeriodEnd;
+        if (!alreadyCancelled)
+        {
+            sub.CancelAtPeriodEnd = true;
+            sub.UpdatedAt = DateTime.UtcNow;
+            Audit(user!, "billing.cancel", shop!.TenantId,
+                $"Huỷ gia hạn gói {sub.Plan} vào cuối kỳ (giả lập).");
+            await db.SaveChangesAsync(ct);
+        }
         return Ok(new
         {
-            simulated = true, cancelAtPeriodEnd = true,
-            message = "Đã ghi nhận huỷ gia hạn (giả lập). Gói hiện tại vẫn dùng tới hết kỳ."
+            simulated = true, cancelAtPeriodEnd = true, alreadyCancelled,
+            message = alreadyCancelled
+                ? "Gói đã được huỷ gia hạn từ trước (giả lập). Gói hiện tại vẫn dùng tới hết kỳ."
+                : "Đã ghi nhận huỷ gia hạn (giả lập). Gói hiện tại vẫn dùng tới hết kỳ."
         });
     }
 

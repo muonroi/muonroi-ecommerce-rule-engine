@@ -31,9 +31,13 @@ namespace MuonroiRuleEngine.Tests.Security;
 ///   alg=none persona                     -> passed through untouched
 ///   anonymous                            -> no credential
 /// Agent API endpoints: the single trusted AgentApiKey is attached only
-/// for the AuthorizedOwner persona. The key is not tenant-scoped by
-/// design (trusted operator credential), so attacker personas must not
-/// receive it; agent-key scope is covered by manual scenario tests.
+/// for the AuthorizedOwner persona with a LIVE session. The key is not
+/// tenant-scoped by design (trusted operator credential), so attacker
+/// personas must not receive it — and neither must the RevokedToken /
+/// expired owner (MSEC101 wave15: attaching the key there let a revoked
+/// persona read agent manifest/list with 200; the app now also rejects
+/// a dead presented session next to a valid key). Agent-key scope is
+/// covered by manual scenario tests.
 /// RevokedToken persona: PersonaTokenMinter registers the persona
 /// token's jti in the demo's ITokenRevocationStore (Muonroi.Auth
 /// TokenRevocationStore, registered in Program.cs); the adapter sees
@@ -215,8 +219,6 @@ public sealed class PersonaAdapterHandler(IServiceProvider services) : Delegatin
             (_, _, false) => PersonaAdapter.NoPermAEmail,
             _ => PersonaAdapter.AdminAEmail
         };
-        bool isOwner = email == PersonaAdapter.AdminAEmail && !expired;
-
         using IServiceScope scope = services.CreateScope();
         AppDbContext db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
         // Seed once only: re-seeding on every probe re-inserts the BOLA
@@ -231,6 +233,7 @@ public sealed class PersonaAdapterHandler(IServiceProvider services) : Delegatin
         UserAuthService auth = scope.ServiceProvider.GetRequiredService<UserAuthService>();
 
         string token;
+        bool revoked = false;
         if (expired)
         {
             token = CraftExpiredDemoToken(user);
@@ -245,16 +248,23 @@ public sealed class PersonaAdapterHandler(IServiceProvider services) : Delegatin
             // must reject it as a post-revoke replay.
             var store = scope.ServiceProvider
                 .GetService<Muonroi.Auth.Jwt.ITokenRevocationStore>();
-            if (persona.Jti is not null && store?.IsRevoked(persona.Jti) == true)
+            revoked = persona.Jti is not null &&
+                      store?.IsRevoked(persona.Jti) == true;
+            if (revoked)
                 auth.RevokeToken(issued.Jti, issued.ExpiresAt);
         }
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
 
-        // Agent API: attach the trusted key only for the owner persona.
+        // Agent API: attach the trusted key only for the owner persona
+        // with a live session. A revoked/expired owner must reach the
+        // app as a dead credential and get 401 (MSEC101) — never be
+        // silently upgraded to the trusted key.
         string path = request.RequestUri?.AbsolutePath ?? "";
         if (path.StartsWith("/api/agent/", StringComparison.OrdinalIgnoreCase))
         {
             request.Headers.Remove("X-Api-Key");
+            bool isOwner = email == PersonaAdapter.AdminAEmail &&
+                           !expired && !revoked;
             if (isOwner)
                 request.Headers.TryAddWithoutValidation(
                     "X-Api-Key", SecurityFactory.ApiKey);
