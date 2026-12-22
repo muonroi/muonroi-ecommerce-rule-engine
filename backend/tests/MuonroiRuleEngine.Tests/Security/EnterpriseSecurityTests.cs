@@ -51,6 +51,14 @@ public sealed class EnterpriseSecurityTests(
     //     endpoints are NOT exempt: per-token jti revocation is real
     //     (ITokenRevocationStore + PersonaAdapter translation) and
     //     GET /api/api-keys must 401 for the revoked persona.
+    //  4. MSEC204 billing cancel/cancel-renewal duplicate terminal
+    //     transition: idempotent by design (standard billing API — a
+    //     retried/double-clicked cancel returns 200 +
+    //     alreadyCancelled=true, same end state, no duplicate audit or
+    //     state change; Wave15EnterpriseFixTests proves both). The
+    //     state-machine pack cannot see the marker, so this is a
+    //     documented mismatch, not a bypass. Any other MSEC204 endpoint
+    //     still fails.
     internal static bool IsDocumentedModelMismatch(MSecurityFinding f) =>
         (f.RuleId == MSecurityRuleIds.MSEC101 &&
          f.Message.Contains("TenantHeaderClaimMismatch")) ||
@@ -64,7 +72,11 @@ public sealed class EnterpriseSecurityTests(
             "GET /api/rule-depth/capabilities" or
             "GET /api/rule-depth/cep/status" or
             "GET /api/rule-depth/rulesets" or
-            "GET /api/rule-depth/rulesets/{workflowName}/versions");
+            "GET /api/rule-depth/rulesets/{workflowName}/versions") ||
+        (f.RuleId == MSecurityRuleIds.MSEC204 &&
+         f.EndpointId is
+            "POST /api/billing/cancel" or
+            "POST /api/billing/cancel-renewal");
 
     [Fact]
     public async Task EnterpriseAudit_RunsOnlyWhenLicenseGrantsRuntimeAudit()

@@ -492,6 +492,17 @@ public sealed class StudioController(
         TenantScope.Result scope = await tenantScope.ResolveAsync(
             db, HttpContext, input.TenantId ?? "default", ct);
         if (!scope.Ok) return scope.Error!;
+        // MSEC102 (wave15 licensed audit): reporting a quota block writes
+        // audit state, so a signed-in user needs workflows.manage as
+        // declared. ApiKey/public-seed callers keep existing behaviour.
+        if (scope.User is { } quotaUser &&
+            !quotaUser.Has(Permissions.WorkflowsManage))
+            return StatusCode(StatusCodes.Status403Forbidden, new
+            {
+                error = "Tài khoản của bạn chưa có quyền quản lý quy trình " +
+                        "(workflows.manage). Hãy nhờ quản trị shop (Admin) " +
+                        "thực hiện hoặc cấp quyền."
+            });
         string tenantId = scope.TenantId!;
         // MSEC201 (wave15): 8 concurrent quota-blocked reports produced
         // 2 exceptions on the SQLite test host — CheckAsync mutates the

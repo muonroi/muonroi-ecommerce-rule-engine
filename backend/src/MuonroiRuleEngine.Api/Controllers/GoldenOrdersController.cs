@@ -41,6 +41,19 @@ public sealed class GoldenOrdersController(
         TenantScope.Result scope = await tenantScope.ResolveAsync(
             db, HttpContext, input.TenantId ?? "default", ct);
         if (!scope.Ok) return scope.Error!;
+        // MSEC102 (wave15 licensed audit): capture overwrites the tenant
+        // golden baseline, so a signed-in user needs workflows.manage as
+        // declared — TenantScope alone let a zero-permission session
+        // mutate it. ApiKey/public-seed callers (no session user) keep
+        // the existing demo behaviour.
+        if (scope.User is { } captureUser &&
+            !captureUser.Has(Permissions.WorkflowsManage))
+            return StatusCode(StatusCodes.Status403Forbidden, new
+            {
+                error = "Tài khoản của bạn chưa có quyền quản lý quy trình " +
+                        "(workflows.manage) nên không lưu được mốc bộ đơn mẫu. " +
+                        "Hãy nhờ quản trị shop (Admin) thực hiện hoặc cấp quyền."
+            });
         string tenantId = scope.TenantId!;
         try
         {

@@ -124,6 +124,65 @@ public sealed class Wave15EnterpriseFixTests(SecurityFactory factory)
     }
 
     [Fact]
+    public async Task Msec101_CraftedJwtWithAgentKey_Rejected401Not500()
+    {
+        // QA wave15 C1: crafted payloads used to throw
+        // InvalidOperationException (GetString on a number / TryGetProperty
+        // on an array root) out of PresentedSessionIsDead -> 500. They
+        // must fail closed with 401 even next to a VALID AgentApiKey.
+        static string B64(string json) => Convert.ToBase64String(
+                System.Text.Encoding.UTF8.GetBytes(json))
+            .TrimEnd('=').Replace('+', '-').Replace('/', '_');
+        string header = B64("""{"alg":"HS256","typ":"JWT"}""");
+        string[] craftedPayloads =
+        [
+            """{"iss":123,"scope":"user-session"}""",
+            """[1,2]""",
+            """{"iss":"muonroi-rule-engine","scope":123}""",
+            """"just-a-string"""",
+        ];
+        foreach (string payload in craftedPayloads)
+        {
+            string token = $"{header}.{B64(payload)}.AAAA";
+            HttpResponseMessage res = await SendAsync(
+                HttpMethod.Get, "/api/agent/manifest", token,
+                configure: req => req.Headers.TryAddWithoutValidation(
+                    "X-Api-Key", SecurityFactory.ApiKey));
+            Assert.Equal(HttpStatusCode.Unauthorized, res.StatusCode);
+        }
+    }
+
+    [Fact]
+    public async Task Msec102_ZeroPermissionUser_CaptureAndQuotaBlocked_Forbidden403()
+    {
+        // Licensed audit wave15: both endpoints declare workflows.manage
+        // but only resolved tenant scope, so a zero-permission session
+        // could overwrite the golden baseline / write quota audit rows.
+        var (tenant, _) = await SeedTenantAsync();
+        string email = $"{tenant}-noperm@security.test";
+        using (IServiceScope scope = factory.Services.CreateScope())
+        {
+            AppDbContext db = scope.ServiceProvider
+                .GetRequiredService<AppDbContext>();
+            db.Users.Add(new AppUser
+            {
+                Email = email, DisplayName = email, TenantId = tenant,
+                Role = Permissions.RoleUser, PermissionsJson = "[]",
+                PasswordHash = PasswordHasher.Hash(PersonaAdapter.Password)
+            });
+            await db.SaveChangesAsync();
+        }
+        string token = await LoginAsync(email);
+        Assert.Equal(HttpStatusCode.Forbidden, (await SendAsync(
+            HttpMethod.Post, "/api/studio/golden-orders/capture", token,
+            new { tenantId = tenant })).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await SendAsync(
+            HttpMethod.Post, "/api/studio/workflows/quota-blocked", token,
+            new { tenantId = tenant, actionLabel = "Tạo quy trình mới" }))
+            .StatusCode);
+    }
+
+    [Fact]
     public async Task Msec101_PersonaAdapter_RevokedOwnerGetsNoAgentKey()
     {
         using (IServiceScope scope = factory.Services.CreateScope())
@@ -207,6 +266,20 @@ public sealed class Wave15EnterpriseFixTests(SecurityFactory factory)
         // Plain Vietnamese audit text is untouched.
         Assert.Equal("Huỷ gia hạn gói Pro; dùng tới hết kỳ.",
             AuditService.SanitizeDetails("Huỷ gia hạn gói Pro; dùng tới hết kỳ."));
+
+        // Framework categories/messages must not fingerprint the stack
+        // in the tenant journal (MSEC307 licensed-audit finding).
+        Assert.Equal("Hệ thống", AuditService.SanitizeCategory(
+            "Microsoft.AspNetCore.Hosting.Diagnostics"));
+        Assert.Equal("Hệ thống", AuditService.SanitizeCategory(
+            "Microsoft.EntityFrameworkCore.Database.Command"));
+        Assert.Equal("WorkflowRunService", AuditService.SanitizeCategory(
+            "MuonroiRuleEngine.Api.WorkflowRunService"));
+        string frameworkMsg = AuditService.SanitizeDetails(
+            "Request failed Microsoft.AspNetCore.Hosting.Diagnostics " +
+            "System.InvalidOperationException StackTrace", 2000);
+        Assert.DoesNotContain("Microsoft.AspNetCore", frameworkMsg);
+        Assert.DoesNotContain("StackTrace", frameworkMsg);
     }
 
     [Fact]

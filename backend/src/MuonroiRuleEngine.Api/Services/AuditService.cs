@@ -149,6 +149,16 @@ public sealed partial class AuditService(AppDbContext db)
     [GeneratedRegex(@"(?i)\b[\w./\\-]+\.cs(?::line\s*\d+)?\b")]
     private static partial Regex SourcePathPattern();
 
+    // MSEC307 (wave15 licensed audit): framework type/category names
+    // embedded in a log message (Microsoft.AspNetCore.Hosting...,
+    // System.InvalidOperationException, "StackTrace") fingerprint the
+    // server stack in the tenant Nhật ký just like a stack frame does.
+    [GeneratedRegex(@"(?i)\b(?:Microsoft\.(?:AspNetCore|EntityFrameworkCore|Extensions)|System)\.[\w.]+")]
+    private static partial Regex FrameworkTypePattern();
+
+    [GeneratedRegex(@"(?i)\bStackTrace\b")]
+    private static partial Regex StackTraceWordPattern();
+
     [GeneratedRegex(@"[ \t]{2,}")]
     private static partial Regex MultiSpacePattern();
 
@@ -163,6 +173,8 @@ public sealed partial class AuditService(AppDbContext db)
         text = ExceptionTailPattern().Replace(text, " | [chi tiết lỗi hệ thống đã ẩn]");
         text = ExceptionHeaderPattern().Replace(text, " [chi tiết lỗi hệ thống đã ẩn]");
         text = SourcePathPattern().Replace(text, "[đường dẫn mã nguồn đã ẩn]");
+        text = FrameworkTypePattern().Replace(text, "[chi tiết hệ thống đã ẩn]");
+        text = StackTraceWordPattern().Replace(text, "[chi tiết hệ thống đã ẩn]");
         text = UrlPattern().Replace(text, "[địa chỉ đã ẩn]");
         text = ApiKeyPattern().Replace(text, "[khoá đã ẩn]");
         text = BearerPattern().Replace(text, "Bearer [đã ẩn]");
@@ -172,6 +184,25 @@ public sealed partial class AuditService(AppDbContext db)
             .Select(line => MultiSpacePattern().Replace(line, " ").Trim())
             .Where(line => line.Length > 0));
         return text.Length <= maxLength ? text : text[..maxLength] + "…";
+    }
+
+    /// <summary>MSEC307: logger category shown in the tenant Nhật ký.
+    /// Framework categories (Microsoft.AspNetCore.Hosting.Diagnostics,
+    /// Microsoft.EntityFrameworkCore.Database.Command, System.*) reveal
+    /// server internals and are collapsed to a neutral label; app
+    /// categories keep only their last segment (the UI already displays
+    /// just that part).</summary>
+    public static string SanitizeCategory(string? category)
+    {
+        if (string.IsNullOrWhiteSpace(category)) return "Hệ thống";
+        string trimmed = category.Trim();
+        if (trimmed.StartsWith("Microsoft.", StringComparison.OrdinalIgnoreCase) ||
+            trimmed.StartsWith("System.", StringComparison.OrdinalIgnoreCase) ||
+            trimmed.StartsWith("Npgsql", StringComparison.OrdinalIgnoreCase))
+            return "Hệ thống";
+        int dot = trimmed.LastIndexOf('.');
+        return dot >= 0 && dot + 1 < trimmed.Length
+            ? trimmed[(dot + 1)..] : trimmed;
     }
 
     /// <summary>Actions whose merged-log level is Warning (see LevelFor);
