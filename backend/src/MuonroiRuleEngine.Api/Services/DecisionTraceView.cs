@@ -122,11 +122,16 @@ public static class DecisionTraceViewBuilder
                 "failed" => TraceOutcome.Failed,
                 _ => TraceOutcome.Applied
             };
-            var changes = effect.AmountDelta is { } delta && delta != 0m
+            // Every money step shows its impact, including 0đ (free
+            // shipping / no tax) — a missing line reads as "not counted".
+            // The impact lines sum exactly to the grand total (P6-A).
+            var changes = effect.AmountDelta is { } delta
                 ? new List<TraceChangeView>
                 {
                     new("amountDelta", "Ảnh hưởng lên tổng tiền",
-                        "—", (delta < 0 ? "−" : "+") + MoneyText.Format(Math.Abs(delta), currency),
+                        "—", delta == 0m
+                            ? MoneyText.Format(0m, currency) + " (không đổi tổng)"
+                            : (delta < 0 ? "−" : "+") + MoneyText.Format(Math.Abs(delta), currency),
                         null, delta)
                 }
                 : [];
@@ -169,7 +174,9 @@ public static class DecisionTraceViewBuilder
                     baseline.Root.Children),
                 Group("workflow-nodes", "Các bước bạn cấu hình trong quy trình",
                     "Từng bước trên canvas theo thứ tự chạy: bước nào áp dụng, " +
-                    "bước nào không và vì sao.",
+                    "bước nào không và vì sao. Cộng các dòng “Ảnh hưởng lên " +
+                    "tổng tiền” của từng bước sẽ ra đúng tổng cộng — bước " +
+                    "Tổng kết chỉ chốt số, không cộng thêm lần nữa.",
                     workflowChildren)
             ],
             baseline.Root.Metadata);
@@ -188,13 +195,21 @@ public static class DecisionTraceViewBuilder
             ?? TranslateReason(node.Reason, node.Code, node.Outcome, node);
         if (isRoot && ctx.DecisionExplanation is { Length: > 0 } decision)
             reason = decision;
+        // P6-A: the risk node alone must not read "Cần duyệt tay: Không"
+        // while the final decision is "Có" — name the second gate (order
+        // value threshold) right on the risk node.
+        if (node.Code.Equals("RISK_ASSESSMENT", StringComparison.OrdinalIgnoreCase) &&
+            ctx.DecisionExplanation is { Length: > 0 } decisionText &&
+            decisionText.Contains("ngưỡng duyệt tay"))
+            reason += $" Lưu ý hai cổng duyệt tay: bước này chỉ xét điểm rủi ro; " +
+                      $"kết luận cuối còn xét ngưỡng giá trị đơn. {decisionText}";
         // Root changes duplicate every child's before/after; the children
         // carry the readable detail, so the root stays a summary.
         var changes = isRoot
             ? []
             : node.Changes
                 .Where(c => !HiddenChangeKeys.Contains(c.Key))
-                .Select(c => MapChange(c, ctx.Currency))
+                .Select(c => MapChange(c, ctx.Currency, node.Code))
                 .ToList();
         return new TraceNodeView(
             node.NodeId, node.Code, NodeName(node), node.Kind.ToString(),
@@ -516,8 +531,17 @@ public static class DecisionTraceViewBuilder
         _ => key
     };
 
-    private static TraceChangeView MapChange(TraceValueChange change, string currency) => new(
-        change.Key, FactLabel(change.Key),
+    private static TraceChangeView MapChange(
+        TraceValueChange change, string currency, string? nodeCode = null) => new(
+        change.Key,
+        // Same fact, two gates: label whose conclusion it is (P6-A).
+        change.Key == "requiresReview" &&
+        nodeCode?.Equals("RISK_ASSESSMENT", StringComparison.OrdinalIgnoreCase) == true
+            ? "Cần duyệt tay do điểm rủi ro"
+            : change.Key == "requiresReview" &&
+              nodeCode?.Equals("FINAL_PRICING", StringComparison.OrdinalIgnoreCase) == true
+                ? "Cần duyệt tay (kết luận cuối, gồm ngưỡng giá trị đơn)"
+                : FactLabel(change.Key),
         change.BeforeExists ? ValueText(change.Key, change.Before, currency) : "chưa có",
         change.AfterExists ? ValueText(change.Key, change.After, currency) : "đã xoá",
         change.Before, change.After);

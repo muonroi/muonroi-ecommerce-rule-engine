@@ -33,12 +33,20 @@ public static class DynamicSchemas
         new("orders", "Đơn hàng (Order)",
         [
             new("code", "Mã đơn", "string"),
-            new("customerName", "Khách hàng", "string"), new("total", "Tổng tiền", "number"),
-            // P5-A: no-code auto promotion result, filled by the server
-            // (read-only in the form): total = originalTotal − discount.
-            new("originalTotal", "Tổng trước khuyến mãi", "number"),
+            new("customerName", "Khách hàng", "string"),
+            // P6-A: nhập tạm tính trước giảm; máy chủ chốt "total" thành
+            // tổng phải trả gồm thuế/phí ship, khớp xem trước wizard.
+            new("total", "Tổng phải trả (gồm thuế/phí ship)", "number"),
+            new("region", "Khu vực giao", "select", ["VN-HCM", "VN-HN", "VN-OTHER", "INTL"]),
+            new("country", "Quốc gia giao hàng", "select", ["VN", "US", "DE"]),
+            // P5-A/P6-A: money components filled by the server (read-only
+            // in the form): total = merchandise + shipping + tax.
+            new("originalTotal", "Tạm tính trước khuyến mãi", "number"),
             new("promotionDiscount", "Giảm khuyến mãi tự động", "number"),
-            new("promotionNote", "Giải thích khuyến mãi", "string"),
+            new("merchandiseTotal", "Tiền hàng sau giảm", "number"),
+            new("shippingFee", "Phí vận chuyển", "number"),
+            new("taxAmount", "Thuế", "number"),
+            new("promotionNote", "Giải thích tiền đơn", "string"),
             new("quantity", "Số lượng", "number"),
             new("status", "Trạng thái", "select", ["new", "paid", "pending-approval", "shipped", "cancelled"])
         ]),

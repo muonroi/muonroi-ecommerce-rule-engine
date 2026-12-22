@@ -41,6 +41,8 @@ export function renderPricingSim() {
     </div>
     ${fieldHtml('Shop', selectInput('__tenant', cart.tenantId, [['default','Muonroi Store'],['fashion-shop','Fashion Shop']]))}
     ${fieldHtml('Hạng khách', selectInput('__tier', cart.tier, [['standard','Thường'],['silver','Bạc'],['gold','Vàng'],['vip','VIP']]))}
+    ${fieldHtml('Số năm gắn bó của khách mẫu', `<input data-cart="loyaltyYears" type="number" min="0" value="${cart.loyaltyYears}"/>`,
+      'Đầu vào của giảm thân thiết: từ 2 năm giảm 2%, từ 5 năm giảm 5%. Mẫu VIP đặt sẵn 6 năm — sửa tại đây nếu muốn xem khách mới.')}
     <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
       <div>${fieldHtml('Đơn giá (₫)', `<input data-cart="unitPrice" type="number" value="${cart.unitPrice}"/>`)}</div>
       <div>${fieldHtml('Số lượng', `<input data-cart="quantity" type="number" value="${cart.quantity}"/>`)}</div>

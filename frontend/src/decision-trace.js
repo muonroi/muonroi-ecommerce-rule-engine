@@ -54,7 +54,9 @@ export function decisionTraceHtml(trace) {
     <h3>Cây giải thích: vì sao ra kết quả này?</h3>
     <p class="muted">Từng quy tắc và từng bước theo thứ tự chạy — bước nào
       <strong>đã áp dụng</strong>, bước nào <strong>không áp dụng</strong> và vì sao,
-      kèm giá trị trước → sau. Bấm vào “bước con” để xem từng dòng của bảng quyết định.</p>
+      kèm giá trị trước → sau. Cộng các dòng “Ảnh hưởng lên tổng tiền” của từng
+      bước sẽ ra đúng tổng cộng (bước Tổng kết chỉ chốt số, không cộng thêm).
+      Bấm vào “bước con” để xem từng dòng của bảng quyết định.</p>
     ${root.reason ? `<p class="decision-note">${esc(root.reason)}</p>` : ''}
     <ul class="dt-tree">${(root.children || []).map(c => nodeHtml(c, 1)).join('')}</ul>
     ${trace.sourceLabel ? `<p class="muted dt-source">${esc(trace.sourceLabel)}${trace.durationMs ? ` · chạy trong ${Math.round(trace.durationMs)} ms` : ''}</p>` : ''}

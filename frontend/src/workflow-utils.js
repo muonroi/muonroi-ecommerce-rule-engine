@@ -608,7 +608,9 @@ const VALUE_LABELS = {standard:'Thường', silver:'Bạc', gold:'Vàng', vip:'V
   success:'Thành công', failed:'Thất bại', partial:'Xong nhưng có lỗi',
   skipped:'Bỏ qua', error:'Lỗi', running:'Đang chạy', suspended:'Tạm ngưng',
   approve:'Duyệt tự động', review:'Cần duyệt tay', reject:'Từ chối',
-  applied:'Đã áp dụng', rejected:'Không áp dụng', none:'Không có'};
+  applied:'Đã áp dụng', rejected:'Không áp dụng', none:'Không có',
+  'VN-HCM':'TP.HCM', 'VN-HN':'Hà Nội', 'VN-OTHER':'Tỉnh khác', INTL:'Quốc tế',
+  VN:'Việt Nam', US:'Hoa Kỳ', DE:'Đức'};
 export const optionLabel = value => VALUE_LABELS[String(value)] || String(value);
 
 /* Options for a condition/setField "field" picker, as panel fieldOptions.

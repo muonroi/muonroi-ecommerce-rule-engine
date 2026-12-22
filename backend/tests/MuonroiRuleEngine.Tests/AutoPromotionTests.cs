@@ -186,7 +186,8 @@ public sealed class AutoPromotionTests(ApiFactory factory) : IClassFixture<ApiFa
         await SaveWizardAsync(token, tenantId,
             "KM đơn thật " + Guid.NewGuid().ToString("N")[..8]);
 
-        // Tạo đơn trong Dữ liệu: 600.000 → phải trả 540.000, hiện rõ khoản giảm.
+        // Tạo đơn trong Dữ liệu: 600.000 − 60.000 + thuế 43.200 = phải trả
+        // 583.200, khớp xem trước wizard (P6-A), hiện rõ từng thành phần.
         JsonElement created = await SendAsync(token, HttpMethod.Post,
             $"/api/dynamic/orders?tenantId={tenantId}", new
             {
@@ -197,21 +198,25 @@ public sealed class AutoPromotionTests(ApiFactory factory) : IClassFixture<ApiFa
         int recordId = created.GetProperty("record").GetProperty("id").GetInt32();
         Assert.Equal(600_000m, data.GetProperty("originalTotal").GetDecimal());
         Assert.Equal(60_000m, data.GetProperty("promotionDiscount").GetDecimal());
-        Assert.Equal(540_000m, data.GetProperty("total").GetDecimal());
+        Assert.Equal(540_000m, data.GetProperty("merchandiseTotal").GetDecimal());
+        Assert.Equal(0m, data.GetProperty("shippingFee").GetDecimal());
+        Assert.Equal(43_200m, data.GetProperty("taxAmount").GetDecimal());
+        Assert.Equal(583_200m, data.GetProperty("total").GetDecimal());
         Assert.Contains("không cần mã", data.GetProperty("promotionNote").GetString());
 
-        // Sửa đơn mà không đổi tổng hiển thị (540.000) → không giảm đôi.
+        // Sửa đơn mà không đổi tổng hiển thị (583.200) → không giảm/thuế đôi.
         JsonElement edited = await SendAsync(token, HttpMethod.Put,
             $"/api/dynamic/orders/{recordId}?tenantId={tenantId}", new
             {
                 code = "DH-AUTO-1", customerName = "Nguyễn Văn A",
-                total = 540_000m, quantity = 2, status = "paid"
+                total = 583_200m, quantity = 2, status = "paid"
             });
         JsonElement editedData = edited.GetProperty("record").GetProperty("data");
-        Assert.Equal(540_000m, editedData.GetProperty("total").GetDecimal());
+        Assert.Equal(583_200m, editedData.GetProperty("total").GetDecimal());
         Assert.Equal(60_000m, editedData.GetProperty("promotionDiscount").GetDecimal());
 
-        // Đơn dưới ngưỡng: giữ nguyên tiền, ghi lý do.
+        // Đơn dưới ngưỡng: không giảm, nhưng vẫn thuế 8% như xem trước
+        // (400.000 + 32.000 = 432.000), ghi lý do.
         JsonElement small = await SendAsync(token, HttpMethod.Post,
             $"/api/dynamic/orders?tenantId={tenantId}", new
             {
@@ -219,7 +224,8 @@ public sealed class AutoPromotionTests(ApiFactory factory) : IClassFixture<ApiFa
                 total = 400_000m, quantity = 1, status = "new"
             }, HttpStatusCode.Created);
         JsonElement smallData = small.GetProperty("record").GetProperty("data");
-        Assert.Equal(400_000m, smallData.GetProperty("total").GetDecimal());
+        Assert.Equal(432_000m, smallData.GetProperty("total").GetDecimal());
+        Assert.Equal(32_000m, smallData.GetProperty("taxAmount").GetDecimal());
         Assert.Equal(0m, smallData.GetProperty("promotionDiscount").GetDecimal());
         Assert.Contains("chưa đạt đơn tối thiểu 500.000đ",
             smallData.GetProperty("promotionNote").GetString());
@@ -245,7 +251,7 @@ public sealed class AutoPromotionTests(ApiFactory factory) : IClassFixture<ApiFa
         JsonElement importedOrder = orders.EnumerateArray()
             .Select(o => o.GetProperty("data"))
             .Single(d => d.TryGetProperty("code", out JsonElement code) && code.GetString() == "DH-AUTO-3");
-        Assert.Equal(540_000m, importedOrder.GetProperty("total").GetDecimal());
+        Assert.Equal(583_200m, importedOrder.GetProperty("total").GetDecimal());
         Assert.Equal(60_000m, importedOrder.GetProperty("promotionDiscount").GetDecimal());
 
         // Audit áp dụng cho đơn Dữ liệu + đơn nhập file.

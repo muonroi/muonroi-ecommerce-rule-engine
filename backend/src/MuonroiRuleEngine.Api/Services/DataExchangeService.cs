@@ -59,7 +59,11 @@ public sealed class DataExchangeService(AppDbContext db, AuditService? audit = n
         [
             new("code", "Mã đơn", ["code", "mã đơn", "ma don", "mã đơn hàng", "order code", "ordercode"], "DH-001"),
             new("customerName", "Khách hàng", ["customername", "khách hàng", "khach hang", "tên khách", "customer", "name"], "Nguyễn Văn A"),
-            new("total", "Tổng tiền", ["total", "tổng tiền", "tong tien", "tổng", "thành tiền"], "540000"),
+            // Nhập tạm tính trước khuyến mãi/thuế/ship; máy chủ chốt tổng
+            // phải trả như xem trước wizard (P6-A).
+            new("total", "Tổng tiền (tạm tính, chưa thuế/ship)", ["total", "tổng tiền", "tong tien", "tổng", "thành tiền", "tạm tính", "tổng phải trả (gồm thuế/phí ship)", "tổng tiền (tạm tính, chưa thuế/ship)"], "600000"),
+            new("region", "Khu vực giao", ["region", "khu vực giao", "khu vực"], "VN-HCM"),
+            new("country", "Quốc gia giao hàng", ["country", "quốc gia giao hàng", "quốc gia"], "VN"),
             new("quantity", "Số lượng", ["quantity", "số lượng", "so luong", "sl"], "2"),
             new("status", "Trạng thái", ["status", "trạng thái", "trang thai", "tình trạng"], "paid")
         ]
@@ -71,9 +75,12 @@ public sealed class DataExchangeService(AppDbContext db, AuditService? audit = n
     /// discounting the already-discounted total a second time (P5-A).</summary>
     private static readonly Column[] OrderRoundTripColumns =
     [
-        new("originalTotal", "Tổng trước khuyến mãi", ["originaltotal", "tổng trước khuyến mãi"], ""),
+        new("originalTotal", "Tạm tính trước khuyến mãi", ["originaltotal", "tổng trước khuyến mãi", "tạm tính trước khuyến mãi"], ""),
         new("promotionDiscount", "Giảm khuyến mãi tự động", ["promotiondiscount", "giảm khuyến mãi tự động"], ""),
-        new("promotionNote", "Giải thích khuyến mãi", ["promotionnote", "giải thích khuyến mãi"], "")
+        new("merchandiseTotal", "Tiền hàng sau giảm", ["merchandisetotal", "tiền hàng sau giảm"], ""),
+        new("shippingFee", "Phí vận chuyển", ["shippingfee", "phí vận chuyển"], ""),
+        new("taxAmount", "Thuế", ["taxamount", "thuế"], ""),
+        new("promotionNote", "Giải thích tiền đơn", ["promotionnote", "giải thích khuyến mãi", "giải thích tiền đơn"], "")
     ];
 
     public static bool CanImport(string entity) => ImportColumns.ContainsKey(entity.ToLowerInvariant());
@@ -338,11 +345,17 @@ public sealed class DataExchangeService(AppDbContext db, AuditService? audit = n
             ["code"] = cell("code"), ["customerName"] = customerName, ["total"] = total,
             ["quantity"] = quantity, ["status"] = status
         };
+        if (cell("region").Length > 0) record["region"] = cell("region");
+        if (cell("country").Length > 0) record["country"] = cell("country");
         // Export round-trip columns (see OrderRoundTripColumns).
         if (cell("originalTotal").Length > 0)
-            record["originalTotal"] = RequiredNumber(cell("originalTotal"), "Tổng trước khuyến mãi");
+            record["originalTotal"] = RequiredNumber(cell("originalTotal"), "Tạm tính trước khuyến mãi");
         if (cell("promotionDiscount").Length > 0)
             record["promotionDiscount"] = RequiredNumber(cell("promotionDiscount"), "Giảm khuyến mãi tự động");
+        if (cell("shippingFee").Length > 0)
+            record["shippingFee"] = RequiredNumber(cell("shippingFee"), "Phí vận chuyển");
+        if (cell("taxAmount").Length > 0)
+            record["taxAmount"] = RequiredNumber(cell("taxAmount"), "Thuế");
         return record;
     }
 

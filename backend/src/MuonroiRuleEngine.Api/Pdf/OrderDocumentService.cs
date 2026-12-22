@@ -47,11 +47,21 @@ public sealed class OrderDocumentService(IMPdfService pdf, IDocumentExporter exp
             .MasterField("Khu vực giao hàng", req.Region);
         if (!string.IsNullOrWhiteSpace(req.CouponCode))
             builder.MasterField("Mã giảm giá", req.CouponCode);
+        builder.MasterField("Tạm tính tiền hàng", VndMoney.Format(res.Subtotal, res.Currency));
+        // P6-A: each stacked discount is its own master field with its own
+        // name/rate/amount — the same InvoiceMoneyLines the PDF preview
+        // prints, so invoice PDF, Excel and Word (same report model) agree
+        // line for line and sum exactly to the total discount.
+        var discountLines = InvoiceMoneyLines.DiscountLines(res);
+        if (discountLines.Count == 0)
+            builder.MasterField("Giảm giá", "-" + VndMoney.Format(0m, res.Currency));
+        foreach (InvoiceMoneyLines.Line line in discountLines)
+            builder.MasterField(line.Label,
+                (line.Amount < 0 ? "-" : "+") +
+                VndMoney.Format(Math.Abs(line.Amount), res.Currency));
         builder
-            .MasterField("Tạm tính tiền hàng", VndMoney.Format(res.Subtotal, res.Currency))
-            .MasterField("Giảm giá", "-" + VndMoney.Format(res.TotalDiscountAmount, res.Currency))
             .MasterField("Phí vận chuyển", VndMoney.Format(res.ShippingFee, res.Currency))
-            .MasterField("Thuế", VndMoney.Format(res.TaxAmount, res.Currency))
+            .MasterField($"Thuế ({VndMoney.Percent(res.TaxRate)})", VndMoney.Format(res.TaxAmount, res.Currency))
             .MasterField("TỔNG THANH TOÁN", VndMoney.Format(res.GrandTotal, res.Currency))
             .Column("Sản phẩm", i => i.Name, widthPercent: 32)
             .Column("Mã SKU", i => i.Sku, widthPercent: 15)

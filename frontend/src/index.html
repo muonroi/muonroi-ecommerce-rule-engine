@@ -184,12 +184,14 @@ async function evaluate() {
     headers:{'Content-Type':'application/json'}, body:JSON.stringify(payload())});
   const d = await res.json();
   if (!res.ok) { $('result').innerHTML = '<pre>'+esc(JSON.stringify(d,null,2))+'</pre>'; $('status').textContent=''; return; }
-  const couponLabel = d.couponStatus === 'applied'
-    ? 'Coupon ' + esc(d.couponCode || '') + ' (bạn đã nhập)' : 'Coupon (không áp)';
+  /* Mỗi khoản giảm một dòng đúng tên/tỷ lệ/số tiền từ breakdown của máy
+     chủ (P6-A): không gộp thành "Giảm giá (2%)" cho tổng giảm 12%. */
+  const discountRows = (d.breakdown || [])
+    .filter(l => l.applied && l.amount !== 0 && ['discount','coupon','adjustment'].includes(l.kind))
+    .map(l => [esc(l.label), (l.amount < 0 ? '-' : '+') + money(Math.abs(l.amount))]);
   const rows = [
     ['Tạm tính', money(d.subtotal)],
-    ['Giảm giá ('+(d.totalDiscountRate*100).toFixed(0)+'%)', '-'+money(d.discountAmount)],
-    [couponLabel, '-'+money(d.couponDiscountAmount)],
+    ...(discountRows.length ? discountRows : [['Giảm giá', '-'+money(0)]]),
     ['Vận chuyển', money(d.shippingFee)],
     ['Thuế ('+(d.taxRate*100).toFixed(0)+'%)', money(d.taxAmount)],
     ['<b>Tổng cộng</b>', '<b>'+money(d.grandTotal)+'</b>']

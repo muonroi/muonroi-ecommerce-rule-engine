@@ -18,8 +18,11 @@ const TIERS = [['', 'Mọi hạng khách'], ['standard', 'Thường'], ['silver'
   ['gold', 'Vàng'], ['vip', 'VIP']];
 /* Mặc định khách Thường (P4-B): thấy đúng khoản giảm của khuyến mãi này
    trước; chọn VIP khi muốn kiểm tra mức giảm chồng tối đa. */
-const SAMPLE_TIERS = [['standard', 'Thường — mặc định, ít ưu đãi nhất'], ['silver', 'Bạc'],
-  ['gold', 'Vàng'], ['vip', 'VIP — thấy giảm chồng nhiều nhất']];
+/* Số năm gắn bó của khách mẫu hiện ngay trên lựa chọn (P6-A): đây là đầu
+   vào của giảm thân thiết, không phải giả định ẩn. */
+const SAMPLE_TIERS = [['standard', 'Thường, gắn bó 0 năm — mặc định, ít ưu đãi nhất'],
+  ['silver', 'Bạc, gắn bó 2 năm'], ['gold', 'Vàng, gắn bó 3 năm'],
+  ['vip', 'VIP, gắn bó 6 năm — thấy giảm chồng nhiều nhất']];
 
 let previewSeq = 0;
 let lastPreview = null;
