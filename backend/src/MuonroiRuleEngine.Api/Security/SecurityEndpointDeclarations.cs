@@ -205,6 +205,8 @@ public sealed class SecurityEndpointDeclarations : IApplicationModelConvention
         ["GET api/studio/golden-orders"] = null,
         ["POST api/studio/golden-orders/capture"] = Permissions.WorkflowsManage,
         ["POST api/studio/golden-orders/run"] = null,
+        ["POST api/studio/golden-orders/compare-published"] = null,
+        ["POST api/studio/workflows/quota-blocked"] = Permissions.WorkflowsManage,
         ["POST api/studio/workflows/{id:int}/duplicate"] = Permissions.WorkflowsManage,
         ["PUT api/studio/workflows/{id:int}/rename"] = Permissions.WorkflowsManage,
         ["DELETE api/studio/workflows/{id:int}"] = Permissions.WorkflowsManage,

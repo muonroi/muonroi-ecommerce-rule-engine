@@ -20,7 +20,9 @@ namespace MuonroiRuleEngine.Api.Services;
 /// and persists the baseline JSON per tenant. Money outputs are compared
 /// exactly (core default tolerance 0): a 1đ move is reported.
 /// </summary>
-public sealed class GoldenOrderService(AppDbContext db, PricingService pricing)
+public sealed class GoldenOrderService(
+    AppDbContext db, PricingService pricing,
+    WorkflowSimulationService simulation)
 {
     public const string SetName = "don-mau";
 
@@ -44,14 +46,23 @@ public sealed class GoldenOrderService(AppDbContext db, PricingService pricing)
         string Key, string Label, object? Expected, object? Actual,
         decimal? Delta, string Text);
 
+    /// <summary>One sample order in a report. Expected = mốc/bản đang
+    /// chạy, Actual = kết quả mới/bản đang sửa; GrandDelta = Actual −
+    /// Expected for the headline total (null when the case errored).</summary>
     public sealed record CaseLine(
         string Name, string Status, string StatusLabel,
-        IReadOnlyList<DiffLine> Diffs, string? Error);
+        IReadOnlyList<DiffLine> Diffs, string? Error,
+        decimal? ExpectedGrandTotal = null,
+        decimal? ActualGrandTotal = null,
+        decimal? GrandDelta = null);
 
+    /// <param name="Kind">"baseline" = so với mốc đã lưu;
+    /// "published" = so bản đang sửa (graph) với bản ĐANG CHẠY thật.</param>
     public sealed record RunReport(
         bool HasBaseline, int Version, bool Passed,
         int PassedCount, int ChangedCount, int ErrorCount, int TotalCount,
-        IReadOnlyList<CaseLine> Cases, string Summary);
+        IReadOnlyList<CaseLine> Cases, string Summary,
+        string Kind = "baseline");
 
     /// <summary>The fixed sample orders. Inputs are stored in the baseline
     /// JSON, so replays always price the identical orders.</summary>
@@ -161,6 +172,112 @@ public sealed class GoldenOrderService(AppDbContext db, PricingService pricing)
             passed, changed, errors, cases.Count, cases, summary);
     }
 
+    /// <summary>
+    /// P6-B (blind vòng 8): bộ hồi quy so với bản ĐANG CHẠY, không cần
+    /// lưu mốc trước và không so với "không giảm". Mỗi đơn mẫu chạy hai
+    /// lượt: (1) tính giá thật hiện tại của shop (khuyến mãi/quy tắc đã
+    /// xuất bản — đúng số khách đang trả), (2) chạy thử graph đang sửa
+    /// (wizard khuyến mãi hoặc canvas) trên cùng đơn. Báo từng case
+    /// PASS/ĐỔI kèm delta tiền (bản đang sửa − bản đang chạy).
+    /// </summary>
+    public async Task<RunReport> CompareWithPublishedAsync(
+        string tenantId, WorkflowGraph? graph, CancellationToken ct)
+    {
+        if (graph is null || graph.Nodes is null || graph.Nodes.Count == 0)
+            throw new ArgumentException(
+                "Chưa có quy trình/khuyến mãi đang sửa để so sánh. Hãy mở " +
+                "wizard khuyến mãi hoặc quy trình tính giá trên canvas, " +
+                "rồi bấm “So với bản đang chạy” lại.");
+        var cases = new List<CaseLine>();
+        foreach (GoldenCase goldenCase in SampleCases())
+        {
+            try
+            {
+                // (1) Bản đang chạy thật: không loại trừ khuyến mãi nào.
+                PricingRequest publishedRequest = BuildRequest(tenantId, goldenCase);
+                (PricingResponse published, _) = await pricing.EvaluateAsync(
+                    publishedRequest, "golden-published", ct, persistAudit: false);
+                // (2) Bản đang sửa: mô phỏng graph trên cùng đơn mẫu.
+                SimulateWorkflowResponse sim = await simulation.SimulateAsync(
+                    new SimulateWorkflowRequest
+                    {
+                        Graph = graph,
+                        Request = BuildRequest(tenantId, goldenCase)
+                    }, ct);
+                if (!sim.IsValid || sim.Result is null)
+                    throw new ArgumentException(
+                        "Bộ đơn mẫu chỉ so được quy trình tính giá/khuyến " +
+                        "mãi. Quy trình đang mở chưa chạy thử tính giá được: " +
+                        string.Join(" ", sim.Errors.Select(e => e.Message)));
+                cases.Add(CompareCase(goldenCase.Name, published, sim.Result));
+            }
+            catch (ArgumentException) { throw; }
+            catch (Exception ex)
+            {
+                cases.Add(new CaseLine(goldenCase.Name, "error", "LỖI", [],
+                    $"Đơn mẫu này chạy lỗi: {ex.Message}"));
+            }
+        }
+        int passed = cases.Count(c => c.Status == "passed");
+        int changed = cases.Count(c => c.Status == "changed");
+        int errors = cases.Count(c => c.Status == "error");
+        string summary = changed == 0 && errors == 0
+            ? $"PASS cả {cases.Count} đơn mẫu: bản bạn đang sửa cho " +
+              "kết quả tiền y hệt bản đang chạy thật — xuất bản sẽ không " +
+              "đổi tiền của các đơn mẫu này."
+            : $"Có {changed} đơn mẫu ĐỔI tiền so với bản đang chạy thật" +
+              (errors > 0 ? $" và {errors} đơn chạy lỗi" : "") +
+              $" ({passed}/{cases.Count} đơn PASS giữ nguyên). Cột " +
+              "“Chênh” là bản đang sửa trừ bản đang chạy: âm là khách " +
+              "trả ít hơn, dương là khách trả nhiều hơn. Kiểm tra từng " +
+              "đơn dưới đây trước khi xuất bản.";
+        return new RunReport(true, 0, changed == 0 && errors == 0,
+            passed, changed, errors, cases.Count, cases, summary,
+            Kind: "published");
+    }
+
+    private static CaseLine CompareCase(
+        string name, PricingResponse published, PricingResponse draft)
+    {
+        (string Key, decimal Expected, decimal Actual)[] money =
+        [
+            ("grandTotal", published.GrandTotal, draft.GrandTotal),
+            ("totalDiscountAmount", published.TotalDiscountAmount,
+                draft.TotalDiscountAmount),
+            ("merchandiseTotal", published.MerchandiseTotal,
+                draft.MerchandiseTotal),
+            ("shippingFee", published.ShippingFee, draft.ShippingFee),
+            ("taxAmount", published.TaxAmount, draft.TaxAmount)
+        ];
+        var diffs = money
+            .Where(m => m.Expected != m.Actual)
+            .Select(m =>
+            {
+                decimal delta = m.Actual - m.Expected;
+                string labelVi = OutputLabels.GetValueOrDefault(m.Key, m.Key);
+                return new DiffLine(m.Key, labelVi, m.Expected, m.Actual,
+                    delta,
+                    $"{labelVi}: bản đang chạy {VndMoney.Format(m.Expected)} " +
+                    $"→ bản đang sửa {VndMoney.Format(m.Actual)} " +
+                    $"(chênh {(delta >= 0 ? "+" : "−")}" +
+                    $"{VndMoney.Format(Math.Abs(delta))})");
+            })
+            .ToList();
+        if (!string.Equals(published.Decision, draft.Decision,
+                StringComparison.OrdinalIgnoreCase))
+            diffs.Add(new DiffLine("decision", OutputLabels["decision"],
+                published.Decision, draft.Decision, null,
+                $"Quyết định duyệt đơn: bản đang chạy {published.Decision} " +
+                $"→ bản đang sửa {draft.Decision}"));
+        bool changed = diffs.Count > 0;
+        return new CaseLine(name,
+            changed ? "changed" : "passed",
+            changed ? "ĐỔI" : "PASS — giữ nguyên",
+            diffs, null,
+            published.GrandTotal, draft.GrandTotal,
+            draft.GrandTotal - published.GrandTotal);
+    }
+
     private async Task<GoldenBaselineRecord?> FindAsync(
         string tenantId, CancellationToken ct) =>
         await db.GoldenBaselines
@@ -168,6 +285,15 @@ public sealed class GoldenOrderService(AppDbContext db, PricingService pricing)
 
     private async Task<IReadOnlyDictionary<string, object?>> ExecuteCaseAsync(
         string tenantId, GoldenCase goldenCase, CancellationToken ct)
+    {
+        (PricingResponse response, _) = await pricing.EvaluateAsync(
+            BuildRequest(tenantId, goldenCase), "golden", ct,
+            persistAudit: false);
+        return Outputs(response);
+    }
+
+    private static PricingRequest BuildRequest(
+        string tenantId, GoldenCase goldenCase)
     {
         IReadOnlyDictionary<string, object?> inputs = goldenCase.Inputs;
         string tier = inputs.GetValueOrDefault("tier")?.ToString() ?? "standard";
@@ -177,7 +303,7 @@ public sealed class GoldenOrderService(AppDbContext db, PricingService pricing)
             inputs.GetValueOrDefault("subtotal") ?? 0m, CultureInfo.InvariantCulture);
         string? coupon = inputs.GetValueOrDefault("couponCode")?.ToString();
         string region = inputs.GetValueOrDefault("region")?.ToString() ?? "VN-HCM";
-        var request = new PricingRequest
+        return new PricingRequest
         {
             TenantId = tenantId,
             Customer = new CustomerInput
@@ -197,9 +323,11 @@ public sealed class GoldenOrderService(AppDbContext db, PricingService pricing)
             CouponCode = string.IsNullOrWhiteSpace(coupon) ? null : coupon,
             Region = region, Country = "VN"
         };
-        (PricingResponse response, _) = await pricing.EvaluateAsync(
-            request, "golden", ct, persistAudit: false);
-        return new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase)
+    }
+
+    private static IReadOnlyDictionary<string, object?> Outputs(
+        PricingResponse response) =>
+        new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase)
         {
             ["grandTotal"] = response.GrandTotal,
             ["totalDiscountAmount"] = response.TotalDiscountAmount,
@@ -208,15 +336,14 @@ public sealed class GoldenOrderService(AppDbContext db, PricingService pricing)
             ["taxAmount"] = response.TaxAmount,
             ["decision"] = response.Decision
         };
-    }
 
     private static CaseLine ToCaseLine(GoldenCaseResult result)
     {
         (string status, string label) = result.Status switch
         {
-            GoldenCaseStatus.Passed => ("passed", "Giữ nguyên"),
-            GoldenCaseStatus.Changed => ("changed", "Đã đổi"),
-            _ => ("error", "Chạy lỗi")
+            GoldenCaseStatus.Passed => ("passed", "PASS — giữ nguyên"),
+            GoldenCaseStatus.Changed => ("changed", "ĐỔI"),
+            _ => ("error", "LỖI")
         };
         var diffs = result.Diffs.Select(diff =>
         {
@@ -229,9 +356,15 @@ public sealed class GoldenOrderService(AppDbContext db, PricingService pricing)
             return new DiffLine(diff.Key, labelVi, diff.Expected, diff.Actual,
                 diff.NumericDelta, text);
         }).ToList();
+        DiffLine? grand = diffs.FirstOrDefault(d => d.Key == "grandTotal");
         return new CaseLine(result.Name, status, label, diffs,
             result.Error is null ? null
-                : $"Đơn mẫu này chạy lỗi: {result.Error}");
+                : $"Đơn mẫu này chạy lỗi: {result.Error}",
+            grand?.Expected is null ? null
+                : Convert.ToDecimal(grand.Expected, CultureInfo.InvariantCulture),
+            grand?.Actual is null ? null
+                : Convert.ToDecimal(grand.Actual, CultureInfo.InvariantCulture),
+            grand?.Delta);
     }
 
     private static string Money(object? value) => value is null

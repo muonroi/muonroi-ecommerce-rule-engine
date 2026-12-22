@@ -237,6 +237,7 @@ const AUDIT_ACTION_LABELS = {
   'promotion.wizard.publish': 'Xuất bản khuyến mãi', 'promotion.wizard.save': 'Lưu khuyến mãi',
   'demo.session.create': 'Tạo phiên dùng thử', 'auth.logout': 'Đăng xuất',
   'quota.blocked': 'Bị chặn hạn mức (quota)',
+  'golden.capture': 'Lưu mốc bộ đơn mẫu',
   'plan.gate_blocked': 'Bị chặn tính năng gói Pro',
   'workflow.publish': 'Xuất bản quy trình',
   'pricing.simulate': 'Chạy thử tính giá',

@@ -437,6 +437,8 @@ html.app-dark #toast{background:#e6f2f2;color:#10201f}
 .promo-amount{text-align:right;font-weight:700;white-space:nowrap}
 .promo-note{color:var(--muted);font-size:12.5px;line-height:1.45;margin-top:2px}
 .promo-line-off{opacity:.72}
+.golden-panel .table-wrap table{min-width:520px}
+.golden-diffs{margin:4px 0 0;padding-left:18px;color:var(--muted);font-size:12.5px}
 .promo-actions{margin-top:14px;justify-content:space-between}
 .promo-actions-right{display:flex;gap:8px;flex-wrap:wrap}
 html.app-dark .promo-warning{background:#2a2410;border-color:#6b5a1e;color:#f0d98c}

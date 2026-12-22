@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.Mvc;
 using MuonroiRuleEngine.Api.Data;
+using MuonroiRuleEngine.Api.Domain;
 using MuonroiRuleEngine.Api.Services;
 
 namespace MuonroiRuleEngine.Api.Controllers;
@@ -20,6 +21,8 @@ public sealed class GoldenOrdersController(
     UserAuthService userAuth) : ControllerBase
 {
     public sealed record TenantInput(string? TenantId);
+
+    public sealed record CompareInput(string? TenantId, WorkflowGraph? Graph);
 
     [HttpGet]
     public async Task<IActionResult> Get(
@@ -51,6 +54,31 @@ public sealed class GoldenOrdersController(
                 $"({info.CaseNames.Count} đơn: {string.Join("; ", info.CaseNames)}).",
                 actorUserId: actor?.Id ?? 0, targetType: "GoldenSet", ct: ct);
             return Ok(info);
+        }
+        catch (UnknownTenantException ex)
+        {
+            return BadRequest(new { error = ex.Message });
+        }
+    }
+
+    /// <summary>P6-B: so graph đang sửa (wizard/canvas) với bản ĐANG
+    /// CHẠY thật trên bộ 5 đơn mẫu — PASS/ĐỔI + delta tiền từng case,
+    /// không cần lưu mốc trước.</summary>
+    [HttpPost("compare-published")]
+    public async Task<IActionResult> ComparePublished(
+        [FromBody] CompareInput input, CancellationToken ct)
+    {
+        TenantScope.Result scope = await tenantScope.ResolveAsync(
+            db, HttpContext, input.TenantId ?? "default", ct);
+        if (!scope.Ok) return scope.Error!;
+        try
+        {
+            return Ok(await golden.CompareWithPublishedAsync(
+                scope.TenantId!, input.Graph, ct));
+        }
+        catch (ArgumentException ex)
+        {
+            return BadRequest(new { error = ex.Message });
         }
         catch (UnknownTenantException ex)
         {

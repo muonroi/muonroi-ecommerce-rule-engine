@@ -39,6 +39,7 @@ export function renderPricingSim() {
       <button class="chip" data-cart-preset="standard">Khách thường</button>
       <button class="chip" data-cart-preset="stock">Hết hàng</button>
     </div>
+    ${couponPresetHint()}
     ${fieldHtml('Shop', selectInput('__tenant', cart.tenantId, [['default','Muonroi Store'],['fashion-shop','Fashion Shop']]))}
     ${fieldHtml('Hạng khách', selectInput('__tier', cart.tier, [['standard','Thường'],['silver','Bạc'],['gold','Vàng'],['vip','VIP']]))}
     ${fieldHtml('Số năm gắn bó của khách mẫu', `<input data-cart="loyaltyYears" type="number" min="0" value="${cart.loyaltyYears}"/>`,
@@ -73,6 +74,26 @@ export function renderPricingSim() {
     }));
   $('simRun').addEventListener('click', () => runPricingSim(true));
   $('simPdf').addEventListener('click', downloadSimPdf);
+}
+
+/* Preset VIP nhập mã WELCOME10 chỉ giảm thật khi quy trình chấp nhận
+   coupon: graph wizard khuyến mãi (một khoản cộng thêm) vẫn xét mã của
+   shop như đơn thật; quy trình tính giá tự dựng chưa có bước Coupon
+   thì mã không được áp — nói rõ ngay tại preset, không để kết quả tự
+   mâu thuẫn (blind vòng 8). */
+function couponPresetHint() {
+  const nodes = S.graph?.nodes || [];
+  const isWizard = S.graph?.metadata?.source === 'promotion-wizard';
+  if (isWizard)
+    return `<p class="hint">Đây là graph khuyến mãi của wizard: mã coupon
+      khách nhập (vd WELCOME10) vẫn được xét như đơn thật đang chạy,
+      cộng thêm khoản khuyến mãi này.</p>`;
+  if (!nodes.some(n => n.type === 'coupon'))
+    return `<p class="hint">Quy trình hiện tại chưa có bước <b>Coupon</b>
+      nên mã WELCOME10 của preset VIP sẽ <b>không được áp</b> trong lượt
+      chạy thử này. Thêm bước Coupon (chấp nhận mã WELCOME10) nếu muốn
+      quy trình dùng mã giảm giá.</p>`;
+  return '';
 }
 
 export function pricingResultHtml(r, b) {
@@ -118,7 +139,7 @@ export function pricingResultHtml(r, b) {
   return `<div class="result-big decision-${esc(r.decision)}">${decisionLabel}</div>
     ${stackingHtml}
     <p>Tổng cộng <strong>${money(r.grandTotal)}</strong>
-    ${b ? `· so với quy trình gốc <strong>${S.simResult.deltaVsBaseline <= 0 ? 'giảm' : 'tăng'} ${money(Math.abs(S.simResult.deltaVsBaseline))}</strong>` : ''}</p>
+    ${b ? `· so với giá gốc của shop trước các bước trên canvas <strong>${S.simResult.deltaVsBaseline <= 0 ? 'giảm' : 'tăng'} ${money(Math.abs(S.simResult.deltaVsBaseline))}</strong>` : ''}</p>
     <div class="waterfall">
       ${bar('Tạm tính', r.subtotal)}
       ${bar('Giảm giá', -r.discountAmount, 'negative')}

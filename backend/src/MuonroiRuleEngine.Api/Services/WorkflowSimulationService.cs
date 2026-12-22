@@ -149,14 +149,23 @@ public sealed class WorkflowSimulationService(
         if (string.IsNullOrEmpty(acceptedCoupon)) acceptedCoupon = null;
         string? couponGateStatus = null;
         string? couponGateNote = null;
-        if (enteredCoupon is not null && couponNode is null)
+        // P6-B: graph wizard khuyến mãi chỉ là MỘT khuyến mãi cộng thêm
+        // vào tính giá thật, không phải toàn bộ pipeline — xuất bản nó
+        // không tắt coupon đang có của shop. Gate coupon theo bước trên
+        // graph (đúng cho quy trình tính giá tự dựng) từng làm preset
+        // VIP + WELCOME10 báo "coupon không áp vì thiếu bước coupon"
+        // trên graph wizard 3 bước, trong khi đơn thật vẫn được giảm mã.
+        bool isWizardGraph = graph.Metadata.TryGetValue("source", out string? src)
+            && src == "promotion-wizard";
+        if (!isWizardGraph && enteredCoupon is not null && couponNode is null)
         {
             request.CouponCode = null;
             couponGateStatus = "disabled";
             couponGateNote = $"Coupon {enteredCoupon} không được áp: quy trình chưa có bước " +
                 "Coupon đang được nối, nên mã bạn nhập không được xét.";
         }
-        else if (enteredCoupon is not null && acceptedCoupon is not null &&
+        else if (!isWizardGraph && enteredCoupon is not null &&
+                 acceptedCoupon is not null &&
                  !string.Equals(enteredCoupon, acceptedCoupon, StringComparison.Ordinal))
         {
             request.CouponCode = null;
@@ -332,7 +341,43 @@ public sealed class WorkflowSimulationService(
                     break;
                 }
                 case "coupon":
-                    if (GetBool(node, "enabled") == false)
+                    if (isWizardGraph)
+                    {
+                        // Bước coupon của wizard = khuyến mãi mã đang tạo;
+                        // coupon khách nhập vẫn xét theo tính giá thật.
+                        bool mine = enteredCoupon is not null &&
+                            acceptedCoupon is not null &&
+                            string.Equals(enteredCoupon, acceptedCoupon,
+                                StringComparison.Ordinal);
+                        if (mine && couponAmount > 0 &&
+                            couponStatus == "applied")
+                        {
+                            text = couponNote ?? $"Coupon {enteredCoupon} " +
+                                $"(bạn đã nhập): giảm {VndMoney.Format(couponAmount, shop.Currency)}.";
+                            delta = -couponAmount;
+                        }
+                        else
+                        {
+                            outcome = "notApplied";
+                            delta = 0m;
+                            text = mine
+                                ? $"Khuyến mãi mã {acceptedCoupon} chưa xuất bản " +
+                                  "nên lượt chạy thử này chưa giảm khoản của mã " +
+                                  "đó; xuất bản xong, khách nhập đúng mã sẽ " +
+                                  "được giảm theo cấu hình khuyến mãi."
+                                : $"Khuyến mãi này chỉ giảm khi khách nhập mã " +
+                                  $"{acceptedCoupon}; đơn mẫu " +
+                                  (enteredCoupon is null
+                                      ? "chưa nhập mã nào"
+                                      : $"đang nhập mã {enteredCoupon}") +
+                                  " nên khoản của khuyến mãi này chưa áp. " +
+                                  "Coupon đang có của shop (nếu khách nhập) " +
+                                  "vẫn được xét như bản đang chạy thật.";
+                        }
+                        couponNote ??= baseline.Breakdown
+                            .FirstOrDefault(l => l.Code == "coupon")?.Note;
+                    }
+                    else if (GetBool(node, "enabled") == false)
                     {
                         // Coupon contributes 0 when disabled — a positive
                         // delta here would invent money in the impact sum.
@@ -642,11 +687,22 @@ public sealed class WorkflowSimulationService(
             Reasons = explanations,
             Breakdown = explanation.Lines,
             DecisionExplanation = explanation.DecisionExplanation,
-            Facts = baseline.Facts,
+            // Facts/trace phải chốt theo kết quả mô phỏng cuối cùng,
+            // không giữ tổng/coupon của baseline (blind vòng 8: tổng
+            // nội bộ 486.000đ lệch tổng hiển thị 408.240đ).
+            Facts = SimulatedFacts(baseline.Facts, couponStatus,
+                couponAmount, merchandise, shipping, taxAmount, grandTotal,
+                decision, discountAmount + customDiscount + autoAmount +
+                couponAmount),
             Trace = baseline.Trace,
             DecisionTrace = baseline.DecisionTrace is not null
                 ? DecisionTraceViewBuilder.WithWorkflowNodes(
-                    baseline.DecisionTrace, effects, nodeOutcomes, shop.Currency,
+                    DecisionTraceViewBuilder.ReconcileSimulation(
+                        baseline.DecisionTrace, shop.Currency,
+                        couponStatus, couponNote, couponAmount,
+                        merchandise, shipping, taxAmount, grandTotal,
+                        decision, explanation.DecisionExplanation),
+                    effects, nodeOutcomes, shop.Currency,
                     explanation.DecisionExplanation, nodeChildren)
                 : null,
             DurationMs = baseline.DurationMs,
@@ -658,6 +714,30 @@ public sealed class WorkflowSimulationService(
         response.Explanations = explanations;
         response.PdfDocumentType = pdfType;
         return response;
+    }
+
+    /// <summary>Baseline facts with the simulated money/coupon/decision
+    /// written over them, so Advanced JSON and any fact reader see the
+    /// same totals the result panel shows.</summary>
+    private static Dictionary<string, object?> SimulatedFacts(
+        IReadOnlyDictionary<string, object?> baselineFacts,
+        string couponStatus, decimal couponAmount, decimal merchandise,
+        decimal shipping, decimal taxAmount, decimal grandTotal,
+        string decision, decimal totalDiscountAmount)
+    {
+        var facts = new Dictionary<string, object?>(
+            baselineFacts, StringComparer.OrdinalIgnoreCase)
+        {
+            ["couponStatus"] = couponStatus,
+            ["couponDiscountAmount"] = couponAmount,
+            ["merchandiseTotal"] = merchandise,
+            ["shippingFeeFinal"] = shipping,
+            ["taxAmount"] = taxAmount,
+            ["grandTotal"] = grandTotal,
+            ["decision"] = decision,
+            ["totalDiscountAmount"] = totalDiscountAmount
+        };
+        return facts;
     }
 
     private async Task<(string Effect, decimal? Amount, TraceNodeView? TableTrace)> ApplyDecisionTableAsync(

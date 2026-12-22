@@ -13,6 +13,7 @@ import { switchTab } from './main.js';
 import { ensureQuotaForNewWorkflow, loadMyWorkflows, loadSavedWorkflows, openSavedWorkflow } from './workflows.js';
 import { $, debounce, esc, idempotencyKeyFor, money, toast } from './util.js';
 import { icon } from './icons.js';
+import { mountGoldenPanel } from './golden-orders.js';
 
 const TIERS = [['', 'Mọi hạng khách'], ['standard', 'Thường'], ['silver', 'Bạc'],
   ['gold', 'Vàng'], ['vip', 'VIP']];
@@ -45,7 +46,8 @@ function formValues() {
 
 export async function openPromoWizard() {
   // Đầy hạn mức quy trình thì chặn ngay, không mở wizard rồi chặn lúc lưu.
-  if (!await ensureQuotaForNewWorkflow('Tạo khuyến mãi mới')) return;
+  if (!await ensureQuotaForNewWorkflow('Tạo khuyến mãi mới',
+      $('promoName')?.value.trim() || null)) return;
   $('promoSampleTier').value = 'standard'; // mỗi lần mở lại về khách Thường
   $('promoModal').hidden = false;
   $('promoSaveResult').innerHTML = '';
@@ -187,7 +189,7 @@ async function savePromo(status) {
           ? 'Đã xuất bản và đang bật: đơn thật đủ điều kiện sẽ tự được giảm, không cần mã.'
           : 'Đã xuất bản khuyến mãi. Mở “Quy trình của tôi” để xem hoặc sửa tiếp.')
       : 'Đã lưu nháp khuyến mãi.');
-    loadSavedWorkflows(); loadMyWorkflows(); loadAutoPromotions(); loadGoldenPanel();
+    loadSavedWorkflows(wf.id, wf); loadMyWorkflows(); loadAutoPromotions(); loadGoldenPanel();
   } catch (e) {
     if (e.status === 401 && !authToken()) {
       toast('Hãy bấm “Dùng thử ngay” hoặc đăng nhập ở góc trên trước khi lưu khuyến mãi.', 8000);
@@ -251,70 +253,18 @@ async function loadAutoPromotions() {
 }
 
 
-/* Bộ đơn mẫu (golden set): lưu mốc kết quả tính giá của các đơn mẫu,
-   đổi khuyến mãi/quy tắc xong chạy lại để xem đơn nào đổi tiền và lệch
-   bao nhiêu. Mọi con số do máy chủ tính (GoldenSetRunner của core). */
-async function loadGoldenPanel() {
-  const box = $('promoGolden');
-  if (!box) return;
-  try {
-    const info = await api(
-      `/api/studio/golden-orders?tenantId=${currentTenantId()}`);
-    box.innerHTML = `<div class="promo-note-box" role="note">
-      <strong>Bộ đơn mẫu — kiểm tra tiền không đổi ngoài ý muốn:</strong>
-      <p>${esc(info.message)}</p>
-      <p class="muted">Đơn mẫu: ${info.caseNames.map(esc).join('; ')}.</p>
-      <button class="btn secondary small" type="button" id="goldenCapture">
-        Lưu mốc hiện tại</button>
-      <button class="btn secondary small" type="button" id="goldenRun"
-        ${info.exists ? '' : 'disabled'}>Chạy lại bộ đơn mẫu</button>
-      <div id="goldenResult" aria-live="polite"></div>
-    </div>`;
-    $('goldenCapture').addEventListener('click', () => goldenAction('capture'));
-    $('goldenRun').addEventListener('click', () => goldenAction('run'));
-  } catch (e) {
-    box.innerHTML = `<div class="promo-note-box" role="note">
-      Chưa tải được bộ đơn mẫu (${esc(e.message || 'máy chủ chưa phản hồi')}).
-      Đóng wizard rồi mở lại để thử lại.</div>`;
-  }
-}
-
-async function goldenAction(action) {
-  const resultBox = $('goldenResult');
-  const btnCapture = $('goldenCapture'), btnRun = $('goldenRun');
-  btnCapture.disabled = btnRun.disabled = true;
-  resultBox.innerHTML = `<p class="muted">${action === 'capture'
-    ? 'Đang tính giá các đơn mẫu để lưu mốc…'
-    : 'Đang chạy lại các đơn mẫu và so với mốc…'}</p>`;
-  try {
-    const result = await api(`/api/studio/golden-orders/${action}`, {
-      method: 'POST',
-      body: JSON.stringify({tenantId: currentTenantId()})});
-    if (action === 'capture') {
-      toast(result.message, 7000);
-      await loadGoldenPanel();
-      return;
-    }
-    const cases = result.cases.map(c => {
-      if (c.status === 'passed')
-        return `<li>“${esc(c.name)}” — <b>giữ nguyên</b>, tiền không đổi.</li>`;
-      if (c.status === 'error')
-        return `<li>“${esc(c.name)}” — <b>chạy lỗi</b>: ${esc(c.error || '')}</li>`;
-      return `<li>“${esc(c.name)}” — <b>đã đổi</b>:<ul>${
-        c.diffs.map(d => `<li>${esc(d.text)}</li>`).join('')}</ul></li>`;
-    }).join('');
-    resultBox.innerHTML = `<div class="${result.passed
-        ? 'promo-success' : 'promo-warning'}" role="status">
-      <p><strong>${esc(result.summary)}</strong></p>
-      <ul>${cases}</ul></div>`;
-  } catch (e) {
-    resultBox.innerHTML = `<div class="promo-error" role="alert">
-      ${e.status === 401 && !authToken()
-        ? 'Hãy bấm “Dùng thử ngay” hoặc đăng nhập ở góc trên trước.'
-        : esc(e.message || 'Chưa thực hiện được, hãy thử lại.')}</div>`;
-  } finally {
-    if (btnCapture) btnCapture.disabled = false;
-    if (btnRun) btnRun.disabled = false;
+/* Bộ đơn mẫu (golden set) dùng chung với editor: so khuyến mãi đang
+   sửa với bản ĐANG CHẠY thật trên 5 đơn mẫu, PASS/ĐỔI + delta tiền.
+   Graph lấy từ lượt chạy thử gần nhất (preview) của wizard. */
+let goldenPanel = null;
+function loadGoldenPanel() {
+  if (!goldenPanel) {
+    goldenPanel = mountGoldenPanel($('promoGolden'), {
+      getGraph: () => lastPreview?.graph || null,
+      draftLabel: 'khuyến mãi bạn đang tạo/sửa trong wizard này'
+    });
+  } else {
+    goldenPanel.refresh();
   }
 }
 
