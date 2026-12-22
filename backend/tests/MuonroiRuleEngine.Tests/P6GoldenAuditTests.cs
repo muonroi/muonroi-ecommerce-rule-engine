@@ -298,7 +298,7 @@ public sealed class P6GoldenAuditTests(P6GoldenAuditTests.Factory factory)
     [Fact]
     public async Task QuotaBlocked_ClientReport_AuditedOnlyWhenReallyFull()
     {
-        var (token, tenantId) = await GuestAsync(); // Free 5, seed sẵn 2
+        var (token, tenantId) = await GuestAsync(); // Free 5 tự tạo; 2 seed không tính quota (P6-C)
         string suffix = Guid.NewGuid().ToString("N")[..8];
         string earlyName = $"ChuaDay P6 {suffix}";
 
@@ -312,13 +312,13 @@ public sealed class P6GoldenAuditTests(P6GoldenAuditTests.Factory factory)
         Assert.Equal(HttpStatusCode.OK, earlyStatus);
         Assert.False(early.GetProperty("blocked").GetBoolean());
 
-        // Lấp đầy 3 suất còn lại.
+        // Lấp đầy cả 5 suất tự tạo (seed không ăn quota, P6-C).
         JsonElement templates = await _client.GetFromJsonAsync<JsonElement>(
             "/api/studio/workflow-templates");
         JsonElement graph = templates.EnumerateArray()
             .First(t => t.GetProperty("key").GetString() == "crud")
             .GetProperty("graph").Clone();
-        for (int i = 1; i <= 3; i++)
+        for (int i = 1; i <= 5; i++)
         {
             var (st, _) = await SendAsync(HttpMethod.Post,
                 "/api/studio/workflows", new

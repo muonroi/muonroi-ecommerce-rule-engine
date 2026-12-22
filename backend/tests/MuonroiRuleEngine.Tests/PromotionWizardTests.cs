@@ -432,12 +432,13 @@ public sealed class PromotionWizardApiTests(ApiFactory factory) : IClassFixture<
             return await _client.SendAsync(req);
         }
 
-        // Guest Free plan: seed has 2 workflows, quota is 5.
+        // Guest Free plan: quota is 5 user workflows; the 2 seed workflows
+        // do not count (P6-C), so fill all 5 before the blocked 6th.
         string suffix = Guid.NewGuid().ToString("N")[..8];
-        for (int i = 1; i <= 3; i++)
+        for (int i = 1; i <= 5; i++)
             Assert.Equal(HttpStatusCode.Created,
                 (await SaveWizardAsync($"KM quota {suffix} {i}")).StatusCode);
-        HttpResponseMessage blocked = await SaveWizardAsync($"KM quota {suffix} 4");
+        HttpResponseMessage blocked = await SaveWizardAsync($"KM quota {suffix} 6");
         Assert.Equal(HttpStatusCode.Forbidden, blocked.StatusCode);
 
         using var auditReq = new HttpRequestMessage(HttpMethod.Get,
@@ -449,6 +450,6 @@ public sealed class PromotionWizardApiTests(ApiFactory factory) : IClassFixture<
         Assert.Contains(audit.EnumerateArray(), e =>
             e.GetProperty("action").GetString() == "quota.blocked" &&
             (e.GetProperty("details").GetString() ?? "")
-                .Contains($"wizard khuyến mãi “KM quota {suffix} 4”"));
+                .Contains($"wizard khuyến mãi “KM quota {suffix} 6”"));
     }
 }
