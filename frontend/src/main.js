@@ -8,7 +8,7 @@ import { fitToView, initWorkflowEditor, refreshUiOptions, refreshWorkflow, rende
 import { loadData, loadSchemas, renderDataForm, saveDataRecord } from './data.js';
 import { cart, loadUiContract, mergeMaskedSecrets, snapshot } from './workflow-utils.js';
 import { BAND_LABELS, downloadOrderDocument, loadSavedPdfTemplates, renderBands, renderFieldList, renderPdfPreview, renderPdfProps, savePdfTemplate, schedulePdfPreview } from './pdf-designer.js';
-import { loadLogs, loadOutbox, loadRuns } from './runs-logs.js';
+import { exportLogs, loadLogs, loadOutbox, loadRuns } from './runs-logs.js';
 import { initCredentials, loadCredentials } from './credentials.js';
 import { renderSimPanel, runPricingSim } from './simulation.js';
 import { initShell, loadAdmin, loadDashboard, setShellTitle } from './shell-dashboard.js';
@@ -316,9 +316,16 @@ export async function init() {
   $('outboxRefresh').addEventListener('click', loadOutbox);
   $('billingRefresh').addEventListener('click', loadBilling);
   $('runsRefresh').addEventListener('click', () => loadRuns());
-  $('logsRefresh').addEventListener('click', loadLogs);
-  $('logLevel').addEventListener('change', loadLogs);
-  $('logSearch').addEventListener('input', debounce(loadLogs, 350));
+  $('logsRefresh').addEventListener('click', () => loadLogs(1));
+  $('logLevel').addEventListener('change', () => loadLogs(1));
+  $('logType').addEventListener('change', () => loadLogs(1));
+  $('logFrom').addEventListener('change', () => loadLogs(1));
+  $('logTo').addEventListener('change', () => loadLogs(1));
+  $('logsPrev').addEventListener('click', () => loadLogs('prev'));
+  $('logsNext').addEventListener('click', () => loadLogs('next'));
+  $('logsExportCsv').addEventListener('click', () => exportLogs('csv'));
+  $('logsExportJson').addEventListener('click', () => exportLogs('json'));
+  $('logSearch').addEventListener('input', debounce(() => loadLogs(1), 350));
   $('logAuto').addEventListener('change', e => {
     clearInterval(S.logAutoTimer);
     if (e.target.checked) S.logAutoTimer = setInterval(loadLogs, 5000);

@@ -122,6 +122,10 @@ public sealed class AuthController(AppDbContext db, UserAuthService auth,
         };
         db.Users.Add(user);
         await db.SaveChangesAsync(ct);
+        await audit.RecordAsync(tenantId, email, "auth.register",
+            $"Đăng ký tài khoản mới cho shop {tenantId}.",
+            actorUserId: user.Id, targetType: "User",
+            targetId: user.Id.ToString(), ct: ct);
         return await SessionResultAsync(user, StatusCodes.Status201Created, ct: ct);
     }
 
@@ -132,7 +136,17 @@ public sealed class AuthController(AppDbContext db, UserAuthService auth,
         AppUser? user = await db.Users.FirstOrDefaultAsync(u => u.Email == email, ct);
         bool ok = PasswordHasher.Verify(request.Password ?? "", user?.PasswordHash ?? DummyHash);
         if (user is null || !ok)
+        {
+            // Durable audit of failed logins (P7-B). Unknown email goes to
+            // the host-only "system" tenant so it never leaks into a shop's
+            // Nhật ký; the password is never recorded.
+            await audit.RecordAsync(user?.TenantId ?? "system", email,
+                "auth.login_failed",
+                "Đăng nhập thất bại (email/mật khẩu chưa đúng).",
+                actorUserId: user?.Id ?? 0, targetType: "User",
+                targetId: user?.Id.ToString(), ct: ct);
             return Unauthorized(new { error = "Email hoặc mật khẩu chưa đúng. Hãy kiểm tra lại nhé." });
+        }
         if (!user.IsActive)
             return StatusCode(StatusCodes.Status403Forbidden, new
             {
@@ -148,6 +162,9 @@ public sealed class AuthController(AppDbContext db, UserAuthService auth,
                     error = "Shop (tenant) của bạn đang bị tạm ngưng. Hãy liên hệ quản trị hệ thống."
                 });
         }
+        await audit.RecordAsync(user.TenantId, user.Email, "auth.login",
+            "Đăng nhập thành công.", actorUserId: user.Id,
+            targetType: "User", targetId: user.Id.ToString(), ct: ct);
         // Transparent upgrade: legacy PBKDF2 hash -> Muonroi BCrypt hash.
         if (PasswordHasher.IsLegacy(user.PasswordHash))
         {

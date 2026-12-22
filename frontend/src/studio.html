@@ -413,7 +413,8 @@
         Đọc tại đây để biết: <b>vì sao đơn bị duyệt tay/từ chối</b>,
         <b>bước quy trình nào chậm hoặc lỗi</b>, <b>dữ liệu gửi tới có tới không</b>,
         và <b>thao tác nào đã được thực hiện</b>.
-        Chỉ giữ 500 dòng gần nhất trong bộ nhớ — khởi động lại máy chủ sẽ xoá phần này.</p>
+        Nhật ký lưu bền trong cơ sở dữ liệu — khởi động lại máy chủ không mất.
+        Log hệ thống giữ 90 ngày, kiểm toán (thao tác của shop) giữ 365 ngày.</p>
       <div class="toolbar-group">
         <label class="inline">Mức độ
           <select id="logLevel">
@@ -422,8 +423,23 @@
           </select></label>
         <input id="logSearch" type="search" placeholder="Tìm theo nội dung, mức, nguồn, mã shop, mã truy vết…"
           aria-label="Tìm trong log" style="min-width:260px"/>
+        <label class="inline">Loại
+          <select id="logType">
+            <option value="">Tất cả</option>
+            <option value="audit">Kiểm toán (thao tác shop)</option>
+            <option value="system">Log hệ thống</option>
+          </select></label>
+        <label class="inline">Từ ngày <input id="logFrom" type="date"/></label>
+        <label class="inline">Đến ngày <input id="logTo" type="date"/></label>
         <label class="inline"><input id="logAuto" type="checkbox"/> Tự làm mới mỗi 5 giây</label>
         <button class="btn secondary" id="logsRefresh">Tải lại</button>
+        <button class="btn secondary" id="logsExportCsv">Xuất CSV</button>
+        <button class="btn secondary" id="logsExportJson">Xuất JSON</button>
+      </div>
+      <div class="toolbar-group">
+        <button class="btn secondary small" id="logsPrev">Trang trước</button>
+        <span id="logsPageInfo" class="muted"></span>
+        <button class="btn secondary small" id="logsNext">Trang sau</button>
       </div>
       <p class="muted">Phạm vi tìm kiếm: chỉ khớp <strong>nội dung, mức độ, nguồn, mã shop,
         mã truy vết và mã lượt chạy</strong> đang hiển thị trong bảng — không khớp trường kỹ thuật ẩn.</p>

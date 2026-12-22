@@ -64,11 +64,14 @@ builder.Logging.AddMuonroiEcsConsole(o =>
     o.ServiceEnvironment = builder.Environment.EnvironmentName;
 });
 builder.Services.AddSingleton<ISystemExecutionContextAccessor, SystemExecutionContextAccessor>();
-// In-Studio log viewer ring buffer (last 500 entries, masked).
-var logRingBuffer = new LogRingBuffer(capacity: 500);
-builder.Services.AddSingleton(logRingBuffer);
+// P7-B durable Nhật ký: log entries are batch-persisted to SystemLogs
+// (tenant-tagged, masked) and the viewer reads only the database, so a
+// restart no longer wipes the system log (was a 500-entry ring buffer).
+builder.Services.AddSingleton<DurableLogWriter>();
+builder.Services.AddHostedService(sp => sp.GetRequiredService<DurableLogWriter>());
 builder.Logging.Services.AddSingleton<ILoggerProvider>(sp =>
-    new RingBufferLogProvider(logRingBuffer, sp.GetRequiredService<MLogMasker>()));
+    new RingBufferLogProvider(sp.GetRequiredService<MLogMasker>(),
+        sp.GetRequiredService<DurableLogWriter>()));
 
 // Hosting platforms may inject PORT. Bind 0.0.0.0:$PORT
 // unless ASPNETCORE_URLS is explicitly configured.
