@@ -101,14 +101,16 @@ public sealed class DemoSessionService(
 
         db.Workflows.Add(new WorkflowDefinition
         {
-            TenantId = tenantId, Name = "Quy trình tính giá mặc định",
+            TenantId = tenantId, Name = StudioDefaults.DefaultPricingWorkflowName,
             Status = "published", Version = 1,
+            CreatedBy = StudioDefaults.SeedCreatedBy,
             GraphJson = Json(StudioDefaults.DefaultWorkflow())
         });
         db.Workflows.Add(new WorkflowDefinition
         {
-            TenantId = tenantId, Name = "Quy tắc cho dữ liệu (mẫu)",
+            TenantId = tenantId, Name = StudioDefaults.CrudSampleWorkflowName,
             Status = "published", Version = 1,
+            CreatedBy = StudioDefaults.SeedCreatedBy,
             GraphJson = Json(StudioDefaults.CrudTemplate())
         });
         var template = StudioDefaults.DefaultPdfTemplate();

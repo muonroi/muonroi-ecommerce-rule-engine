@@ -84,7 +84,9 @@ async function renderTenantBilling(body) {
         ${usageBar(usage.runsThisMonth ?? 0, plan.maxRunsPerMonth)}</div>
     </div>
     <p class="muted">Khi dùng hết hạn mức, hệ thống sẽ chặn mềm thao tác tạo mới và nhắc nâng gói —
-      dữ liệu hiện tại không bị xoá hay khoá.</p>
+      dữ liệu hiện tại không bị xoá hay khoá.${usage.seedWorkflows
+        ? ` ${esc(usage.seedWorkflows)} quy trình mẫu sẵn có trong shop không tính vào hạn mức quy trình ở trên.`
+        : ''}</p>
     <div class="plan-grid">${(catalog.plans || [])
       .map(p => planCard(p, plan.key, me.canManage)).join('')}</div>
     ${me.canManage && sub.plan !== 'Free' && !sub.cancelAtPeriodEnd

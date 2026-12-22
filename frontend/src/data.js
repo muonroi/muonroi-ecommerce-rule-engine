@@ -46,6 +46,28 @@ function displayCell(field, value) {
   return String(value);
 }
 
+/* P6-C (blind vòng 8): bảng đơn/dữ liệu chật — cột mã/tên/tiền bị bóp
+   wrap dọc từng chữ vì cột "Giải thích khuyến mãi" dài chiếm hết chỗ.
+   Tiền/mã/số không bao giờ xuống dòng, tên có bề rộng tối thiểu, giải
+   thích rút gọn 2 dòng + bấm xem đầy đủ; bảng hẹp thì cuộn ngang
+   (studio.css .data-table) thay vì bóp chữ. */
+const NOWRAP_FIELDS = new Set(['code', 'sku', 'status', 'tier', 'category',
+  'quantity', 'stock', 'discountPercent', 'lastOrderDays']);
+function cellClass(field) {
+  if (MONEY_FIELDS.has(field.name)) return 'cell-money';
+  if (field.name === 'promotionNote') return 'cell-note';
+  if (NOWRAP_FIELDS.has(field.name) || field.type === 'number' ||
+      field.type === 'bool' || field.type === 'select') return 'cell-nowrap';
+  return 'cell-text';
+}
+function cellHtml(field, value) {
+  const text = displayCell(field, value);
+  if (field.name === 'promotionNote' && text.length > 90)
+    return `<td class="cell-note"><span class="note-clamp">${esc(text)}</span>` +
+      `<details class="note-details"><summary>Xem đầy đủ</summary>${esc(text)}</details></td>`;
+  return `<td class="${cellClass(field)}">${esc(text)}</td>`;
+}
+
 export async function loadData() {
   const schema = S.schemas.find(s => s.entity === S.currentEntity);
   if (!schema) {
@@ -59,9 +81,9 @@ export async function loadData() {
     $('dataTable').innerHTML = `<p class="muted">Chưa tải được dữ liệu: ${esc(e.message || 'máy chủ chưa phản hồi')}. Hãy thử lại sau ít phút.</p>`;
     return;
   }
-  $('dataTable').innerHTML = records.length ? `<div class="table-wrap"><table><tr>${schema.fields.map(f => `<th>${esc(f.label)}</th>`).join('')}<th></th></tr>
-    ${records.map(r => `<tr>${schema.fields.map(f => `<td>${esc(displayCell(f, r.data[f.name]))}</td>`).join('')}
-      <td style="white-space:nowrap">
+  $('dataTable').innerHTML = records.length ? `<div class="table-wrap"><table class="data-table"><tr>${schema.fields.map(f => `<th class="${cellClass(f)}">${esc(f.label)}</th>`).join('')}<th></th></tr>
+    ${records.map(r => `<tr>${schema.fields.map(f => cellHtml(f, r.data[f.name])).join('')}
+      <td class="cell-actions">
         <button class="btn secondary small" data-edit-record="${r.id}">Sửa</button>
         <button class="btn secondary small" data-del-record="${r.id}">Xoá</button></td></tr>`).join('')}</table></div>`
     : '<p class="muted">Chưa có dữ liệu. Hãy thêm bản ghi đầu tiên bằng form bên cạnh.</p>';

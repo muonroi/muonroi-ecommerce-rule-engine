@@ -168,12 +168,12 @@ public sealed class P5AuditStatusTests(P5AuditStatusTests.Factory factory)
     [Fact]
     public async Task QuotaBlocked_EverySavePath_AuditedWithWorkflowName()
     {
-        var (token, tenantId) = await GuestAsync(); // Free: 5 quy trình, seed sẵn 2
+        var (token, tenantId) = await GuestAsync(); // Free: 5 quy trình tự tạo, 2 seed không tính quota (P6-C)
         JsonElement graph = await CrudGraphAsync();
         string suffix = Guid.NewGuid().ToString("N")[..8];
 
-        // Lấp đầy 3 suất còn lại bằng 3 đường khác nhau: Studio nháp,
-        // wizard khuyến mãi nháp, Agent API nháp — cả ba phải có audit.
+        // Lấp đầy 5 suất tự tạo: 3 đường khác nhau (Studio nháp, wizard
+        // khuyến mãi nháp, Agent API nháp — cả ba phải có audit) + 2 nháp nữa.
         string studioName = $"Studio P5 {suffix}";
         Assert.Equal(HttpStatusCode.Created, (await SendAsync(HttpMethod.Post,
             "/api/studio/workflows",
@@ -193,6 +193,15 @@ public sealed class P5AuditStatusTests(P5AuditStatusTests.Factory factory)
             "/api/agent/workflows",
             new { tenantId, name = agentName, publish = false, graph },
             agentKey: "test-agent-key-p5", agentName: "TroLyP5")).Status);
+
+        for (int i = 1; i <= 2; i++)
+            Assert.Equal(HttpStatusCode.Created, (await SendAsync(HttpMethod.Post,
+                "/api/studio/workflows",
+                new
+                {
+                    tenantId, name = $"Studio P5 fill {i} {suffix}",
+                    status = "draft", graph
+                }, token)).Status);
 
         List<JsonElement> wizardAudit = await AuditSearchAsync(token, wizardName);
         Assert.True(HasAction(wizardAudit, "promotion.wizard.save", wizardName,

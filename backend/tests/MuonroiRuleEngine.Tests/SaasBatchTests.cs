@@ -161,8 +161,12 @@ public sealed class SaasBatchTests(ApiFactory factory) : IClassFixture<ApiFactor
         Assert.Equal("Free", me.GetProperty("plan").GetProperty("key").GetString());
         Assert.Equal(5, me.GetProperty("plan").GetProperty("maxWorkflows").GetInt32());
 
-        // Seed has 2 workflows; Free allows 5 -> 3 more OK, 6th blocked soft.
-        for (int i = 1; i <= 3; i++)
+        // P6-C: 2 seed workflows do not eat quota; Free allows 5 user
+        // workflows -> 5 OK, 6th blocked soft.
+        Assert.Equal(0, me.GetProperty("usage").GetProperty("workflows").GetInt32());
+        Assert.Equal(2, me.GetProperty("usage").GetProperty("seedWorkflows").GetInt32());
+        Assert.Equal(0, me.GetProperty("invoices").GetArrayLength());
+        for (int i = 1; i <= 5; i++)
         {
             var (status, _) = await SendAsync(HttpMethod.Post, "/api/studio/workflows",
                 new

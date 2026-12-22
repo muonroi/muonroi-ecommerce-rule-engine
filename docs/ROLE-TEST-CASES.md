@@ -1,10 +1,10 @@
 # Bộ test case theo role — Muonroi demo (chuẩn ISTQB)
 
-> **Phiên bản bộ test:** 2.8 — chuẩn hoá theo cấu trúc tester chuyên nghiệp (ISTQB):
+> **Phiên bản bộ test:** 2.9 — chuẩn hoá theo cấu trúc tester chuyên nghiệp (ISTQB):
 > mỗi test case có ID, role/persona, module, loại test, priority + severity,
 > tiền điều kiện, dữ liệu test cụ thể, bước đánh số, kết quả kỳ vọng theo từng bước,
 > tiêu chí PASS/FAIL đo được, hậu điều kiện/dọn dữ liệu và truy vết yêu cầu/feedback.
-> **Phạm vi:** demo https://demo.muonroi.com — 100 case (49 case gốc: SHOP/TECH/BUY 12, OPS 13; regression P2: SHOP-13, OPS-14, TECH-13, PRICE-01..05, SYNC-01..10; regression P3-A: TRUST-01..08; regression P3-B: PROMO-01..05; regression P4: TRUST-09..11, UX5-01..08, CONN5-01..05; regression P5-A: PROMO-06..09).
+> **Phạm vi:** demo https://demo.muonroi.com — 100 case (49 case gốc: SHOP/TECH/BUY 12, OPS 13; regression P2: SHOP-13, OPS-14, TECH-13, PRICE-01..05, SYNC-01..10; regression P3-A: TRUST-01..08; regression P3-B: PROMO-01..05; regression P4: TRUST-09..11, UX5-01..08, CONN5-01..05; regression P5-A: PROMO-06..09; regression P6 blind vòng 8: R8-01..08 ở §15).
 > **Mục đích:** chấm điểm công bằng giữa các vòng "blind" (người test không biết kết quả
 > vòng trước, không được gợi ý) và làm cổng chất lượng (blocker gate) trước khi mời
 > người dùng thật/khách hàng tiềm năng vào demo.
@@ -2743,7 +2743,7 @@ nháp chưa lưu). Tính điểm regression riêng, không đổi mẫu số t�
 | **Loại / Priority / Severity** | negative / P1 / major |
 | **Truy vết** | FB-BLIND-R6 (audit thiếu chặn quota khi lưu) · P5-C · UX5-07 |
 
-- **Tiền điều kiện:** Shop gói Miễn phí đã dùng hết 5/5 quy trình (kể cả 2 quy trình mẫu sẵn có).
+- **Tiền điều kiện:** Shop gói Miễn phí đã dùng hết 5/5 quy trình tự tạo (2 quy trình mẫu sẵn có không tính vào hạn mức từ P6-C/R8-07).
 - **Dữ liệu test:** Ba tên duy nhất cho ba đường: lưu Studio, wizard khuyến mãi, nhân bản một quy trình đã có.
 - **Bước thực hiện:** 1. Tạo/lưu nháp quy trình mới tên A ở Studio (qua API nếu giao diện chặn từ đầu). 2. Lưu khuyến mãi mới tên B bằng wizard. 3. Nhân bản một quy trình đã có. 4. Mở Nhật ký, tìm lần lượt tên A, tên B và tên quy trình gốc ở bước 3. 5. Lưu phiên bản mới của một quy trình đã có.
 - **Kết quả kỳ vọng:** 1–3. Cả ba bị chặn bằng tiếng Việt nêu hạn mức 5/5 và lối nâng gói/xoá cũ, không tạo thêm quy trình. 4. Mỗi lần chặn có dòng "Bị chặn hạn mức (quota)" mức cảnh báo kèm đúng tên quy trình bị chặn. 5. Lưu bản mới của quy trình đã có vẫn thành công (không tốn suất) và có dòng lưu nháp/xuất bản.
@@ -2779,3 +2779,136 @@ nháp chưa lưu). Tính điểm regression riêng, không đổi mẫu số t�
 - **Kết quả kỳ vọng:** 1. Tiêu đề đổi theo mẫu Campaign/tên trên canvas ngay, không còn tên quy trình cũ. 2. Dropdown có quy trình vừa lưu kèm phiên bản + nhãn nháp và đang được chọn. 3. URL/sidebar vẫn ở mục Quy trình trong lúc hộp xác nhận mở; bấm Ở lại thì ở nguyên canvas. 4. Chỉ sau khi xác nhận, URL/mục mới chuyển.
 - **PASS/FAIL:** PASS khi đủ 4 ý. FAIL nếu tiêu đề giữ tên cũ, dropdown thiếu bản vừa lưu, hoặc URL đã sang trang đích trước khi người dùng xác nhận.
 - **Hậu điều kiện / Dọn dữ liệu:** Lưu hoặc bỏ nháp canvas sau case; ghi tên quy trình test vào báo cáo.
+
+## 15. Regression P6 — blind vòng 8 (R8-01..08)
+
+> Truy vết feedback blind vòng 8 (2026-12-22): shop thử mới đã 5/5
+> workflow (seed + dữ liệu phiên trước) nên không tạo được khuyến mãi
+> đầu tiên; buyer thấy hoá đơn Pro mô phỏng seed sẵn trong shop Free mới
+> và lịch sử lạ; bảng đơn chật, cột mã/tên/tiền wrap dọc từng chữ, cột
+> giải thích chiếm hết. Kèm các điểm phải khoá lại của vòng: tiền hoá
+> đơn khi cộng phí 2% + giảm 10%, preview khớp đơn thật, cây giải thích
+> (trace) cộng đúng, golden-set so với bản đã xuất bản, audit khi bị
+> chặn quota, nhãn "xuất bản ngay". Tính điểm regression riêng, không
+> đổi mẫu số tập chung. Test tự động tương ứng nhánh C:
+> `P6SeedQuotaTests` (seed/quota/trial sạch/cleanup demo-guest).
+
+### R8-01 — Hoá đơn cộng phí đóng gói 2% và giảm 10%: từng dòng tiền khớp, tổng cộng đúng
+
+| Trường | Giá trị |
+|---|---|
+| **ID / Role / Module** | R8-01 / SHOP / Tính giá + Hoá đơn PDF |
+| **Loại / Priority / Severity** | functional / P0 / major |
+| **Truy vết** | Feedback blind vòng 8 (tiền hoá đơn 2%+10%) · PROMO-06 · P6 |
+
+- **Tiền điều kiện:** Shop dùng thử; khuyến mãi không mã giảm 10% đơn từ 500.000đ đang bật; quy trình tính phí đóng gói 2% tạm tính đã xuất bản và đang áp cho đơn.
+- **Dữ liệu test:** Đơn khách Thường, 1 Áo khoác dạ nữ 600.000đ, khu vực VN-HCM, không coupon.
+- **Bước thực hiện:** 1. Tính giá đơn trên, đọc từng dòng tiền. 2. Tạo đơn thật trong Dữ liệu (tổng trước khuyến mãi 600000). 3. Xuất PDF hoá đơn của đơn đó, đối chiếu từng dòng với bước 1.
+- **Kết quả kỳ vọng:** Dòng giảm khuyến mãi −60.000đ (10% của 600.000đ) và dòng phí đóng gói +12.000đ (2% tạm tính 600.000đ) hiện riêng, ghi rõ căn cứ %; tiền hàng sau giảm + phí = 552.000đ trước thuế/vận chuyển; tổng cuối = 552.000đ + thuế + vận chuyển đúng như các dòng đã hiện, không khoản nào tính đôi hay mất dòng. PDF khớp số trên màn hình đến từng đồng.
+- **PASS/FAIL:** PASS khi cả hai khoản 2%/10% hiện riêng đúng số và tổng cộng khớp ở cả màn hình lẫn PDF. FAIL nếu gộp một dòng không rõ căn cứ, phí/giảm sai căn cứ tính, hoặc PDF lệch số.
+- **Hậu điều kiện:** Ghi mã đơn + file PDF làm bằng chứng.
+
+### R8-02 — Preview trong wizard khớp đơn thật sau khi xuất bản
+
+| Trường | Giá trị |
+|---|---|
+| **ID / Role / Module** | R8-02 / SHOP / Wizard khuyến mãi + Dữ liệu |
+| **Loại / Priority / Severity** | functional / P0 / blocker |
+| **Truy vết** | Feedback blind vòng 8 (preview = đơn thật) · PROMO-06 · P6 |
+
+- **Tiền điều kiện:** Phiên dùng thử mới, chưa có khuyến mãi tự động nào đang bật (xem R8-07).
+- **Dữ liệu test:** Giảm 10%, đơn tối thiểu 500.000đ, không mã, khách mẫu Thường; đơn mẫu 600.000đ và 400.000đ trong wizard.
+- **Bước thực hiện:** 1. Nhập thông số trong wizard, ghi số preview cho đơn 600.000đ (giảm, tiền hàng, thuế, tổng) và đơn 400.000đ. 2. Xuất bản khuyến mãi. 3. Tạo đơn thật 600.000đ và 400.000đ trong Dữ liệu. 4. Tính giá lại hai đơn đó ở màn hình tính giá.
+- **Kết quả kỳ vọng:** Đơn thật 600.000đ giảm đúng số preview (60.000đ, tổng tiền phải trả khớp preview); đơn 400.000đ không giảm kèm lý do chưa đạt ngưỡng như preview; tính giá lại cho cùng kết quả. Không có chênh lệch preview/đơn thật dù 1 đồng.
+- **PASS/FAIL:** PASS khi preview = đơn thật = tính giá lại ở cả hai mức đơn. FAIL nếu preview hứa giảm mà đơn thật không giảm (hoặc ngược lại), hoặc lệch số.
+- **Hậu điều kiện:** Giữ khuyến mãi đang bật cho R8-03; ghi tên khuyến mãi + mã hai đơn.
+
+### R8-03 — Cây giải thích (trace) cộng đúng từng khoản
+
+| Trường | Giá trị |
+|---|---|
+| **ID / Role / Module** | R8-03 / TECH / Cây giải thích kết quả |
+| **Loại / Priority / Severity** | functional / P1 / major |
+| **Truy vết** | Feedback blind vòng 8 (trace cộng đúng) · PROMO-07 · P6 |
+
+- **Tiền điều kiện:** R8-02 (khuyến mãi không mã 10%/500.000đ đang bật); có thêm coupon giảm 10% đang bật.
+- **Dữ liệu test:** Đơn 600.000đ khách VIP có nhập mã coupon; đơn 400.000đ khách Thường không mã.
+- **Bước thực hiện:** 1. Tính giá đơn VIP + coupon, mở cây giải thích, cộng tay từng khoản giảm/phí/thuế theo cây. 2. Tính giá đơn 400.000đ, đọc nhánh không áp khuyến mãi trong cây.
+- **Kết quả kỳ vọng:** Mỗi khoản trong cây có tên tiếng Việt + số tiền + căn cứ; tổng các khoản giảm trong cây = tổng giảm ở kết quả, và tạm tính − giảm + phí + thuế + vận chuyển = tổng cuối, khớp từng đồng. Đơn dưới ngưỡng: cây ghi rõ nhánh không áp kèm lý do (chưa đạt 500.000đ, còn thiếu 100.000đ), không im lặng bỏ qua.
+- **PASS/FAIL:** PASS khi cộng tay theo cây ra đúng tổng ở cả hai đơn và nhánh không áp có lý do. FAIL nếu cây thiếu khoản, số trong cây lệch kết quả, hoặc chỉ hiện JSON/mã thô.
+- **Hậu điều kiện:** Chụp cây giải thích hai đơn làm bằng chứng.
+
+### R8-04 — Golden-set so với bản đã xuất bản: lệch tiền bị phát hiện, không tự ghi đè
+
+| Trường | Giá trị |
+|---|---|
+| **ID / Role / Module** | R8-04 / OPS / Golden-set (đơn mẫu chuẩn) |
+| **Loại / Priority / Severity** | functional / P1 / major |
+| **Truy vết** | Feedback blind vòng 8 (golden so published) · P6 |
+
+- **Tiền điều kiện:** Shop có quy trình tính giá/khuyến mãi đã xuất bản; đã lưu golden-set (bộ đơn mẫu chuẩn) từ bản đã xuất bản đó.
+- **Dữ liệu test:** Golden-set gồm đơn 600.000đ khách Thường và 400.000đ khách Thường; sau đó sửa nháp khuyến mãi từ 10% thành 20% (chưa xuất bản).
+- **Bước thực hiện:** 1. Chạy so sánh golden-set khi chưa sửa gì. 2. Sửa nháp thành 20%, chạy so sánh lại (so với bản đã xuất bản). 3. Kiểm tra bản đã xuất bản và golden-set gốc sau bước 2.
+- **Kết quả kỳ vọng:** 1. Báo khớp toàn bộ, chênh lệch 0đ. 2. Báo lệch đúng đơn 600.000đ với chênh lệch tiền cụ thể (giảm thêm 60.000đ theo nháp 20%), đơn 400.000đ vẫn khớp; nói rõ đang so nháp với bản đã xuất bản. 3. Bản đã xuất bản và golden-set gốc không bị ghi đè bởi lần so sánh.
+- **PASS/FAIL:** PASS khi khớp/lệch đúng đơn, đúng số tiền chênh, và không ghi đè bản published/golden gốc. FAIL nếu so với nháp mà báo khớp, lệch không nêu số tiền, hoặc golden tự cập nhật theo nháp.
+- **Hậu điều kiện:** Bỏ nháp 20% hoặc ghi rõ trạng thái để lại.
+
+### R8-05 — Bị chặn quota: audit Nhật ký + thông báo rõ, dữ liệu không mất
+
+| Trường | Giá trị |
+|---|---|
+| **ID / Role / Module** | R8-05 / OPS / Quota + Nhật ký |
+| **Loại / Priority / Severity** | negative / P1 / major |
+| **Truy vết** | Feedback blind vòng 8 (audit quota-block) · AUD6-02 · UX5-07 · P6 |
+
+- **Tiền điều kiện:** Shop gói Miễn phí đã dùng hết 5/5 quy trình tự tạo (quy trình mẫu không tính, xem R8-07).
+- **Dữ liệu test:** Một khuyến mãi mới tên duy nhất qua wizard; một quy trình mới tên duy nhất qua Studio.
+- **Bước thực hiện:** 1. Tạo khuyến mãi mới bằng wizard. 2. Tạo quy trình mới ở Studio. 3. Mở Nhật ký, tìm hai tên trên. 4. Kiểm tra 5 quy trình cũ và dữ liệu đơn hàng.
+- **Kết quả kỳ vọng:** 1–2. Cả hai bị chặn bằng tiếng Việt nêu hạn mức 5/5 + lối nâng gói/xoá cũ, không tạo thêm quy trình/khuyến mãi. 3. Mỗi lần chặn có dòng "Bị chặn hạn mức (quota)" kèm đúng tên bị chặn. 4. Dữ liệu cũ nguyên vẹn.
+- **PASS/FAIL:** PASS khi chặn rõ + audit đủ hai dòng kèm tên + dữ liệu không mất. FAIL nếu tạo lọt qua quota, chặn im lặng không audit, hoặc mất dữ liệu cũ.
+- **Hậu điều kiện:** Không nâng gói trong case này; ghi hai tên bị chặn vào báo cáo.
+
+### R8-06 — Nhãn "xuất bản ngay" khớp trạng thái thật sau khi bấm
+
+| Trường | Giá trị |
+|---|---|
+| **ID / Role / Module** | R8-06 / SHOP / Wizard khuyến mãi + Danh sách quy trình |
+| **Loại / Priority / Severity** | usability / P1 / major |
+| **Truy vết** | Feedback blind vòng 8 (nhãn xuất bản ngay) · AUD6-03 · P6 |
+
+- **Tiền điều kiện:** Phiên dùng thử mới còn suất quota (R8-07).
+- **Dữ liệu test:** Khuyến mãi giảm 10% đơn từ 500.000đ, không mã, tên duy nhất của vòng test.
+- **Bước thực hiện:** 1. Trong wizard đọc nhãn nút xuất bản và câu giải thích hiệu lực. 2. Bấm xuất bản, đọc thông báo. 3. Ngay sau đó (không tải lại trang) mở danh sách quy trình/khuyến mãi và Tổng quan. 4. Tạo đơn thật 600.000đ kiểm tra hiệu lực ngay.
+- **Kết quả kỳ vọng:** Nhãn nói rõ xuất bản là áp dụng ngay cho đơn thật (không phải "lưu rồi chờ"); thông báo xác nhận đang bật; danh sách + Tổng quan hiện Đã xuất bản/đang bật ngay, không còn nhãn Nháp cũ; đơn tạo ngay sau đó được giảm 60.000đ.
+- **PASS/FAIL:** PASS khi nhãn, thông báo, danh sách và hiệu lực thật khớp nhau ngay không cần tải lại. FAIL nếu nhãn gây hiểu là chưa áp dụng, danh sách còn Nháp, hoặc đơn ngay sau chưa được giảm.
+- **Hậu điều kiện:** Ghi tên khuyến mãi + mã đơn; chụp nhãn nút và danh sách.
+
+### R8-07 — Trial mới sạch: seed không ăn quota, tạo được khuyến mãi đầu tiên, không hoá đơn/lịch sử lạ
+
+| Trường | Giá trị |
+|---|---|
+| **ID / Role / Module** | R8-07 / BUY / Dùng thử + Gói & thanh toán + Wizard |
+| **Loại / Priority / Severity** | functional / P0 / blocker |
+| **Truy vết** | Feedback blind vòng 8 (shop thử mới 5/5, hoá đơn Pro seed, lịch sử lạ) · TRUST-11 · CONN5-04 · P6-C |
+
+- **Tiền điều kiện:** Trình duyệt sạch hoặc đã đăng xuất khỏi phiên trước; landing hiện Đăng nhập/Dùng thử ngay.
+- **Dữ liệu test:** Một lần bấm "Dùng thử ngay"; khuyến mãi đầu tiên giảm 10% đơn từ 500.000đ không mã.
+- **Bước thực hiện:** 1. Bấm Dùng thử ngay, ghi mã shop. 2. Mở Gói & thanh toán: đọc gói, hạn mức quy trình, danh sách hoá đơn. 3. Mở Lịch sử chạy + Nhật ký. 4. Tạo và xuất bản khuyến mãi đầu tiên bằng wizard. 5. Đọc lại hạn mức quy trình.
+- **Kết quả kỳ vọng:** 1–2. Shop mới gói Miễn phí (dùng thử), hạn mức quy trình 0/5 (quy trình mẫu sẵn có được ghi riêng là không tính vào hạn mức), chưa có hoá đơn nào — đặc biệt không hoá đơn Pro mô phỏng. 3. Lịch sử chạy trống; Nhật ký chỉ có dòng tạo phiên dùng thử của chính shop này, không lịch sử của phiên/người trước. 4. Khuyến mãi đầu tiên xuất bản thành công ngay, không bị chặn quota. 5. Hạn mức thành 1/5.
+- **PASS/FAIL:** PASS khi đủ 5 ý. FAIL nếu hạn mức bắt đầu >0/5 do seed, có hoá đơn Pro/lịch sử lạ, hoặc khuyến mãi đầu tiên bị chặn quota. Đây là case blocker của vòng 8.
+- **Hậu điều kiện:** Đăng xuất khỏi phiên dùng thử sau khi ghi bằng chứng (mã shop, ảnh hạn mức + hoá đơn trống).
+
+### R8-08 — Bảng đơn đọc được: cột tiền/mã/tên không wrap dọc, giải thích rút gọn, hẹp thì cuộn ngang
+
+| Trường | Giá trị |
+|---|---|
+| **ID / Role / Module** | R8-08 / OPS / Dữ liệu → Đơn hàng (bảng dữ liệu) |
+| **Loại / Priority / Severity** | usability / P1 / major |
+| **Truy vết** | Feedback blind vòng 8 (bảng đơn chật, wrap dọc từng chữ) · UX5-04 · P6-C |
+
+- **Tiền điều kiện:** Shop có khuyến mãi không mã đang bật; đã có ít nhất 2 đơn được giảm (cột Giải thích khuyến mãi có nội dung dài) và 1 đơn không giảm.
+- **Dữ liệu test:** Đơn 600.000đ khách An Nguyễn được giảm 60.000đ; cửa sổ desktop 1440px, sau đó thu hẹp còn ~900px và ~480px.
+- **Bước thực hiện:** 1. Mở Dữ liệu → Đơn hàng ở 1440px, đọc mã đơn, tên khách, Tổng tiền, Tổng trước khuyến mãi, Giảm khuyến mãi tự động, Giải thích khuyến mãi. 2. Bấm "Xem đầy đủ" ở một ô giải thích dài. 3. Thu hẹp cửa sổ 900px rồi 480px, cuộn ngang trong bảng. 4. Kiểm tra bảng Sản phẩm/Khách hàng cùng cách hiển thị.
+- **Kết quả kỳ vọng:** 1. Mã đơn, tên khách và mọi cột tiền hiện trên một dòng, tiền có dấu chấm nghìn + đ, không cột nào wrap dọc từng chữ; cột giải thích rút gọn tối đa 2 dòng, không chiếm hết bảng. 2. Xem đầy đủ hiện toàn bộ giải thích tiếng Việt. 3. Bảng cuộn ngang trong khung của nó, trang không tràn ngang, chữ không bị bóp. 4. Bảng dữ liệu khác cũng không wrap dọc.
+- **PASS/FAIL:** PASS khi đọc được mọi cột ở 1440px không cần đoán chữ, giải thích xem đầy đủ được, và hẹp thì cuộn ngang thay vì bóp chữ. FAIL nếu bất kỳ cột mã/tên/tiền nào xuống dòng từng chữ hoặc giải thích đẩy các cột khác mất đọc được.
+- **Hậu điều kiện:** Chụp bảng ở 1440px và 480px làm bằng chứng; khôi phục kích thước cửa sổ.

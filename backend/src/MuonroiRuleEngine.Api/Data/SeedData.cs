@@ -173,7 +173,50 @@ public static class SeedData
                 });
             }
         }
+        await CleanupDemoSeedQuotaAsync(db, ct);
         await db.SaveChangesAsync(ct);
+    }
+
+    /// <summary>
+    /// P6-C (blind vòng 8): guest/demo shops created before seed workflows
+    /// were marked could sit at 5/5 Free quota (2 seed + 3 user) and block
+    /// the very first promotion, and a Free trial could show a simulated
+    /// Pro invoice left over from an earlier session. Re-mark untouched
+    /// seed workflows (seed name, single version) in demo/guest tenants
+    /// only, and drop simulated non-Free invoices from demo-session shops
+    /// currently on Free. Real tenants are never touched; a seed workflow
+    /// the user already edited (extra version) keeps counting to quota.
+    /// Idempotent.
+    /// </summary>
+    internal static async Task CleanupDemoSeedQuotaAsync(
+        AppDbContext db, CancellationToken ct)
+    {
+        var seedRows = await db.Workflows
+            .Where(w => (w.TenantId == "default" || w.TenantId == "fashion-shop" ||
+                         w.TenantId.StartsWith("demo-")) &&
+                        Services.StudioDefaults.SeedWorkflowNames.Contains(w.Name) &&
+                        w.CreatedBy != Services.StudioDefaults.SeedCreatedBy)
+            .ToListAsync(ct);
+        foreach (var group in seedRows.GroupBy(w => (w.TenantId, w.Name)))
+        {
+            int versions = await db.Workflows.CountAsync(
+                w => w.TenantId == group.Key.TenantId && w.Name == group.Key.Name, ct);
+            if (versions != 1) continue;
+            foreach (WorkflowDefinition row in group)
+                row.CreatedBy = Services.StudioDefaults.SeedCreatedBy;
+        }
+
+        var freeDemoTenants = await db.Shops.AsNoTracking()
+            .Where(s => s.IsDemoSession && s.Edition == "Free")
+            .Select(s => s.TenantId).ToListAsync(ct);
+        if (freeDemoTenants.Count > 0)
+        {
+            var strayInvoices = await db.BillingInvoices
+                .Where(i => freeDemoTenants.Contains(i.TenantId) &&
+                            i.Provider == "simulated" && i.Plan != "Free")
+                .ToListAsync(ct);
+            db.BillingInvoices.RemoveRange(strayInvoices);
+        }
     }
 
     public static async Task SeedAsync(AppDbContext db, CancellationToken ct = default)
@@ -531,7 +574,8 @@ public static class SeedData
             var graph = Services.StudioDefaults.DefaultWorkflow();
             db.Workflows.Add(new WorkflowDefinition
             {
-                TenantId = "default", Name = "Quy trình tính giá mặc định", Status = "published",
+                TenantId = "default", Name = Services.StudioDefaults.DefaultPricingWorkflowName,
+                Status = "published", CreatedBy = Services.StudioDefaults.SeedCreatedBy,
                 GraphJson = JsonSerializer.Serialize(graph, JsonOptions), Version = 1
             });
         }
@@ -543,7 +587,7 @@ public static class SeedData
             {
                 TenantId = "default",
                 Name = Services.StudioDefaults.PackingFeeWorkflowName,
-                Status = "published",
+                Status = "published", CreatedBy = Services.StudioDefaults.SeedCreatedBy,
                 GraphJson = JsonSerializer.Serialize(
                     Services.StudioDefaults.PackingFeeTemplate(), JsonOptions),
                 Version = 1
