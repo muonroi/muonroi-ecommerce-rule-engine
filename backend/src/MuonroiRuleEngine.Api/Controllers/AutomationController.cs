@@ -111,6 +111,11 @@ public sealed partial class AutomationController(
         }
 
         Dictionary<string, object?> facts = PayloadToFacts(body);
+        // Same threshold semantics as data triggers: originalTotal is the
+        // order value before promotion; default it from total.
+        if (!facts.ContainsKey("originalTotal") &&
+            facts.TryGetValue("total", out object? totalFact) && totalFact is not null)
+            facts["originalTotal"] = totalFact;
         facts["triggerSource"] = "webhook";
         // Payload size + source only — never the payload itself (may hold PII/secrets).
         log.Info("Webhook received for workflow {WorkflowName}: {PayloadBytes} bytes from {SourceIp}",

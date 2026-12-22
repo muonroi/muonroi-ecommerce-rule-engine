@@ -200,6 +200,12 @@ public sealed class DataTriggerService(
         if (!facts.ContainsKey("name") &&
             facts.TryGetValue("customerName", out object? customer) && customer is not null)
             facts["name"] = customer;
+        // Threshold semantics (QA P5): "đơn từ 500.000đ" means the order
+        // value BEFORE auto-promotion, so originalTotal always exists
+        // (falls back to total when no promotion applied).
+        if (!facts.ContainsKey("originalTotal") &&
+            facts.TryGetValue("total", out object? total) && total is not null)
+            facts["originalTotal"] = total;
         facts["triggerSource"] = source;
         facts["triggerEntity"] = entity;
         facts["triggerRecordId"] = record.Id;

@@ -238,12 +238,12 @@ public static class StudioDefaults
             Node("webhook", "webhook-trigger",
                 "Đơn mới trong Dữ liệu hoặc webhook từ hệ thống khác", 10, 40, 180,
                 new { triggerSource = "both", dataEntity = "orders", secret = "" }),
-            Node("check-total", "condition", "Đơn từ 500.000đ trở lên?", 20, 340, 180,
-                new { field = "total", operator_ = "gte", value = "500000" }),
+            Node("check-total", "condition", "Tổng đơn trước khuyến mãi từ 500.000đ trở lên?", 20, 340, 180,
+                new { field = "originalTotal", operator_ = "gte", value = "500000" }),
             Node("notify", "notification", "Thông báo đội vận hành", 30, 640, 180,
                 new { channel = "email", to = OpsSampleEmail,
-                      subject = "Đơn lớn cần xử lý: {total}đ",
-                      message = "Đơn lớn từ {name}: tổng {total}đ (ngưỡng 500.000đ). " +
+                      subject = "Đơn lớn cần xử lý: {originalTotal}đ",
+                      message = "Đơn lớn từ {name}: tổng trước khuyến mãi {originalTotal}đ, phải trả {total}đ (ngưỡng 500.000đ). " +
                                 "Đội vận hành kiểm tra và xử lý giúp nhé. " +
                                 "(Email mẫu của đội vận hành — hãy đổi thành địa chỉ thật của shop.)" }),
             Node("end", "end", "Kết thúc", 40, 940, 180)

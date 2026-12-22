@@ -113,6 +113,11 @@ public sealed partial class DynamicWorkflowEngine(AppDbContext db, HttpNodeExecu
     public async Task<GenericRunResult> RunGraphAsync(
         WorkflowGraph graph, Dictionary<string, object?> record, Context ctx, CancellationToken ct)
     {
+        // Threshold semantics: originalTotal = order value before
+        // auto-promotion; default from total (simulation/webhook facts).
+        if (!record.ContainsKey("originalTotal") &&
+            record.TryGetValue("total", out object? totalFact) && totalFact is not null)
+            record["originalTotal"] = totalFact;
         var result = new GenericRunResult { Record = record };
         var state = new FlowState(this, graph, result, ctx, ct);
         WorkflowNode? start = state.Nodes.FirstOrDefault(n =>
