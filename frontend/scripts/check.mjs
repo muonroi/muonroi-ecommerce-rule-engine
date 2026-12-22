@@ -299,4 +299,43 @@ if (ruleDepthJs.includes('Xuất bản một quy trình trước')
   failed = true;
   console.error('RULESET EMPTY: must not imply publishing a workflow creates a ruleset');
 }
+// Regression (P6-B, blind vòng 8):
+// - Bộ đơn mẫu là bộ hồi quy so với bản ĐANG CHẠY (compare-published),
+//   hiện trong cả wizard lẫn editor, từng case PASS/ĐỔI + chênh tiền.
+// - Chặn quota ở giao diện phải báo máy chủ ghi Nhật ký (quota-blocked).
+// - Dropdown "Đã lưu" chống race lượt tải cũ + upsert bản vừa lưu ngay,
+//   bỏ option phiên bản cũ cùng tên (không còn "v1 · nháp" sau xuất bản v2).
+const goldenJs = readFileSync(join(frontendDir, 'src', 'golden-orders.js'), 'utf8');
+const promoJs = readFileSync(join(frontendDir, 'src', 'promo-wizard.js'), 'utf8');
+for (const needle of ['compare-published', 'So với bản đang chạy thật',
+    '>PASS<', '>ĐỔI<', 'grandDelta', 'mountGoldenPanel'])
+  if (!goldenJs.includes(needle)) {
+    failed = true;
+    console.error(`GOLDEN PANEL missing ${needle} in golden-orders.js`);
+  }
+if (!promoJs.includes('mountGoldenPanel') ||
+    !mainJs.includes("mountGoldenPanel($('editorGolden')") ||
+    !html.includes('id="editorGolden"')) {
+  failed = true;
+  console.error('GOLDEN PANEL: must mount in both promo wizard and editor');
+}
+if (html.indexOf('id="promoGolden"') > html.indexOf('id="promoAutoList"')) {
+  failed = true;
+  console.error('GOLDEN PANEL: wizard golden section must sit above auto-promotion list, not buried at the bottom');
+}
+if (!workflowsJs.includes('/api/studio/workflows/quota-blocked')) {
+  failed = true;
+  console.error('QUOTA AUDIT: client-side quota block must report to server for Nhật ký');
+}
+for (const needle of ['savedListSeq', 'myListSeq', 'upsertSavedOption(justSaved)',
+    'o.dataset.wfName === saved.name'])
+  if (!workflowsJs.includes(needle)) {
+    failed = true;
+    console.error(`PUBLISH LABEL missing ${needle} in workflows.js`);
+  }
+if (!simulation.includes('chưa có bước <b>Coupon</b>') ||
+    !simulation.includes("source === 'promotion-wizard'")) {
+  failed = true;
+  console.error('COUPON PRESET: VIP+WELCOME10 hint must explain coupon step / wizard graph');
+}
 process.exit(failed ? 1 : 0);

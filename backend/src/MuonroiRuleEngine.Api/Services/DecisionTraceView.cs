@@ -176,6 +176,97 @@ public static class DecisionTraceViewBuilder
         return baseline with { Root = root };
     }
 
+    /// <summary>
+    /// P6-B (blind vòng 8, preset VIP + WELCOME10): cây giải thích của
+    /// lượt chạy thử từng tự mâu thuẫn — nhóm tính giá gốc giữ nguyên
+    /// chốt tổng của baseline (vd 486.000đ) và trạng thái coupon của
+    /// baseline, trong khi tổng hiển thị đã gồm bước giảm trên canvas /
+    /// coupon bị gate bởi quy trình (vd 408.240đ, coupon không áp).
+    /// Hàm này chốt lại hai nút COUPON_PROMOTION + FINAL_PRICING theo
+    /// đúng kết quả mô phỏng cuối cùng, để cây, bảng tiền và tổng
+    /// hiển thị luôn cùng một con số.
+    /// </summary>
+    public static DecisionTraceView ReconcileSimulation(
+        DecisionTraceView baseline, string currency,
+        string couponStatus, string couponNote, decimal couponAmount,
+        decimal merchandiseTotal, decimal shippingFee, decimal taxAmount,
+        decimal grandTotal,
+        string decision, string decisionExplanation)
+    {
+        TraceChangeView MoneyChange(string key, string label, decimal value) =>
+            new(key, label, "—", MoneyText.Format(value, currency), null, value);
+
+        TraceNodeView Map(TraceNodeView node)
+        {
+            if (node.Code.Equals("COUPON_PROMOTION",
+                    StringComparison.OrdinalIgnoreCase))
+            {
+                bool applied = couponStatus == "applied" && couponAmount > 0;
+                return node with
+                {
+                    Outcome = (applied
+                        ? TraceOutcome.Applied : TraceOutcome.NotApplied).ToString(),
+                    OutcomeLabel = OutcomeLabel(applied
+                        ? TraceOutcome.Applied : TraceOutcome.NotApplied),
+                    Applied = applied,
+                    Reason = couponNote,
+                    Changes =
+                    [
+                        MoneyChange("couponDiscountAmount",
+                            "Tiền giảm từ coupon", couponAmount),
+                        new TraceChangeView("couponStatus", "Trạng thái coupon",
+                            "—", CouponStatusLabel(couponStatus),
+                            null, couponStatus)
+                    ],
+                    Children = []
+                };
+            }
+            if (node.Code.Equals("FINAL_PRICING",
+                    StringComparison.OrdinalIgnoreCase))
+            {
+                return node with
+                {
+                    Reason = $"Tổng cộng {MoneyText.Format(grandTotal, currency)} " +
+                             $"(tiền hàng sau giảm {MoneyText.Format(merchandiseTotal, currency)}" +
+                             $" + phí vận chuyển {MoneyText.Format(shippingFee, currency)}" +
+                             $" + thuế {MoneyText.Format(taxAmount, currency)}). " +
+                             decisionExplanation,
+                    Changes =
+                    [
+                        MoneyChange("merchandiseTotal",
+                            "Tiền hàng sau giảm", merchandiseTotal),
+                        MoneyChange("taxAmount", "Tiền thuế", taxAmount),
+                        MoneyChange("grandTotal", "Tổng cộng", grandTotal),
+                        new TraceChangeView("decision", "Quyết định", "—",
+                            decision switch
+                            {
+                                "approve" => "Duyệt tự động",
+                                "review" => "Cần duyệt tay",
+                                "reject" => "Từ chối",
+                                _ => decision
+                            }, null, decision)
+                    ],
+                    Children = []
+                };
+            }
+            return node.Children.Count == 0
+                ? node
+                : node with { Children = node.Children.Select(Map).ToList() };
+        }
+
+        return baseline with { Root = Map(baseline.Root) };
+    }
+
+    private static string CouponStatusLabel(string status) => status switch
+    {
+        "applied" => "Đã áp dụng",
+        "none" => "Không nhập mã",
+        "rejected" => "Mã không dùng được",
+        "disabled" => "Đang tắt / quy trình chưa có bước Coupon",
+        "mismatch" => "Sai mã quy trình chấp nhận",
+        _ => status
+    };
+
     // ── Core node mapping ───────────────────────────────────────────────────
 
     private sealed record MapContext(

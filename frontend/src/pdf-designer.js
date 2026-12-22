@@ -266,11 +266,38 @@ export async function renderPdfPreview() {
 }
 export const schedulePdfPreview = debounce(renderPdfPreview, 700);
 
-export async function loadSavedPdfTemplates() {
+/* Cùng chống race nhãn cũ như dropdown quy trình (P6-B): bản mẫu PDF
+   vừa lưu/xuất bản hiện ngay, lượt tải cũ hơn không ghi đè nhãn mới. */
+let pdfListSeq = 0;
+export async function loadSavedPdfTemplates(justSaved = null) {
+  const seq = ++pdfListSeq;
+  const label = t => `${t.name} · v${t.version} · ${t.status === 'published' ? 'đã xuất bản' : 'nháp'}`;
+  if (justSaved) {
+    const select = $('pdfSaved');
+    [...select.options]
+      .filter(o => o.dataset.pdfName === justSaved.name &&
+        String(o.value) !== String(justSaved.id))
+      .forEach(o => o.remove());
+    let option = [...select.options]
+      .find(o => String(o.value) === String(justSaved.id));
+    if (!option) {
+      option = document.createElement('option');
+      option.value = String(justSaved.id);
+      select.appendChild(option);
+    }
+    option.dataset.pdfName = justSaved.name;
+    option.textContent = label(justSaved);
+    select.value = String(justSaved.id);
+  }
   try {
-    const list = await client().pdfTemplates.list();
+    let list = await client().pdfTemplates.list();
+    if (seq !== pdfListSeq) return;
+    if (justSaved && !list.some(t => String(t.id) === String(justSaved.id) &&
+        t.version === justSaved.version && t.status === justSaved.status))
+      list = [justSaved, ...list.filter(t => t.name !== justSaved.name)];
     $('pdfSaved').innerHTML = '<option value="">— chọn để mở —</option>' +
-      list.map(t => `<option value="${t.id}">${esc(t.name)} · v${t.version} · ${t.status === 'published' ? 'đã xuất bản' : 'nháp'}</option>`).join('');
+      list.map(t => `<option value="${t.id}" data-pdf-name="${esc(t.name)}">${esc(label(t))}</option>`).join('');
+    if (justSaved) $('pdfSaved').value = String(justSaved.id);
   } catch { /* optional */ }
 }
 export async function savePdfTemplate(status) {
@@ -281,7 +308,7 @@ export async function savePdfTemplate(status) {
     toast(status === 'published'
       ? `Đã xuất bản mẫu “${saved.name}” (phiên bản ${saved.version}).`
       : `Đã lưu nháp mẫu “${saved.name}” (phiên bản ${saved.version}).`);
-    loadSavedPdfTemplates();
+    loadSavedPdfTemplates(saved);
   } catch (e) { handleApiKeyError(e, 'Không lưu được mẫu'); }
 }
 

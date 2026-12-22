@@ -78,35 +78,62 @@ export function workflowStatusLabel(w) {
     return `nháp (bản v${w.publishedVersion} đã xuất bản đang chạy)`;
   return 'nháp';
 }
+/* Chống race nhãn cũ (P6-B, blind vòng 8: xuất bản v2 xong dropdown
+   vẫn "v1 · nháp" tới khi reload): nhiều lượt tải danh sách chạy song
+   song (lưu/xuất bản, đổi tab, đăng nhập) — lượt bắt đầu trước khi xuất
+   bản có thể trả về sau và ghi đè nhãn mới. Chỉ lượt tải MỚI NHẤT được
+   vẽ dropdown/bảng; bản vừa lưu được upsert ngay lập tức (đồng bộ)
+   trước mọi lượt tải, và thắng mọi dòng cùng tên cũ hơn trong danh
+   sách máy chủ trả về. */
+let savedListSeq = 0;
+let myListSeq = 0;
+
 export async function loadSavedWorkflows(selectId, justSaved = null) {
+  const seq = ++savedListSeq;
+  // Cập nhật nhãn ngay, không chờ mạng: xoá option cùng tên của phiên
+  // bản cũ (khác id) để dropdown không còn "v1 · nháp" bên cạnh v2.
+  if (justSaved) {
+    upsertSavedOption(justSaved);
+    $('wfSaved').value = String(justSaved.id);
+  }
   const keep = selectId ?? $('wfSaved').value;
   let list = null;
   try { list = await client().workflows.list(); } catch { /* giữ danh sách cũ */ }
+  if (seq !== savedListSeq) return; // có lượt tải mới hơn, bỏ kết quả cũ
   if (!Array.isArray(list)) {
-    // Tải danh sách lỗi: vẫn chèn/cập nhật bản vừa lưu vào dropdown để
-    // người dùng thấy ngay, không tưởng lưu không ăn (blind vòng 6).
-    if (justSaved) upsertSavedOption(justSaved);
     if (keep) $('wfSaved').value = String(keep);
     return;
   }
-  // Bản vừa lưu phải có mặt kể cả khi danh sách máy chủ trả về chưa kịp
-  // gồm nó (cache/tenant lệch) — gộp theo tên, bản vừa lưu thắng.
-  if (justSaved && !list.some(w => String(w.id) === String(justSaved.id)))
-    list = [justSaved, ...list.filter(w => w.name !== justSaved.name)];
+  // Bản vừa lưu thắng dòng cùng tên nếu danh sách máy chủ chưa kịp gồm
+  // nó hoặc còn giữ phiên bản/trạng thái cũ (cache/tenant lệch).
+  if (justSaved) {
+    const sameName = list.find(w => w.name === justSaved.name);
+    if (!sameName || String(sameName.id) !== String(justSaved.id) ||
+        sameName.version !== justSaved.version ||
+        sameName.status !== justSaved.status)
+      list = [justSaved, ...list.filter(w => w.name !== justSaved.name)];
+  }
   $('wfSaved').innerHTML = '<option value="">— chọn để mở —</option>' +
-    list.map(w => `<option value="${w.id}">${esc(w.name)} · v${w.version} · ${esc(workflowStatusLabel(w))}</option>`).join('');
+    list.map(w => `<option value="${w.id}" data-wf-name="${esc(w.name)}">${esc(w.name)} · v${w.version} · ${esc(workflowStatusLabel(w))}</option>`).join('');
   if (keep && list.some(w => String(w.id) === String(keep)))
     $('wfSaved').value = String(keep);
 }
 function upsertSavedOption(saved) {
   const select = $('wfSaved');
   const label = `${saved.name} · v${saved.version} · ${workflowStatusLabel(saved)}`;
+  // Bỏ option phiên bản cũ cùng tên (id khác) — mỗi quy trình chỉ một
+  // dòng trong dropdown, là bản mới nhất.
+  [...select.options]
+    .filter(o => o.dataset.wfName === saved.name &&
+      String(o.value) !== String(saved.id))
+    .forEach(o => o.remove());
   let option = [...select.options].find(o => String(o.value) === String(saved.id));
   if (!option) {
     option = document.createElement('option');
     option.value = String(saved.id);
     select.appendChild(option);
   }
+  option.dataset.wfName = saved.name;
   option.textContent = label;
 }
 /* Hạn mức quy trình (P4-B): đầy quota (vd 5/5 gói Miễn phí) thì chặn
@@ -115,13 +142,23 @@ function upsertSavedOption(saved) {
    Sắp đầy (còn 1 suất) thì cảnh báo rồi cho tiếp tục. Lỗi đọc gói
    (host/chưa đăng nhập) thì không chặn: khách chưa đăng nhập vẫn chạy
    thử được, lúc lưu máy chủ vẫn là chốt chặn cuối. */
-export async function ensureQuotaForNewWorkflow(actionLabel) {
+export async function ensureQuotaForNewWorkflow(actionLabel, workflowName) {
   try {
     const me = await api('/api/billing/me');
     const max = me.plan?.maxWorkflows;
     const used = me.usage?.workflows ?? 0;
     if (max == null || used < max - 1) return true;
     if (used >= max) {
+      // P6-B: chặn ngay ở giao diện thì máy chủ không thấy thao tác lưu
+      // nào — báo lần chặn để máy chủ kiểm tra lại hạn mức và ghi Nhật
+      // ký (quota.blocked kèm lý do/hạn mức). Best-effort: lỗi báo cáo
+      // không được làm mất hộp thoại chặn.
+      try {
+        await api('/api/studio/workflows/quota-blocked', {
+          method: 'POST',
+          body: JSON.stringify({tenantId: currentTenantId(), actionLabel,
+            workflowName: workflowName || null})});
+      } catch { /* vẫn hiện hộp thoại chặn bên dưới */ }
       const goBilling = await confirmDialog({
         title: `Đã đầy hạn mức quy trình (${used}/${max})`,
         message: `Shop đã dùng ${used}/${max} quy trình của gói ${me.plan?.nameVi || 'hiện tại'} ` +
@@ -147,7 +184,8 @@ export async function saveWorkflow(status) {
   const name = $('wfName').value.trim() || 'Quy trình của tôi';
   const isNewWorkflow = !S.lastSavedWorkflow || S.lastSavedWorkflow.name !== name;
   if (isNewWorkflow && !await warnQuotaBeforeCreate(
-      status === 'published' ? 'Xuất bản quy trình mới này' : 'Lưu quy trình mới này')) return;
+      status === 'published' ? 'Xuất bản quy trình mới này' : 'Lưu quy trình mới này',
+      name)) return;
   try {
     const saved = await client().workflows.save({
       tenantId: currentTenantId(), name: $('wfName').value.trim() || 'Quy trình của tôi',
@@ -164,6 +202,9 @@ export async function saveWorkflow(status) {
       ? `Đã xuất bản “${saved.name}” (phiên bản ${saved.version}). Quy tắc bắt đầu áp dụng thật.`
       : `Đã lưu nháp “${saved.name}” (phiên bản ${saved.version}).`);
     $('aiBanner').hidden = true;
+    // Panel bước (vd trạng thái xuất bản webhook/lịch) phải đổi nhãn
+    // ngay theo bản vừa lưu, không chờ chọn lại bước hay reload.
+    refreshWorkflow();
     ensureNodesVisible(); // lưu không nhảy zoom, chỉ fit lại nếu canvas trống
     renderPublishInfo(saved, status);
     // Dropdown “đã lưu” + dropdown quy trình con (uiOptions) cập nhật ngay
@@ -232,8 +273,10 @@ export const TRIGGER_LABELS = {webhook:'Webhook từ hệ thống khác', schedu
   crud:'Dữ liệu thay đổi', manual:'Chạy tay', pricing:'Tính giá', campaign:'Campaign',
   data:'Đơn/dữ liệu mới trong Dữ liệu', 'data+webhook':'Đơn mới trong Dữ liệu + webhook'};
 export async function loadMyWorkflows() {
+  const seq = ++myListSeq;
   try {
     const list = await client().workflows.list();
+    if (seq !== myListSeq) return; // lượt tải cũ hơn, không ghi đè nhãn mới
     $('myWorkflows').innerHTML = list.length
       ? `<div class="table-wrap"><table><tr><th>Tên</th><th>Bắt đầu bằng</th><th>Trạng thái</th><th>Phiên bản</th><th>Cập nhật</th><th></th></tr>
         ${list.map(w => `<tr>
@@ -251,7 +294,7 @@ export async function loadMyWorkflows() {
           <td>${esc(fmtDateTime(w.updatedAt || w.createdAt))}</td>
           <td style="white-space:nowrap">
             <button class="btn secondary small" data-wf-open="${w.id}">Mở</button>
-            <button class="btn secondary small" data-wf-dup="${w.id}">Nhân bản</button>
+            <button class="btn secondary small" data-wf-dup="${w.id}" data-wf-name="${esc(w.name)}">Nhân bản</button>
             <button class="btn secondary small" data-wf-rename="${w.id}" data-wf-name="${esc(w.name)}">Đổi tên</button>
             <button class="btn secondary small" data-wf-del="${w.id}" data-wf-name="${esc(w.name)}">Xoá</button>
           </td></tr>`).join('')}</table></div>`
@@ -260,7 +303,7 @@ export async function loadMyWorkflows() {
       b.addEventListener('click', () => openSavedWorkflow(Number(b.dataset.wfOpen))));
     $('myWorkflows').querySelectorAll('[data-wf-dup]').forEach(b =>
       b.addEventListener('click', async () => {
-        if (!await warnQuotaBeforeCreate('Nhân bản quy trình này')) return;
+        if (!await warnQuotaBeforeCreate('Nhân bản quy trình này', b.dataset.wfName)) return;
         try {
           const copy = await client().workflows.duplicate(b.dataset.wfDup);
           toast(`Đã nhân bản thành “${copy.name}” (bản nháp).` + (copy.secretCleared

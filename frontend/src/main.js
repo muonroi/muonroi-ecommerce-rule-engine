@@ -22,6 +22,7 @@ import { loadRuleDepth } from './rule-depth.js';
 import { initRealtime, setPresenceContext } from './realtime.js';
 import { icon } from './icons.js';
 import { closePromoWizard, initPromoWizard, openPromoWizard } from './promo-wizard.js';
+import { mountGoldenPanel } from './golden-orders.js';
 
 /* ───────────────────────── Navigation / demo / init ───────────────────────── */
 let tabSwitchConfirming = false;
@@ -323,6 +324,11 @@ export async function init() {
     if (e.target.checked) S.logAutoTimer = setInterval(loadLogs, 5000);
   });
   initPromoWizard();
+  // Bộ đơn mẫu trong editor: so graph trên canvas với bản đang chạy thật.
+  mountGoldenPanel($('editorGolden'), {
+    getGraph: () => S.graph,
+    draftLabel: 'quy trình tính giá đang sửa trên canvas'
+  });
   $('heroPromo').addEventListener('click', openPromoWizard);
   $('demoPromo').addEventListener('click', openPromoWizard);
   $('wfPromoWizard').addEventListener('click', openPromoWizard);

@@ -455,6 +455,57 @@ public sealed class StudioController(
     }
 
 
+    public sealed record QuotaBlockedInput(
+        string? TenantId, string? ActionLabel, string? WorkflowName);
+
+    /// <summary>
+    /// P6-B (blind vòng 8): giao diện chặn tạo quy trình thứ 6 ngay từ
+    /// đầu (đầy hạn mức) nên không gọi API lưu — trước đây Nhật ký không
+    /// có dòng nào cho lần chặn đó. Endpoint này để giao diện báo lần
+    /// chặn; máy chủ KIỂM TRA LẠI hạn mức (không tin client) và chỉ ghi
+    /// audit quota.blocked khi shop thật sự đầy hạn mức, kèm lý do +
+    /// hạn mức + thao tác bị chặn, tìm được trong Nhật ký.
+    /// </summary>
+    [HttpPost("workflows/quota-blocked")]
+    public async Task<IActionResult> QuotaBlocked(
+        [FromBody] QuotaBlockedInput input, CancellationToken ct)
+    {
+        TenantScope.Result scope = await tenantScope.ResolveAsync(
+            db, HttpContext, input.TenantId ?? "default", ct);
+        if (!scope.Ok) return scope.Error!;
+        string tenantId = scope.TenantId!;
+        BillingService.QuotaCheck quota =
+            await billing.CheckAsync(tenantId, "workflow", ct);
+        if (quota.Allowed)
+            return Ok(new
+            {
+                blocked = false,
+                used = quota.Usage.Workflows,
+                max = quota.Plan.MaxWorkflows == int.MaxValue
+                    ? (int?)null : quota.Plan.MaxWorkflows
+            });
+        string action = string.IsNullOrWhiteSpace(input.ActionLabel)
+            ? "Tạo quy trình mới" : input.ActionLabel.Trim();
+        string name = string.IsNullOrWhiteSpace(input.WorkflowName)
+            ? "" : $" “{input.WorkflowName.Trim()}”";
+        UserAuthService.SessionUser? actor = scope.User ??
+            userAuth.Resolve(HttpContext);
+        await audit.RecordAsync(tenantId, actor?.Email ?? "",
+            "quota.blocked",
+            (quota.ErrorVi ?? "Vượt hạn mức quy trình.") +
+            $" (bị chặn khi: {action}{name}; đã dùng " +
+            $"{quota.Usage.Workflows}/{quota.Plan.MaxWorkflows} quy trình " +
+            $"của gói {quota.Plan.NameVi})",
+            actorUserId: actor?.Id ?? 0, targetType: "Workflow", ct: ct);
+        return Ok(new
+        {
+            blocked = true,
+            used = quota.Usage.Workflows,
+            max = quota.Plan.MaxWorkflows,
+            error = quota.ErrorVi
+        });
+    }
+
     // ── "Workflow của tôi": duplicate / rename / delete ─────────────────────
     [HttpPost("workflows/{id:int}/duplicate")]
     public async Task<IActionResult> DuplicateWorkflow(int id, CancellationToken ct)
