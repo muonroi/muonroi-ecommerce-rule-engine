@@ -28,12 +28,18 @@ public sealed class PlanFeaturesController(
     }
 
     private async Task<(UserAuthService.SessionUser? User, IActionResult? Error)> GateAsync(
-        string featureVi, CancellationToken ct)
+        string featureVi, CancellationToken ct, string? permission = null)
     {
         UserAuthService.FreshSession fresh = await auth.ResolveFreshAsync(db, HttpContext, ct);
         if (!fresh.Ok)
             return (null, StatusCode(fresh.Status, new { error = fresh.Error }));
         UserAuthService.SessionUser user = fresh.User!;
+        if (permission is not null && !user.Has(permission))
+            return (null, StatusCode(StatusCodes.Status403Forbidden, new
+            {
+                error = "Tài khoản của bạn chưa được cấp quyền dùng tính năng này. " +
+                        "Hãy nhờ quản trị shop cấp quyền trong mục Người dùng & phân quyền."
+            }));
         if (user.IsHostAdmin)
             return (null, BadRequest(new
             {
@@ -52,12 +58,18 @@ public sealed class PlanFeaturesController(
     }
 
     private async Task<(UserAuthService.SessionUser? User, IActionResult? Error)> RequireUserAsync(
-        CancellationToken ct)
+        CancellationToken ct, string? permission = null)
     {
         UserAuthService.FreshSession fresh = await auth.ResolveFreshAsync(db, HttpContext, ct);
-        return fresh.Ok
-            ? (fresh.User, null)
-            : (null, StatusCode(fresh.Status, new { error = fresh.Error }));
+        if (!fresh.Ok)
+            return (null, StatusCode(fresh.Status, new { error = fresh.Error }));
+        if (permission is not null && !fresh.User!.Has(permission))
+            return (null, StatusCode(StatusCodes.Status403Forbidden, new
+            {
+                error = "Tài khoản của bạn chưa được cấp quyền dùng tính năng này. " +
+                        "Hãy nhờ quản trị shop cấp quyền trong mục Người dùng & phân quyền."
+            }));
+        return (fresh.User, null);
     }
 
     // ── Tenant API keys ────────────────────────────────────────────────────
@@ -72,7 +84,7 @@ public sealed class PlanFeaturesController(
     [HttpGet("api/api-keys")]
     public async Task<IActionResult> ListApiKeys(CancellationToken ct)
     {
-        var (user, error) = await RequireUserAsync(ct);
+        var (user, error) = await RequireUserAsync(ct, Permissions.CredentialsManage);
         if (error is not null) return error;
         string plan = (await billing.CurrentPlanAsync(user!.TenantId, ct)).Key;
         bool isFree = !BillingService.IsProOrAbove(plan);
@@ -92,7 +104,7 @@ public sealed class PlanFeaturesController(
     public async Task<IActionResult> CreateApiKey(
         [FromBody] CreateApiKeyRequest request, CancellationToken ct)
     {
-        var (user, error) = await GateAsync("Khoá API / khoá kết nối", ct);
+        var (user, error) = await GateAsync("Khoá API / khoá kết nối", ct, Permissions.CredentialsManage);
         if (error is not null) return error;
         string name = string.IsNullOrWhiteSpace(request.Name) ? "Khoá API" : request.Name.Trim();
         // Chống bấm đúp/thử lại: giao diện gửi Idempotency-Key cho mỗi ý
@@ -160,7 +172,7 @@ public sealed class PlanFeaturesController(
     [HttpDelete("api/api-keys/{id:int}")]
     public async Task<IActionResult> RevokeApiKey(int id, CancellationToken ct)
     {
-        var (user, error) = await RequireUserAsync(ct);
+        var (user, error) = await RequireUserAsync(ct, Permissions.CredentialsManage);
         if (error is not null) return error;
         TenantApiKey? key = await db.TenantApiKeys.FirstOrDefaultAsync(
             k => k.Id == id && k.TenantId == user!.TenantId, ct);
@@ -180,7 +192,7 @@ public sealed class PlanFeaturesController(
     [HttpGet("api/org-units")]
     public async Task<IActionResult> ListOrgUnits(CancellationToken ct)
     {
-        var (user, error) = await RequireUserAsync(ct);
+        var (user, error) = await RequireUserAsync(ct, Permissions.UsersManage);
         if (error is not null) return error;
         var units = await db.OrgUnits.AsNoTracking()
             .Where(o => o.TenantId == user!.TenantId).OrderBy(o => o.Name)
@@ -197,7 +209,7 @@ public sealed class PlanFeaturesController(
     public async Task<IActionResult> CreateOrgUnit(
         [FromBody] CreateOrgUnitRequest request, CancellationToken ct)
     {
-        var (user, error) = await GateAsync("Phòng ban & phân quyền", ct);
+        var (user, error) = await GateAsync("Phòng ban & phân quyền", ct, Permissions.UsersManage);
         if (error is not null) return error;
         string name = (request.Name ?? "").Trim();
         if (name.Length == 0)
@@ -218,7 +230,7 @@ public sealed class PlanFeaturesController(
     [HttpDelete("api/org-units/{id:int}")]
     public async Task<IActionResult> DeleteOrgUnit(int id, CancellationToken ct)
     {
-        var (user, error) = await RequireUserAsync(ct);
+        var (user, error) = await RequireUserAsync(ct, Permissions.UsersManage);
         if (error is not null) return error;
         OrgUnit? unit = await db.OrgUnits.FirstOrDefaultAsync(
             o => o.Id == id && o.TenantId == user!.TenantId, ct);
