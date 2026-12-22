@@ -339,10 +339,16 @@ public sealed class AiBuilderController(AiWorkflowBuilder builder) : ControllerB
 }
 
 /// <summary>
-/// In-Studio log viewer over the masked ring buffer. Login is ALWAYS
-/// required (401 anonymous, even when no ApiKey is configured): a tenant
-/// session only sees entries tagged with its own tenant, the host admin
-/// (or a valid ApiKey) sees everything including untagged system entries.
+/// In-Studio log viewer ("Nhật ký hệ thống"): the masked in-memory ring
+/// buffer MERGED with the durable tenant audit trail (AuditLogs). P4-A:
+/// audit rows (API key create/revoke, connection-key save/test, external
+/// sends, plan changes, quota/plan blocks, workflow publish) used to be
+/// written only to AuditLogs, which this page never read — the page
+/// appeared to stop at the seed/sample entries (blind round 5). Login is
+/// ALWAYS required (401 anonymous, even when no ApiKey is configured): a
+/// tenant session only sees its own tenant's entries (ring buffer +
+/// audit), the host admin (or a valid ApiKey) sees everything including
+/// untagged system entries.
 /// </summary>
 [ApiController]
 [Route("api/studio/logs")]
@@ -384,28 +390,108 @@ public sealed class LogsController(
             allTenants = user.IsHostAdmin;
             tenantId = user.TenantId;
         }
-        var entries = buffer.Query(level, q, take, tenantId, allTenants);
-        return Ok(new
+        int takeClamped = Math.Clamp(take, 1, 500);
+        var ringEntries = buffer.Query(level, q, takeClamped, tenantId, allTenants);
+
+        // Durable audit trail, same tenant scope + level/search filters.
+        // Fetch a full page from each source, then merge newest-first so
+        // neither source can crowd the other out of the requested page.
+        var auditQuery = db.AuditLogs.AsNoTracking().OrderByDescending(a => a.Id)
+            .AsQueryable();
+        if (!allTenants)
+            auditQuery = auditQuery.Where(a => a.TenantId == tenantId);
+        if (!string.IsNullOrWhiteSpace(q))
         {
-            count = entries.Count,
-            tenantId = allTenants ? null : tenantId,
-            scope = allTenants ? "all-tenants" : "own-tenant",
-            note = "Nhật ký trong bộ nhớ (500 dòng gần nhất, đã che khoá bí mật), " +
-                   (allTenants
-                       ? "hiển thị mọi shop (quản trị hệ thống). "
-                       : "chỉ hiển thị nhật ký của shop bạn. ") +
-                   "Khởi động lại máy chủ sẽ xoá bộ nhớ đệm này — nhật ký đầy đủ " +
-                   "nằm ở log ECS trên máy chủ. Tìm kiếm chỉ khớp nội dung, mức, " +
-                   "nguồn, mã shop, mã truy vết và mã lượt chạy đang hiển thị.",
-            entries = entries.Select(e => new
+            string needle = q.Trim();
+            string[] labelActions = AuditService.ActionsMatchingLabel(needle);
+            auditQuery = auditQuery.Where(a =>
+                a.Action.Contains(needle) || a.Details.Contains(needle) ||
+                a.ActorEmail.Contains(needle) || a.TenantId.Contains(needle) ||
+                labelActions.Contains(a.Action));
+        }
+        List<AuditLog> auditRows = await auditQuery.Take(takeClamped).ToListAsync(ct);
+
+        var merged = new List<object>();
+        var sortable = new List<(DateTime TimeUtc, object Entry)>();
+        foreach (var e in ringEntries)
+        {
+            sortable.Add((e.TimeUtc, new
             {
                 timeUtc = e.TimeUtc,
                 level = e.Level,
                 category = e.Category,
                 message = e.Message,
                 tenantId = e.TenantId,
-                properties = e.Properties
-            })
+                properties = e.Properties,
+                source = "system",
+                action = (string?)null,
+                actionLabelVi = (string?)null,
+                actorEmail = (string?)null
+            }));
+        }
+        foreach (AuditLog a in auditRows)
+        {
+            string auditLevel = AuditService.LevelFor(a.Action, a.Details);
+            if (!string.IsNullOrWhiteSpace(level) &&
+                !string.Equals(auditLevel, level, StringComparison.OrdinalIgnoreCase))
+                continue;
+            string label = AuditService.LabelVi(a.Action);
+            // Search also matches the Vietnamese label the page displays
+            // (the DB filter above only knows code/details/actor/tenant).
+            if (!string.IsNullOrWhiteSpace(q) &&
+                !label.Contains(q.Trim(), StringComparison.OrdinalIgnoreCase) &&
+                !a.Action.Contains(q.Trim(), StringComparison.OrdinalIgnoreCase) &&
+                !a.Details.Contains(q.Trim(), StringComparison.OrdinalIgnoreCase) &&
+                !a.ActorEmail.Contains(q.Trim(), StringComparison.OrdinalIgnoreCase) &&
+                !a.TenantId.Contains(q.Trim(), StringComparison.OrdinalIgnoreCase))
+                continue;
+            string details = AuditService.SanitizeDetails(a.Details);
+            DateTime timeUtc = DateTime.SpecifyKind(a.CreatedAt, DateTimeKind.Utc);
+            string actor = string.IsNullOrWhiteSpace(a.ActorEmail)
+                ? "" : $" — {a.ActorEmail}";
+            sortable.Add((timeUtc, new
+            {
+                timeUtc,
+                level = auditLevel,
+                category = "Kiểm toán",
+                message = details.Length > 0
+                    ? $"{label}: {details}{actor}"
+                    : $"{label}{actor}",
+                tenantId = (string?)a.TenantId,
+                properties = (IReadOnlyDictionary<string, string>)
+                    new Dictionary<string, string>
+                    {
+                        ["Action"] = a.Action,
+                        ["ActorEmail"] = a.ActorEmail
+                    },
+                source = "audit",
+                action = (string?)a.Action,
+                actionLabelVi = (string?)label,
+                actorEmail = (string?)a.ActorEmail
+            }));
+        }
+        merged.AddRange(sortable
+            .OrderByDescending(s => s.TimeUtc)
+            .Take(takeClamped)
+            .Select(s => s.Entry));
+        return Ok(new
+        {
+            count = merged.Count,
+            tenantId = allTenants ? null : tenantId,
+            scope = allTenants ? "all-tenants" : "own-tenant",
+            note = "Nhật ký gồm hoạt động kiểm toán của shop (khoá API, khoá " +
+                   "kết nối, gửi thông báo, đổi gói, chặn hạn mức, xuất bản " +
+                   "quy trình — lưu bền, nhãn tiếng Việt, không lộ khoá bí mật) " +
+                   "và log hệ thống trong bộ nhớ (500 dòng gần nhất, đã che " +
+                   "khoá bí mật), " +
+                   (allTenants
+                       ? "hiển thị mọi shop (quản trị hệ thống). "
+                       : "chỉ hiển thị nhật ký của shop bạn. ") +
+                   "Khởi động lại máy chủ chỉ xoá phần log bộ nhớ; phần kiểm " +
+                   "toán vẫn còn. Tìm kiếm khớp nội dung, mức, nguồn, mã shop, " +
+                   "mã truy vết, mã lượt chạy, hành động và người thực hiện " +
+                   "đang hiển thị.",
+            entries = merged
         });
     }
 }

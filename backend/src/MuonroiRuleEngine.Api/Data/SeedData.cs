@@ -130,6 +130,22 @@ public static class SeedData
                         as System.Text.Json.Nodes.JsonObject;
                     if (node is null) continue;
                     string? sku = node["sku"]?.GetValue<string>();
+                    // Fashion sample rows seeded/imported earlier can carry
+                    // category=electronics (áo/váy/túi hiện "Điện tử", P4-B):
+                    // canonical sample SKU/name always means Thời trang.
+                    (string Name, string Sku, int Price, int Stock) sample =
+                        FashionSampleProducts.FirstOrDefault(s =>
+                            string.Equals(s.Sku, sku, StringComparison.OrdinalIgnoreCase) ||
+                            string.Equals(s.Name, node["name"]?.GetValue<string>(),
+                                StringComparison.OrdinalIgnoreCase));
+                    if (sample.Sku is not null &&
+                        !string.Equals(node["category"]?.GetValue<string>(), "fashion",
+                            StringComparison.OrdinalIgnoreCase))
+                    {
+                        node["category"] = "fashion";
+                        product.DataJson = node.ToJsonString();
+                        product.UpdatedAt = DateTime.UtcNow;
+                    }
                     if (string.Equals(sku, "DRS1", StringComparison.OrdinalIgnoreCase))
                     {
                         node["name"] = "Váy mùa hè";
@@ -439,7 +455,9 @@ public static class SeedData
                 postgres ? "BOOLEAN NOT NULL DEFAULT TRUE" : "INTEGER NOT NULL DEFAULT 1"),
             ("Users", "IsActive",
                 postgres ? "BOOLEAN NOT NULL DEFAULT TRUE" : "INTEGER NOT NULL DEFAULT 1"),
-            ("Users", "PermissionsJson", "TEXT NULL")
+            ("Users", "PermissionsJson", "TEXT NULL"),
+            // P4-A logout revocation counter (see AppUser.SessionVersion).
+            ("Users", "SessionVersion", "INTEGER NOT NULL DEFAULT 0")
         ];
 #pragma warning disable EF1002
         if (postgres)

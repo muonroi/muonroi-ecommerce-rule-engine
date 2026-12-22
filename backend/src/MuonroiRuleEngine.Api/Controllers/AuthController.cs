@@ -170,11 +170,65 @@ public sealed class AuthController(AppDbContext db, UserAuthService auth,
             StatusCodes.Status201Created, ct: ct);
     }
 
+    /// <summary>Real server-side logout (P4-A, blind round 5: four blind
+    /// sessions landed in the same guest shop despite đăng xuất).
+    /// Previously this only expired the cookie: the stateless 12h JWT
+    /// stayed valid, the guest shop/user stayed alive, and any retained
+    /// Bearer token (shell storage) or leftover cookie resurrected the
+    /// old shop on landing. Now:
+    ///  - guest/demo session: the ephemeral shop + all its data + the
+    ///    guest user are deleted immediately (exactly what the island's
+    ///    confirm dialog promises), so the old token resolves to a
+    ///    non-existent user (401) and the next Dùng thử creates a new
+    ///    shop with a different code;
+    ///  - regular/host account: SessionVersion is incremented, revoking
+    ///    every token issued before this logout (ResolveFreshAsync
+    ///    compares the "sv" claim);
+    ///  - impersonation: both the impersonated and impersonator session
+    ///    versions are bumped so a retained impersonation token dies too;
+    ///  - the session cookie is expired with matching attributes.
+    /// Anonymous/already-dead logout still succeeds (idempotent).</summary>
     [HttpPost("logout")]
-    public IActionResult Logout()
+    public async Task<IActionResult> Logout(CancellationToken ct)
     {
+        UserAuthService.SessionUser? claims = auth.ResolveForLogout(HttpContext);
+        bool guestSessionDeleted = false;
+        if (claims is not null)
+        {
+            AppUser? user = await db.Users
+                .FirstOrDefaultAsync(u => u.Id == claims.Id, ct);
+            Shop? shop = user is null || user.IsHostAdmin
+                ? null
+                : await db.Shops.AsNoTracking()
+                    .FirstOrDefaultAsync(s => s.TenantId == user.TenantId, ct);
+            if (user is not null && !claims.IsImpersonating &&
+                user.IsGuest && shop is { IsDemoSession: true })
+            {
+                await DemoSessionService.DeleteTenantDataAsync(
+                    db, user.TenantId, ct);
+                guestSessionDeleted = true;
+            }
+            else if (user is not null)
+            {
+                user.SessionVersion++;
+                if (claims.ImpersonatedById is { } impersonatorId)
+                {
+                    AppUser? impersonator = await db.Users
+                        .FirstOrDefaultAsync(u => u.Id == impersonatorId, ct);
+                    if (impersonator is not null) impersonator.SessionVersion++;
+                }
+                db.AuditLogs.Add(new AuditLog
+                {
+                    ActorUserId = user.Id, ActorEmail = user.Email,
+                    Action = "auth.logout", TargetType = "User",
+                    TargetId = user.Id.ToString(), TenantId = user.TenantId,
+                    Details = "Đăng xuất; mọi phiên đăng nhập trước đó đã bị thu hồi."
+                });
+                await db.SaveChangesAsync(ct);
+            }
+        }
         auth.ClearSessionCookie(HttpContext);
-        return Ok(new { ok = true });
+        return Ok(new { ok = true, guestSessionDeleted });
     }
 
     /// <summary>Current user, resolved fresh from DB so role/permission

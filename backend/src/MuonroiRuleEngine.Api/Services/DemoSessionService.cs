@@ -78,6 +78,16 @@ public sealed class DemoSessionService(
         db.Shops.Add(shop);
         db.Users.Add(user);
         await SeedWorkspaceAsync(tenantId, ct);
+        // First Nhật ký entry of the workspace: the guest can see their
+        // session start (and later actions) instead of only seed logs.
+        db.AuditLogs.Add(new AuditLog
+        {
+            ActorUserId = 0, ActorEmail = user.Email,
+            Action = "demo.session.create", TargetType = "Tenant",
+            TargetId = tenantId, TenantId = tenantId,
+            Details = $"Tạo phiên dùng thử riêng (shop {tenantId}); " +
+                      "dữ liệu tự xoá sau 2 giờ không hoạt động hoặc khi đăng xuất."
+        });
         await db.SaveChangesAsync(ct);
         log.Info("Demo guest session created for tenant {TenantId}, expires {ExpiresAt}",
             tenantId, shop.DemoExpiresAt);
@@ -193,6 +203,11 @@ public sealed class DemoSessionService(
         await db.OrgUnits.Where(o => o.TenantId == tenantId).ExecuteDeleteAsync(ct);
         await db.Subscriptions.Where(s => s.TenantId == tenantId).ExecuteDeleteAsync(ct);
         await db.BillingInvoices.Where(i => i.TenantId == tenantId).ExecuteDeleteAsync(ct);
+        // P4-A: these tenant tables were missing from the sweep, so a
+        // deleted guest shop left API keys / delivery history behind.
+        await db.TenantApiKeys.Where(k => k.TenantId == tenantId).ExecuteDeleteAsync(ct);
+        await db.NotifyDeliveries.Where(d => d.TenantId == tenantId).ExecuteDeleteAsync(ct);
+        await db.RuleSetControls.Where(r => r.TenantId == tenantId).ExecuteDeleteAsync(ct);
         await db.AuditLogs.Where(a => a.TenantId == tenantId).ExecuteDeleteAsync(ct);
         await db.Users.Where(u => u.TenantId == tenantId && !u.IsHostAdmin)
             .ExecuteDeleteAsync(ct);

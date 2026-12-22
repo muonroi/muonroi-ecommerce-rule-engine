@@ -39,7 +39,7 @@ export function renderPricingSim() {
       <button class="chip" data-cart-preset="stock">Hết hàng</button>
     </div>
     ${fieldHtml('Shop', selectInput('__tenant', cart.tenantId, [['default','Muonroi Store'],['fashion-shop','Fashion Shop']]))}
-    ${fieldHtml('Hạng khách', selectInput('__tier', cart.tier, [['standard','Standard'],['silver','Silver'],['gold','Gold'],['vip','VIP']]))}
+    ${fieldHtml('Hạng khách', selectInput('__tier', cart.tier, [['standard','Thường'],['silver','Bạc'],['gold','Vàng'],['vip','VIP']]))}
     <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
       <div>${fieldHtml('Đơn giá (₫)', `<input data-cart="unitPrice" type="number" value="${cart.unitPrice}"/>`)}</div>
       <div>${fieldHtml('Số lượng', `<input data-cart="quantity" type="number" value="${cart.quantity}"/>`)}</div>
@@ -64,7 +64,7 @@ export function renderPricingSim() {
   $('simBody').querySelectorAll('[data-cart-preset]').forEach(btn =>
     btn.addEventListener('click', () => {
       if (btn.dataset.cartPreset === 'vip') Object.assign(cart, {tier:'vip', unitPrice:600000, quantity:1, stock:5, coupon:'WELCOME10', loyaltyYears:6});
-      if (btn.dataset.cartPreset === 'standard') Object.assign(cart, {tier:'standard', unitPrice:120000, quantity:1, stock:5, coupon:'', loyaltyYears:0});
+      if (btn.dataset.cartPreset === 'standard') Object.assign(cart, {tier:'standard', unitPrice:600000, quantity:1, stock:5, coupon:'', loyaltyYears:0});
       if (btn.dataset.cartPreset === 'stock') Object.assign(cart, {tier:'standard', unitPrice:300000, quantity:2, stock:1, coupon:''});
       renderPricingSim(); scheduleSimulate();
     }));
@@ -98,7 +98,22 @@ export function pricingResultHtml(r, b) {
   const bar = (label, value, cls) => `<div class="wf-row"><span>${label}</span>
     <div class="wf-bar"><div class="wf-fill ${cls || ''}" style="width:${Math.min(100, Math.abs(value) / max * 100)}%"></div></div>
     <span class="num">${money(value)}</span></div>`;
+  /* Cộng dồn giảm: từ 2 khoản giảm trở lên thì nói rõ đang cộng dồn và
+     liệt kê từng khoản ngay trên đầu kết quả, không để người dùng tự
+     đoán vì sao tổng giảm lớn hơn khoản họ vừa đặt. */
+  const discountLines = lines.filter(l => l.applied && l.amount < 0 &&
+    (l.kind === 'discount' || l.kind === 'coupon'));
+  const stackingHtml = discountLines.length > 1 ? `
+    <div class="promo-warning" role="alert">
+      <strong>Đang cộng dồn các khoản giảm khác nhau</strong> — tổng giảm
+      <strong>${money(-discountLines.reduce((sum, l) => sum + l.amount, 0))}</strong> gồm:
+      <ul>${discountLines.map(l =>
+        `<li>${esc(l.label)}: −${money(-l.amount)}</li>`).join('')}</ul>
+      Đây là các ưu đãi đang có của shop (hạng khách, bảng quyết định, thân thiết,
+      coupon khách đã nhập, giảm tùy chỉnh) cộng lại, không phải một khoản duy nhất.
+    </div>` : '';
   return `<div class="result-big decision-${esc(r.decision)}">${decisionLabel}</div>
+    ${stackingHtml}
     <p>Tổng cộng <strong>${money(r.grandTotal)}</strong>
     ${b ? `· so với quy trình gốc <strong>${S.simResult.deltaVsBaseline <= 0 ? 'giảm' : 'tăng'} ${money(Math.abs(S.simResult.deltaVsBaseline))}</strong>` : ''}</p>
     <div class="waterfall">
@@ -215,7 +230,7 @@ export async function runManualReal() {
       : result.status === 'partial' ? 'Chạy xong nhưng có bước lỗi — xem Lịch sử chạy.'
       : 'Chạy thật bị lỗi/chặn — xem Lịch sử chạy để biết bước nào.');
     await animateNodes((result.trace || []).filter(t => t.status !== 'skipped').map(t => t.nodeId));
-    switchTab('runs');
+    switchTab('runs', {skipDirtyConfirm: true});
     await loadRuns(result.runId);
   } catch (e) { toast('Không chạy thật được: ' + e.message); }
 }
@@ -226,7 +241,7 @@ export function renderGenericSim() {
   const entity = t.entity || 'products';
   const fields = entityFields(entity);
   const sample = {products:{name:'Áo thun nữ', sku:'AO-THUN-NU', price:180000, stock:10, category:'fashion'},
-    customers:{name:'Khách mẫu', email:'khach@example.com', tier:'vip', totalSpent:1000, lastOrderDays:5},
+    customers:{name:'Khách mẫu', email:'khach@example.com', tier:'standard', totalSpent:240000, lastOrderDays:5},
     orders:{customerName:'Khách mẫu', total:600000, quantity:1, status:'new'},
     promotions:{code:'MOI10', discountPercent:10, active:true}}[entity] || {};
   $('simBody').innerHTML = `
@@ -237,7 +252,7 @@ export function renderGenericSim() {
         ? `<select data-sample="${f.name}">${(f.options || []).map(o =>
             `<option value="${esc(o)}" ${String(sample[f.name]) === o ? 'selected' : ''}>${esc(optionLabel(o))}</option>`).join('')}</select>`
         : f.type === 'bool'
-          ? `<select data-sample="${f.name}"><option value="true">Bật</option><option value="false">Tắt</option></select>`
+          ? `<select data-sample="${f.name}"><option value="true" ${sample[f.name] ? 'selected' : ''}>Đang bật</option><option value="false" ${sample[f.name] ? '' : 'selected'}>Đang tắt</option></select>`
           : `<input data-sample="${f.name}" type="${f.type === 'number' ? 'number' : 'text'}" value="${esc(sample[f.name] ?? '')}"/>`
     )).join('')}
     <button class="btn primary" id="genericRun">${icon('play', 15)} Chạy thử quy tắc</button>
@@ -279,9 +294,12 @@ export function renderAutomationSim() {
   });
   $('manualRunBtn').addEventListener('click', runManualReal);
 }
-function factValueHtml(value) {
+function factValueHtml(value, key) {
   if (value === null || value === undefined || value === '') return '<span class="muted">(trống)</span>';
-  if (typeof value === 'boolean') return value ? 'Đúng' : 'Sai';
+  if (typeof value === 'boolean')
+    return key === 'active' ? (value ? 'Đang bật' : 'Đang tắt') : (value ? 'Đúng' : 'Sai');
+  if (typeof value === 'string' && ['status', 'tier', 'category'].includes(key))
+    return esc(optionLabel(value));
   if (typeof value === 'number') return esc(value.toLocaleString('vi-VN'));
   if (typeof value === 'object') return esc(JSON.stringify(value));
   return esc(value);
@@ -299,7 +317,7 @@ export function genericResultHtml() {
     ${entries.length ? `<h3>Dữ liệu sau quy tắc</h3>
       <dl class="result-kv">${entries.map(([key, value]) =>
         `<div class="result-kv-row"><dt>${esc(key)}</dt><dd>${key === 'pdfDownloadUrl' && value
-          ? `<a href="${esc(value)}" download>Tải file PDF</a>` : factValueHtml(value)}</dd></div>`).join('')}</dl>` : ''}
+          ? `<a href="${esc(value)}" download>Tải file PDF</a>` : factValueHtml(value, key)}</dd></div>`).join('')}</dl>` : ''}
     <ul class="trace">${(r.trace || []).map(t =>
       `<li class="${t.status === 'skipped' ? 'skipped' : t.status === 'error' || !t.isSuccess ? 'bad' : 'ok'}">
         <strong>${icon(t.status === 'skipped' ? 'skip' : t.status === 'error' ? 'ban' : 'checkCircle', 15)} ${esc(t.label)}:</strong>
@@ -341,7 +359,7 @@ export function renderCampaignSim() {
       toast(`Campaign xong: ${S.campaignResult.matchedCount} khách, coupon ${S.campaignResult.couponCode}` +
         `${S.campaignResult.sentReal ? `, đã gửi thật ${S.campaignResult.sentReal} thông báo` : ', thông báo ghi hộp thư đi'}. Xem ở Lịch sử chạy.`, 6000);
       loadOutbox();
-      if (S.campaignResult.runId) { switchTab('runs'); loadRuns(S.campaignResult.runId); }
+      if (S.campaignResult.runId) { switchTab('runs', {skipDirtyConfirm: true}); loadRuns(S.campaignResult.runId); }
     } catch (e) { toast('Không chạy được campaign: ' + e.message); }
   });
 }

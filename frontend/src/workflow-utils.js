@@ -214,8 +214,12 @@ export function visibleTypes() {
 }
 
 /* ───────────────────────── Graph helpers ───────────────────────── */
-export const cart = {tenantId:'default', tier:'vip', unitPrice:600000, quantity:1, stock:5,
-  coupon:'WELCOME10', region:'VN-HCM', loyaltyYears:6, customerName:'An Nguyễn'};
+/* Mặc định khách Thường, không coupon/thân thiết (P4-B): mở chạy thử là
+   thấy đúng khoản giảm của quy trình đang sửa, không bị giảm chồng VIP
+   + coupon + thân thiết làm khó hiểu. Muốn xem giảm chồng thì bấm chip
+   preset VIP ở panel chạy thử. */
+export const cart = {tenantId:'default', tier:'standard', unitPrice:600000, quantity:1, stock:5,
+  coupon:'', region:'VN-HCM', loyaltyYears:0, customerName:'Khách mẫu'};
 
 export function snapshot() {
   if (!S.graph) return;
@@ -590,10 +594,15 @@ export function availableFactsForNode(node) {
 
 /* Friendly Vietnamese label for a raw data value in a <select> (tier,
    category, status…); unknown values keep their own text. */
-const VALUE_LABELS = {standard:'Thường (standard)', silver:'Silver', gold:'Gold', vip:'VIP',
-  new:'Mới', paid:'Đã thanh toán', shipped:'Đã giao', cancelled:'Đã huỷ', active:'Đang hoạt động',
-  inactive:'Tạm khoá', electronics:'Điện tử', fashion:'Thời trang', general:'Chung',
-  true:'Bật', false:'Tắt'};
+const VALUE_LABELS = {standard:'Thường', silver:'Bạc', gold:'Vàng', vip:'VIP',
+  new:'Mới', paid:'Đã thanh toán', 'pending-approval':'Chờ duyệt', shipped:'Đã giao',
+  cancelled:'Đã huỷ', active:'Đang hoạt động', inactive:'Tạm khoá',
+  electronics:'Điện tử', fashion:'Thời trang', general:'Chung',
+  true:'Đang bật', false:'Đang tắt', draft:'Nháp', published:'Đã xuất bản',
+  success:'Thành công', failed:'Thất bại', partial:'Xong nhưng có lỗi',
+  skipped:'Bỏ qua', error:'Lỗi', running:'Đang chạy', suspended:'Tạm ngưng',
+  approve:'Duyệt tự động', review:'Cần duyệt tay', reject:'Từ chối',
+  applied:'Đã áp dụng', rejected:'Không áp dụng', none:'Không có'};
 export const optionLabel = value => VALUE_LABELS[String(value)] || String(value);
 
 /* Options for a condition/setField "field" picker, as panel fieldOptions.

@@ -352,13 +352,19 @@ public sealed class StudioController(
             input.TenantId, input.Name, input.Description, input.Status, input.Graph,
             createdBy: "user", agentName: null, ct,
             savedByName: userAuth.Resolve(HttpContext)?.DisplayName);
-        if (input.Status == "published" &&
-            userAuth.Resolve(HttpContext) is { } publisher)
-            await audit.RecordAsync(input.TenantId, publisher.Email,
+        if (input.Status == "published")
+        {
+            // Audit even for ApiKey/public-tenant publishes with no user
+            // session (actor blank) — publish must never be invisible in
+            // the Nhật ký page.
+            UserAuthService.SessionUser? publisher = scope.User ??
+                userAuth.Resolve(HttpContext);
+            await audit.RecordAsync(input.TenantId, publisher?.Email ?? "",
                 "workflow.publish",
                 $"Xuất bản quy trình “{def.Name}” (phiên bản {def.Version}).",
-                actorUserId: publisher.Id, targetType: "Workflow",
+                actorUserId: publisher?.Id ?? 0, targetType: "Workflow",
                 targetId: def.Id.ToString(), ct: ct);
+        }
         log.Audit(input.Status == "published" ? "studio.workflow.publish" : "studio.workflow.save",
             "Workflow", def.Id.ToString(), isSuccess: true, newStatus: def.Status,
             extraData: new { name = def.Name, version = def.Version, tenant = def.TenantId });

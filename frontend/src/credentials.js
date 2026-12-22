@@ -160,7 +160,18 @@ function channelStatusHtml(isFree) {
         : s.configured
         ? `đã kết nối (khoá ${esc(s.secretHint || '')}${s.targetId ? `, ${esc(s.targetId)}` : ''})${zaloExtra}`
         : 'chưa kết nối — thông báo qua kênh này chỉ ghi vào hộp thư đi, chưa gửi thật'}</h4>
-      <details ${s.configured ? '' : 'open'}><summary>Hướng dẫn lấy khoá ${esc(ch.label)} từng bước</summary>
+      ${isFree ? `<p class="muted"><strong>Kết nối ${esc(ch.label)} thuộc gói Pro</strong> —
+          shop đang ở gói Miễn phí nên hướng dẫn lấy khoá và ô dán khoá chỉ hiện sau khi nâng Pro.
+          ${s.configured
+            ? 'Khoá cũ vẫn còn nguyên nhưng đang tạm ngưng; nâng Pro là khoá tự dùng lại, không cần dán lại.'
+            : 'Ở gói Miễn phí, thông báo qua kênh này chỉ ghi vào hộp thư đi, chưa gửi thật.'}</p>
+        <div class="toolbar-group" style="flex-wrap:wrap;gap:8px;margin-top:8px">
+          <button class="btn primary" type="button" data-goto-billing>Xem gói &amp; nâng cấp Pro (giả lập)</button>
+          <button class="btn secondary" type="button" disabled
+            title="Gửi thử qua ${esc(ch.label)} thuộc gói Pro — nâng Pro để kết nối và gửi thử">
+            ${icon('send', 14)} Gửi thử qua ${esc(ch.label)} (gói Pro)</button>
+        </div>`
+      : `<details ${s.configured ? '' : 'open'}><summary>Hướng dẫn lấy khoá ${esc(ch.label)} từng bước</summary>
         <p class="muted">${guideWithLinks(s.guide)}</p></details>
       <div class="toolbar-group" style="flex-wrap:wrap;gap:8px;margin-top:8px">
         ${ch.id === 'email' ? `<label class="inline">Gửi thử tới
@@ -170,10 +181,9 @@ function channelStatusHtml(isFree) {
           <input id="credTestMsg-${ch.id}" type="text" style="min-width:300px"
             value="Xin chào! Đây là tin nhắn thử từ Muonroi Studio."
             aria-label="Nội dung gửi thử ${esc(ch.label)}"/></label>
-        <button class="btn secondary" type="button" data-channel-send="${ch.id}"
-          ${isFree && s.configured ? 'disabled title="Khoá đang tạm ngưng vì shop ở gói Miễn phí — nâng Pro để gửi thử/dùng lại"' : ''}>
+        <button class="btn secondary" type="button" data-channel-send="${ch.id}">
           ${icon('send', 14)} Gửi thử qua ${esc(ch.label)}</button>
-      </div>
+      </div>`}
       ${result ? `<p role="status"><strong>${esc(result.message)}</strong>${
         result.detail ? `<br/><span class="muted">Chi tiết kỹ thuật: ${esc(result.detail)}</span>` : ''}</p>` : ''}
     </div>`;
@@ -182,17 +192,17 @@ function channelStatusHtml(isFree) {
     <p class="muted">Bước “Gửi thông báo” trong quy trình chọn kênh Gmail (SMTP), Slack, Telegram
       hoặc Zalo OA sẽ <b>gửi thật</b> khi kênh đã kết nối; chưa có khoá thì chỉ ghi vào hộp thư đi
       và hệ thống nói rõ, không giả vờ đã gửi. ${isFree
-        ? 'Shop đang ở gói Miễn phí: khoá cũ tạm ngưng, form tạo khoá mới đã khoá — nâng Pro để dùng lại.'
+        ? 'Shop đang ở gói Miễn phí: kết nối kênh là tính năng Pro nên trang này không có ô dán khoá ' +
+          'và không hiện hướng dẫn lấy khoá — nâng Pro (giả lập, chưa thu tiền thật) rồi quay lại đây để kết nối.'
         : 'Lưu khoá bằng form bên dưới — đây là nơi duy nhất lưu khoá;'} Hộp thư đi chỉ hiển thị trạng thái và lịch sử gửi.</p>${cards}`;
 }
 
 function listHtml(isFree) {
   if (!items.length)
     return `<p class="muted">Shop chưa có khoá kết nối nào. ${isFree
-      ? 'Khoá kết nối thuộc gói Pro — nâng cấp ở mục Gói & thanh toán rồi tạo khoá tại đây.'
-      : 'Tạo khoá đầu tiên bằng form bên dưới —'}
-      sau đó bước Gọi API / Gửi thông báo trong quy trình sẽ chọn được khoá này,
-      và campaign gửi email thật khi đã có khoá SMTP.</p>`;
+      ? 'Khoá kết nối thuộc gói Pro — bấm “Xem gói &amp; nâng cấp Pro” ở trên, nâng xong quay lại đây sẽ thấy form tạo khoá.'
+      : 'Tạo khoá đầu tiên bằng form bên dưới — sau đó bước Gọi API / Gửi thông báo trong quy trình ' +
+        'sẽ chọn được khoá này, và campaign gửi email thật khi đã có khoá SMTP.'}</p>`;
   const rows = items.map(c => {
     const meta = TYPE_META[c.type] || {label: c.typeLabel || c.type, icon: 'key', usedFor: ''};
     const test = testResults[c.id];
@@ -255,8 +265,9 @@ function render() {
       <button class="btn primary" type="submit">${icon('lock', 15)} Lưu khoá (mã hoá)</button>
       <span class="muted">Sau khi lưu chỉ hiện 4 ký tự cuối; muốn đổi giá trị hãy xoá và tạo lại.</span>
     </form>`}`;
-  body.querySelector('[data-goto-billing]')?.addEventListener('click', () =>
-    document.querySelector('[data-tab="billing"]')?.click());
+  body.querySelectorAll('[data-goto-billing]').forEach(btn =>
+    btn.addEventListener('click', () =>
+      document.querySelector('[data-tab="billing"]')?.click()));
   wire();
 }
 
@@ -414,6 +425,11 @@ export async function loadCredentials() {
     return;
   }
   body.innerHTML = '<p class="muted">Đang tải khoá kết nối của shop…</p>';
+  /* Xoá kết quả kiểm tra/gửi thử cũ (P4-B): sau khi kết nối Slack xong,
+     dòng "Chưa cấu hình khoá Slack…" của lần gửi thử trước không được
+     còn sót cạnh trạng thái "đã kết nối" mới. */
+  channelResults = {};
+  testResults = {};
   try {
     const result = await api('/api/studio/credentials');
     await loadChannelStatus();

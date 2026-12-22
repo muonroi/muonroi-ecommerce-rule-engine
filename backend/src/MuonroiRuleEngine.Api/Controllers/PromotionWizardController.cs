@@ -134,8 +134,10 @@ public sealed class PromotionWizardController(
                 : $"Đã lưu nháp — mã {promo.CouponCode} chưa hoạt động. Xuất bản quy trình " +
                   "này (hoặc lưu lại bằng wizard ở trạng thái xuất bản) để mã bắt đầu áp dụng."
             : input.Status == "published"
-                ? "Đã xuất bản thành quy trình tính giá 3 bước. Mở quy trình trong " +
-                  "“Quy trình của tôi” để chạy thử với giỏ mẫu hoặc sửa mức giảm tiếp."
+                ? "Đã xuất bản thành quy trình tính giá 3 bước để chạy thử/sửa tiếp " +
+                  "trong “Quy trình của tôi”. Lưu ý: khuyến mãi không mã chưa tự trừ " +
+                  "vào đơn thật — muốn khách được giảm thật, hãy tạo khuyến mãi có " +
+                  "mã coupon và đưa mã cho khách nhập khi đặt hàng."
                 : "Đã lưu nháp thành quy trình tính giá 3 bước. Mở quy trình trong " +
                   "“Quy trình của tôi”, chạy thử rồi bấm Xuất bản khi sẵn sàng.";
         return Created($"/api/studio/workflows/{def.Id}", new

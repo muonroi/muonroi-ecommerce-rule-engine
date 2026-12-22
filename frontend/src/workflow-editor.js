@@ -194,6 +194,7 @@ function onCanvasChange(e) {
   const prev = S.graph;
   if (UNDO_REASONS.has(reason)) snapshot();
   S.graph = graph;
+  S.canvasDirty = true; // mọi sửa trên canvas/panel đều là nháp chưa lưu
   if (reason === 'add') postProcessNewNode(prev, graph);
   if (reason === 'delete') toast('Đã xoá bước.');
   if (reason === 'duplicate') toast('Đã nhân bản bước — kéo dây để nối bản sao vào quy trình.');
@@ -412,7 +413,7 @@ function panelProps(node) {
     case 'customDiscount':
       props.fieldOptions = {
         mode: opt([['percent','Theo phần trăm (%)'],['fixed','Số tiền cố định']]),
-        requiredTier: opt([['','Mọi hạng'],['silver','Silver'],['gold','Gold'],['vip','VIP']])};
+        requiredTier: opt([['','Mọi hạng'],['standard','Thường'],['silver','Bạc'],['gold','Vàng'],['vip','VIP']])};
       break;
     case 'shipping':
       props.fieldOptions = {mode: opt([
@@ -420,7 +421,7 @@ function panelProps(node) {
       break;
     case 'tier':
       props.fieldOptions = {tierOverride: opt([['','Giữ nguyên hạng thật'],
-        ['standard','Standard'],['silver','Silver'],['gold','Gold'],['vip','VIP']])};
+        ['standard','Thường'],['silver','Bạc'],['gold','Vàng'],['vip','VIP']])};
       break;
     case 'notification': {
       const channel = c.channel || 'email';
@@ -626,6 +627,7 @@ function renderEdgeConfig(edge) {
   $('edgeKind').addEventListener('change', e => {
     snapshot();
     S.graph.edges[S.selectedEdgeIdx].kind = e.target.value;
+    S.canvasDirty = true;
     canvasEl.graph = S.graph;
     canvasEl.selectedEdgeIndex = S.selectedEdgeIdx;
     renderSentence(); renderWizard(); renderValidation(); scheduleSimulate();
@@ -696,6 +698,7 @@ export function renderWizard() {
       const draggedId = e.dataTransfer.getData('text/wizard-node');
       if (!draggedId || draggedId === el.dataset.wizardNode) return;
       snapshot();
+      S.canvasDirty = true;
       const list = topoOrder(S.graph);
       const from = list.findIndex(n => n.id === draggedId);
       const to = list.findIndex(n => n.id === el.dataset.wizardNode);

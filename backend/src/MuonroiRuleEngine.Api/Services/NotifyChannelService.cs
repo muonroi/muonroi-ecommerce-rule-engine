@@ -115,13 +115,32 @@ public sealed class NotifyChannelService(
             values?.GetValueOrDefault("appId"), expires, suspended);
     }
 
+    /// <summary>Audit row for connection-key save/delete and external
+    /// sends (P4-A): name/last4 + outcome only, never secret values.
+    /// Written to the same AuditLogs table the Nhật ký page now merges,
+    /// so a Slack "no_team" failure is visible there, not only in the
+    /// delivery log. Caller saves (or this helper's row rides the same
+    /// SaveChanges as the delivery/outbox rows).</summary>
+    private void AddAudit(string tenantId, string actorEmail, int actorUserId,
+        string action, string targetId, string details) =>
+        db.AuditLogs.Add(new AuditLog
+        {
+            ActorUserId = actorUserId,
+            ActorEmail = actorEmail ?? string.Empty,
+            Action = action,
+            TargetType = "Credential",
+            TargetId = targetId,
+            TenantId = tenantId,
+            Details = AuditService.SanitizeDetails(details)
+        });
+
     /// <summary>Save (or update) the vault entry for one channel. Blank
     /// secret fields keep the previously saved value. Zalo refresh fields
     /// must be supplied together (refresh token + App ID + Secret Key).</summary>
     public async Task<ChannelStatus> SaveCredentialAsync(
         string tenantId, string channel, string secret, string targetId,
         CancellationToken ct, string? refreshToken = null, string? appId = null,
-        string? appSecret = null)
+        string? appSecret = null, string actorEmail = "", int actorUserId = 0)
     {
         channel = NormalizeChannel(channel);
         secret = (secret ?? "").Trim();
@@ -174,12 +193,25 @@ public sealed class NotifyChannelService(
         {
             string? error = await TryRefreshZaloAsync(tenantId, ct);
             if (error is not null)
+            {
+                // The key WAS saved — audit must say so even though the
+                // immediate token renewal failed.
+                AddAudit(tenantId, actorEmail, actorUserId, "credential.save",
+                    saved.Id.ToString(),
+                    $"Lưu khoá {Label(channel)} “{saved.Name}” (••••{saved.Last4}) " +
+                    "nhưng chưa gia hạn được access token Zalo.");
+                await db.SaveChangesAsync(ct);
                 throw new FormatException(
                     "Đã lưu thông tin Zalo nhưng chưa gia hạn được access token: " + error +
                     " Kiểm tra lại Refresh token / App ID / Secret Key rồi lưu lại.");
+            }
             saved = await vault.FirstOfTypeAsync(tenantId, type, ct) ?? saved;
             values = vault.TryGetValues(saved) ?? values;
         }
+        AddAudit(tenantId, actorEmail, actorUserId, "credential.save",
+            saved.Id.ToString(),
+            $"Lưu khoá {Label(channel)} “{saved.Name}” (••••{saved.Last4}).");
+        await db.SaveChangesAsync(ct);
         return ToStatus(channel, saved, values,
             await vault.IsSuspendedByPlanAsync(tenantId, ct));
     }
@@ -270,11 +302,18 @@ public sealed class NotifyChannelService(
         catch (FormatException) { return false; }
     }
 
-    public async Task<bool> DeleteCredentialAsync(string tenantId, string channel, CancellationToken ct)
+    public async Task<bool> DeleteCredentialAsync(string tenantId, string channel,
+        CancellationToken ct, string actorEmail = "", int actorUserId = 0)
     {
         channel = NormalizeChannel(channel);
         TenantCredential? existing = await vault.FirstOfTypeAsync(tenantId, VaultType(channel), ct);
-        return existing is not null && await vault.DeleteAsync(tenantId, existing.Id, ct);
+        if (existing is null || !await vault.DeleteAsync(tenantId, existing.Id, ct))
+            return false;
+        AddAudit(tenantId, actorEmail, actorUserId, "credential.delete",
+            existing.Id.ToString(),
+            $"Xoá khoá {Label(channel)} “{existing.Name}” (••••{existing.Last4}).");
+        await db.SaveChangesAsync(ct);
+        return true;
     }
 
     // ── Send ─────────────────────────────────────────────────────────────────
@@ -285,7 +324,7 @@ public sealed class NotifyChannelService(
     /// the vault's saved destination.</summary>
     public async Task<SendResult> SendAsync(
         string tenantId, string channel, string message, string? targetOverride,
-        CancellationToken ct)
+        CancellationToken ct, string actorEmail = "", int actorUserId = 0)
     {
         channel = NormalizeChannel(channel);
         message = message.Trim();
@@ -348,6 +387,22 @@ public sealed class NotifyChannelService(
             };
         }
 
+        // Audit every external send outcome (sent/failed/outbox) in the
+        // same SaveChanges as delivery+outbox — including provider errors
+        // like Slack no_team (Detail is already secret-scrubbed). Covers
+        // both the Gửi thử button and workflow notification steps.
+        string auditAction = result.Status switch
+        {
+            "sent" => "notify.sent",
+            "failed" => "notify.failed",
+            _ => "notify.outbox"
+        };
+        string keyHint = cred is null ? "" : $" qua khoá “{cred.Name}” (••••{cred.Last4})";
+        AddAudit(tenantId, actorEmail, actorUserId, auditAction,
+            cred?.Id.ToString() ?? channel,
+            $"{label}{keyHint}: {result.Message}" +
+            (string.IsNullOrWhiteSpace(result.Detail)
+                ? "" : $" Chi tiết lỗi: {result.Detail}"));
         db.NotifyDeliveries.Add(new NotifyDelivery
         {
             TenantId = tenantId, Channel = channel, Status = result.Status,

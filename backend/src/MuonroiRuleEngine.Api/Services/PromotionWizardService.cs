@@ -41,7 +41,9 @@ public sealed partial class PromotionWizardService(WorkflowSimulationService sim
         public string? CouponCode { get; set; }
         public string? RequiredTier { get; set; }
         /// <summary>Sample customer tier for the preview; defaults to the
-        /// required tier, else VIP so stacking is visible at its worst.</summary>
+        /// required tier, else standard (P4-B) so the owner first sees
+        /// exactly this promotion's discount, without VIP/loyalty
+        /// stacking making the total hard to explain.</summary>
         public string? SampleTier { get; set; }
         /// <summary>draft | published (save only)</summary>
         public string Status { get; set; } = "published";
@@ -103,7 +105,7 @@ public sealed partial class PromotionWizardService(WorkflowSimulationService sim
         string summary = Describe(mode, input.Value, input.MinSubtotal, coupon, requiredTier);
         if (name.Length == 0) name = "Khuyến mãi: " + summary;
         return (new Normalized(name, mode, input.Value, input.MinSubtotal, coupon,
-            requiredTier, sampleTier ?? requiredTier ?? "vip", summary), errors);
+            requiredTier, sampleTier ?? requiredTier ?? "standard", summary), errors);
     }
 
     private static string? NormalizeTier(string? tier, List<string> errors, string label)
@@ -190,7 +192,8 @@ public sealed partial class PromotionWizardService(WorkflowSimulationService sim
         string label = years > 0
             ? $"Khách mẫu: hạng {PricingLabels.Tier(tier)}, gắn bó {years} năm " +
               "(chọn để thấy mức giảm chồng thực tế; khách thường sẽ giảm ít hơn)"
-            : "Khách mẫu: hạng Thường, chưa có ưu đãi theo hạng/thân thiết";
+            : "Khách mẫu: hạng Thường (mặc định), chưa có ưu đãi theo hạng/thân thiết — " +
+              "chọn hạng cao hơn ở ô Khách mẫu nếu muốn xem mức giảm chồng tối đa";
         return (years, label);
     }
 

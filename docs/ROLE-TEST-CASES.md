@@ -1,10 +1,10 @@
 # Bộ test case theo role — Muonroi demo (chuẩn ISTQB)
 
-> **Phiên bản bộ test:** 2.6 — chuẩn hoá theo cấu trúc tester chuyên nghiệp (ISTQB):
+> **Phiên bản bộ test:** 2.7 — chuẩn hoá theo cấu trúc tester chuyên nghiệp (ISTQB):
 > mỗi test case có ID, role/persona, module, loại test, priority + severity,
 > tiền điều kiện, dữ liệu test cụ thể, bước đánh số, kết quả kỳ vọng theo từng bước,
 > tiêu chí PASS/FAIL đo được, hậu điều kiện/dọn dữ liệu và truy vết yêu cầu/feedback.
-> **Phạm vi:** demo https://demo.muonroi.com — 80 case (49 case gốc: SHOP/TECH/BUY 12, OPS 13; regression P2: SHOP-13, OPS-14, TECH-13, PRICE-01..05, SYNC-01..10; regression P3-A: TRUST-01..08; regression P3-B: PROMO-01..05).
+> **Phạm vi:** demo https://demo.muonroi.com — 96 case (49 case gốc: SHOP/TECH/BUY 12, OPS 13; regression P2: SHOP-13, OPS-14, TECH-13, PRICE-01..05, SYNC-01..10; regression P3-A: TRUST-01..08; regression P3-B: PROMO-01..05; regression P4: TRUST-09..11, UX5-01..08, CONN5-01..05).
 > **Mục đích:** chấm điểm công bằng giữa các vòng "blind" (người test không biết kết quả
 > vòng trước, không được gợi ý) và làm cổng chất lượng (blocker gate) trước khi mời
 > người dùng thật/khách hàng tiềm năng vào demo.
@@ -2229,3 +2229,344 @@ log. Tính điểm regression riêng như SYNC (major = 3, minor = 1). Test tự
 - **Kết quả kỳ vọng:** 1. Chỉ sản phẩm thời trang nhất quán (Áo khoác dạ nữ 600.000đ, Váy mùa hè 180.000đ, Túi xách da nữ 250.000đ); không laptop/chuột/điện tử, không sản phẩm QA/XSS/payload của phiên khác. 2. Tên khách tiếng Việt có dấu. 3. Không nút "thử tạo sản phẩm giá âm" ở màn thường — công cụ đó chỉ nằm trong mục "Nâng cao: công cụ kiểm thử quy tắc dữ liệu" đóng sẵn; trang chính không còn chip/nhắc "chặn sản phẩm giá âm".
 - **PASS/FAIL:** PASS khi đủ 3 ý. FAIL nếu còn dữ liệu QA/XSS, sản phẩm điện tử lẫn trong shop thời trang, hoặc nút test nằm ngoài Nâng cao.
 - **Hậu điều kiện:** Không sửa dữ liệu mẫu; ghi ảnh chụp danh sách sản phẩm làm bằng chứng.
+
+## 13. Regression P4 — audit/phiên (TRUST-09..11), UX mặc định/Việt hoá (UX5-01..08), Kết nối Free (CONN5-01..05)
+
+Mục này gộp regression của cả ba nhánh P4 (A: audit + cách ly phiên;
+B: mặc định khách Thường, Việt hoá, nháp/quota; C: Kết nối gói Free +
+island api.js) thành một mục duy nhất, tổng 16 case mới.
+
+**Regression P4 nhánh A — audit hiện đúng ở trang Nhật ký + cách ly phiên dùng thử**
+
+Ba case dưới đây khoá lại hai lỗi thật vòng blind 5 (người khó tính,
+06:58–07:02): (1) làm đủ hành động chính nhưng trang Nhật ký dừng ở dữ
+liệu mẫu 06:56 — audit ghi ở bảng AuditLogs mà trang Nhật ký hệ thống
+không đọc, và lưu/gửi kênh thông báo không ghi audit nào; (2) 4 phiên
+blind liên tiếp vào chung một shop dùng thử dù đã đăng xuất — đăng xuất
+chỉ xoá cookie, token/shop khách vẫn sống ở server nên landing hồi sinh
+shop cũ. Tính điểm regression riêng như SYNC/TRUST (major = 3, minor = 1).
+Test tự động tương ứng: `P4AuditSessionTests` (3 test).
+
+### TRUST-09 — Nhật ký hiện đủ: khoá API, khoá kết nối, nâng/hạ gói, chặn quota, xuất bản quy trình
+
+| Trường | Giá trị |
+|---|---|
+| **ID / Role / Module** | TRUST-09 / BUY / Nhật ký hệ thống + Nhật ký quản trị |
+| **Loại / Priority / Severity** | functional / P0 / blocker |
+| **Truy vết** | Blind vòng 5 (audit không hiện ở trang Nhật ký) · TRUST-02 · SYNC-05 |
+
+- **Tiền điều kiện:** Phiên dùng thử mới (gói Miễn phí), ghi lại mã shop và giờ bắt đầu.
+- **Dữ liệu test:** Một khoá API tên riêng; một khoá kết nối (http-header) tên riêng; một quy trình tên riêng; thao tác tạo quy trình mới tới khi vượt hạn mức Miễn phí.
+- **Bước thực hiện:** 1. Ở Miễn phí thử tạo khoá API (bị chặn gói Pro). 2. Nâng Pro (giả lập), tạo rồi thu hồi khoá API. 3. Tạo khoá kết nối và bấm Kiểm tra. 4. Xuất bản quy trình. 5. Hạ về Miễn phí, tạo quy trình mới tới khi bị chặn hạn mức. 6. Mở trang Nhật ký, tải lại, tìm lần lượt "khoá API", "khoá kết nối", "gói", "quota", tên quy trình; lọc mức Warning.
+- **Kết quả kỳ vọng:** Nhật ký có dòng mới đúng giờ thao tác (không dừng ở dữ liệu mẫu) cho đủ: Bị chặn tính năng gói Pro, Nâng gói, Tạo khoá API, Thu hồi khoá API, Tạo/Lưu khoá kết nối, Kiểm tra khoá kết nối, Xuất bản quy trình, Hạ gói, Bị chặn hạn mức (quota) — nhãn tiếng Việt kèm người thực hiện + chi tiết dễ hiểu; dòng bị chặn ở mức Warning; chỉ hiện tên khoá + 4 ký tự cuối, không lộ khoá đầy đủ/secret ở bất kỳ dòng nào; tìm theo nhãn tiếng Việt và lọc Warning đều ra đúng dòng.
+- **PASS/FAIL:** PASS khi đủ 9 loại dòng trên trang Nhật ký. FAIL nếu thiếu bất kỳ loại nào, dòng mới nhất vẫn là dữ liệu mẫu, nhãn là mã kỹ thuật thô, hoặc lộ secret.
+- **Hậu điều kiện:** Thu hồi/xoá khoá test nếu còn; ghi mã shop + ảnh chụp Nhật ký làm bằng chứng.
+
+### TRUST-10 — Nhật ký ghi gửi ra ngoài thành công/thất bại: email, Slack (kể cả no_team), Telegram, Zalo
+
+| Trường | Giá trị |
+|---|---|
+| **ID / Role / Module** | TRUST-10 / OPS / Kết nối & khoá + Nhật ký hệ thống |
+| **Loại / Priority / Severity** | functional / P0 / blocker |
+| **Truy vết** | Blind vòng 5 (gửi ra ngoài không có bản ghi, Slack no_team mất dấu) · OPS-13 |
+
+- **Tiền điều kiện:** Shop Pro (nâng giả lập nếu đang dùng thử); khoá test của từng kênh (Gmail app password, Slack webhook, Telegram bot + Chat ID, Zalo OA) — dùng khoá sai/hết hạn cho lần gửi thất bại có chủ đích.
+- **Dữ liệu test:** Nội dung gửi thử riêng cho từng kênh; một Slack webhook đã bị xoá/thu hồi để Slack trả lỗi (vd no_team) hoặc khoá sai tương đương ở kênh khác.
+- **Bước thực hiện:** 1. Lưu khoá từng kênh ở Kết nối & khoá. 2. Gửi thử Slack bằng khoá hỏng, đọc thông báo lỗi. 3. Lưu lại khoá Slack đúng, gửi thử lại. 4. Gửi thử email, Telegram, Zalo. 5. Mở trang Nhật ký, tìm "gửi thông báo", "Slack", "no_team" (hoặc mã lỗi đã thấy), lọc mức Warning.
+- **Kết quả kỳ vọng:** Nhật ký có: Lưu khoá kết nối cho từng kênh (tên + ••••last4); Gửi thông báo thất bại cho lần Slack lỗi kèm chi tiết lỗi gốc (vd no_team) ở mức Warning; Gửi thông báo thành công riêng cho Slack/email/Telegram/Zalo; không dòng nào chứa webhook URL, bot token, access token hay app password đầy đủ.
+- **PASS/FAIL:** PASS khi cả lần thất bại lẫn 4 lần thành công đều có dòng riêng đúng kênh. FAIL nếu lần gửi lỗi không có bản ghi, chỉ ghi "đã gửi" chung chung không phân biệt kênh/kết quả, hoặc lộ secret.
+- **Hậu điều kiện:** Xoá khoá test khỏi shop; ghi lại mã lỗi nhà cung cấp đã dùng làm bằng chứng.
+
+### TRUST-11 — Đăng xuất phiên dùng thử xoá shop thật; Dùng thử sau tạo shop mới khác mã
+
+| Trường | Giá trị |
+|---|---|
+| **ID / Role / Module** | TRUST-11 / SHOP / Đăng nhập + phiên dùng thử |
+| **Loại / Priority / Severity** | functional / P0 / blocker |
+| **Truy vết** | Blind vòng 5 (4 phiên liên tiếp chung một shop dù đã đăng xuất) · SYNC-07 · BUY-04 |
+
+- **Tiền điều kiện:** Trình duyệt sạch hoặc đã đăng xuất hẳn; biết cách đọc mã shop (tenant) trên giao diện/URL.
+- **Dữ liệu test:** Hai lần bấm Dùng thử liên tiếp trong cùng trình duyệt/tab; một dữ liệu riêng tạo ở phiên 1 (vd sản phẩm/quy trình tên riêng) để nhận diện shop cũ.
+- **Bước thực hiện:** 1. Bấm Dùng thử, ghi mã shop A, tạo dữ liệu riêng. 2. Đăng xuất, xác nhận hộp thoại xoá dữ liệu dùng thử. 3. Về landing, tải lại trang, kiểm tra trạng thái đăng nhập. 4. Bấm Dùng thử lần nữa, ghi mã shop B, kiểm tra dữ liệu riêng của phiên 1. 5. Lặp lại đăng xuất → Dùng thử thêm một vòng nữa.
+- **Kết quả kỳ vọng:** Sau đăng xuất landing hiện chưa đăng nhập, không tự vào lại shop A qua cookie/token còn sót; shop B khác mã shop A và không chứa dữ liệu riêng của phiên 1; vòng lặp thứ hai cũng cho mã shop mới khác cả A lẫn B. (Kiểm chứng kỹ thuật tương ứng: token/cookie cũ gọi /api/auth/me trả 401.)
+- **PASS/FAIL:** PASS khi mỗi lần Dùng thử sau đăng xuất là một mã shop mới, dữ liệu phiên trước không xuất hiện. FAIL nếu bất kỳ lần nào vào lại mã shop cũ hoặc thấy dữ liệu của phiên trước.
+- **Hậu điều kiện:** Đăng xuất phiên cuối; ghi lại các mã shop đã thấy theo thứ tự làm bằng chứng.
+
+**Regression P4 nhánh B — mặc định Thường, Việt hoá, nháp/quota (UX5)**
+
+> Thêm ở vòng P4 (nhánh B), truy vết feedback vòng 5: chạy thử mặc định
+> khách VIP gây giảm chồng 210.000đ khó hiểu; trạng thái tiếng Anh còn lộ
+> (new/true/pending-approval), áo/váy/túi ghi Điện tử, tiền không dấu chấm
+> nghìn; nháp canvas chưa lưu không cảnh báo; thông báo trạng thái cũ còn
+> sót sau khi trạng thái đã đổi; quota đầy 5/5 vẫn mở wizard rồi mới chặn
+> lúc lưu. ID tiền tố UX5 để merge với nhánh khác sửa cùng file này.
+> Lưu ý diễn giải PROMO-01/02: khách mẫu mặc định nay là Thường; số
+> 210.000đ giảm chồng chỉ xuất hiện khi chủ động chọn khách mẫu VIP.
+
+### UX5-01 — Mặc định khách Thường khi chạy thử khuyến mãi và tính giá
+
+| Trường | Giá trị |
+|---|---|
+| **ID / Role / Module** | UX5-01 / SHOP / Wizard khuyến mãi + Chạy thử tính giá |
+| **Loại / Priority / Severity** | usability / P0 / major |
+| **Truy vết** | Feedback vòng 5 (mặc định VIP giảm chồng 210.000đ) · SHOP-04 · PROMO-01 · P4-B |
+
+- **Tiền điều kiện:** Phiên dùng thử mới hoặc vừa tải lại trang; chưa chọn hạng khách nào.
+- **Dữ liệu test:** Khuyến mãi giảm 10%, đơn tối thiểu 500.000đ, không mã coupon, mọi hạng khách.
+- **Bước thực hiện:** 1. Mở "Tạo khuyến mãi", đọc ô Khách mẫu và kết quả đơn 600.000đ. 2. Đóng wizard, mở lại. 3. Vào Quy trình tính giá, đọc Hạng khách + ô Coupon ở cột chạy thử. 4. Mở xem trước PDF, đọc ô khách mẫu.
+- **Kết quả kỳ vọng:** 1. Khách mẫu là "Thường — mặc định"; khuyến mãi giảm đúng 60.000đ, không hộp cộng dồn giảm khác, không khoản VIP/thân thiết/coupon nào. 2. Mở lại vẫn về Thường. 3. Hạng khách "Thường", coupon trống. 4. Khách mẫu PDF là Thường.
+- **PASS/FAIL:** PASS khi cả bốn mặc định đều Thường/không coupon. FAIL nếu bất kỳ màn nào tự chọn VIP hoặc tự điền WELCOME10.
+- **Hậu điều kiện:** Không lưu khuyến mãi.
+
+### UX5-02 — Cộng dồn giảm cũ hiện nhãn rõ và liệt kê từng khoản
+
+| Trường | Giá trị |
+|---|---|
+| **ID / Role / Module** | UX5-02 / SHOP / Wizard khuyến mãi + Chạy thử tính giá |
+| **Loại / Priority / Severity** | functional / P0 / major |
+| **Truy vết** | Feedback vòng 5 (giảm chồng khó hiểu) · PRICE-03 · PROMO-02 · P4-B |
+
+- **Tiền điều kiện:** Wizard khuyến mãi đang mở (UX5-01); panel tính giá mở được.
+- **Dữ liệu test:** Giảm 10%, đơn tối thiểu 500.000đ; khách mẫu VIP; đơn 600.000đ.
+- **Bước thực hiện:** 1. Đổi Khách mẫu sang VIP, đọc hộp cảnh báo đơn 600.000đ. 2. Ở panel tính giá bấm chip "VIP + nhập coupon WELCOME10", đọc đầu kết quả. 3. Bấm chip "Khách thường".
+- **Kết quả kỳ vọng:** 1. Hộp ghi rõ "Đang cộng dồn các khoản giảm khác", liệt kê từng khoản ngoài khuyến mãi (hạng VIP, bảng quyết định, thân thiết) kèm số tiền từng khoản và tổng chồng. 2. Đầu kết quả tính giá có cùng nhãn cộng dồn, liệt kê từng khoản giảm đang áp (gồm coupon đã nhập) và tổng giảm. 3. Khách thường không còn hộp cộng dồn oan.
+- **PASS/FAIL:** PASS khi nhãn + danh sách từng khoản + tổng khớp bảng dòng tiền ở cả hai màn. FAIL nếu chỉ cảnh báo chung chung, thiếu khoản, hoặc tổng không khớp.
+- **Hậu điều kiện:** Đưa khách mẫu về Thường; không lưu.
+
+### UX5-03 — Giải thích đúng quy trình nào áp cho đơn thật khi nhiều quy trình xuất bản
+
+| Trường | Giá trị |
+|---|---|
+| **ID / Role / Module** | UX5-03 / SHOP / Wizard khuyến mãi |
+| **Loại / Priority / Severity** | usability / P1 / major |
+| **Truy vết** | Feedback vòng 5 (nhiều quy trình xuất bản: cộng dồn hay chọn một) · P4-B · code: PricingService, DynamicController.RunBefore/AfterAsync |
+
+- **Tiền điều kiện:** Wizard khuyến mãi đang mở, đã có kết quả chạy thử.
+- **Dữ liệu test:** Một khuyến mãi không mã và một khuyến mãi có mã coupon (chỉ đọc chữ, không cần lưu cả hai).
+- **Bước thực hiện:** 1. Đọc hộp "Nhiều quy trình đã xuất bản thì áp dụng thế nào?" dưới hai đơn mẫu. 2. Đối chiếu gợi ý ở ô Mã coupon. 3. (Nếu lưu) đọc thông báo sau khi xuất bản khuyến mãi không mã.
+- **Kết quả kỳ vọng:** 1. Chữ nói đúng sự thật: đơn thật gồm giảm nền của shop cộng dồn (hạng/quyết định/thân thiết) + đúng một mã coupon khách nhập đang bật; nhiều quy trình tính giá đã xuất bản không tự cộng dồn vào đơn thật; quy trình dữ liệu cùng thao tác chạy tất cả nối tiếp, mỗi quy trình bản mới nhất. 2. Gợi ý mã coupon không hứa "không mã thì tự giảm". 3. Thông báo xuất bản không mã nói rõ chưa tự trừ vào đơn thật và hướng tạo mã coupon.
+- **PASS/FAIL:** PASS khi cả ba nơi nhất quán và đúng code máy chủ. FAIL nếu bất kỳ chữ nào hứa khuyến mãi không mã tự áp cho đơn thật hoặc hứa nhiều quy trình tính giá cộng dồn.
+- **Hậu điều kiện:** Ghi lại nguyên văn hộp giải thích vào báo cáo.
+
+### UX5-04 — Việt hoá trạng thái, danh mục thời trang và tiền có dấu chấm nghìn ở bảng dữ liệu
+
+| Trường | Giá trị |
+|---|---|
+| **ID / Role / Module** | UX5-04 / SHOP / Dữ liệu của tôi |
+| **Loại / Priority / Severity** | usability / P1 / major |
+| **Truy vết** | Feedback vòng 5 (new/true/pending-approval, Điện tử cho áo/váy/túi, 600000) · PROMO-05 · P4-B |
+
+- **Tiền điều kiện:** Phiên dùng thử/demo có dữ liệu mẫu; có ít nhất một đơn chờ duyệt (tạo/sửa trạng thái nếu cần) và một khuyến mãi đang bật.
+- **Dữ liệu test:** Sản phẩm Áo khoác dạ nữ 600.000đ, Váy mùa hè, Túi xách da nữ; đơn trạng thái Mới/Chờ duyệt; khuyến mãi active.
+- **Bước thực hiện:** 1. Mở Dữ liệu của tôi → Sản phẩm, đọc cột Danh mục + Giá. 2. Mở Đơn hàng, đọc cột Trạng thái + Tổng tiền. 3. Mở Khuyến mãi, đọc cột Đang bật. 4. Mở Khách hàng, đọc Hạng + Tổng đã chi. 5. Bấm Sửa một bản ghi, đọc các ô chọn.
+- **Kết quả kỳ vọng:** 1. Danh mục "Thời trang" cho áo/váy/túi, giá "600.000 ₫" (có dấu chấm nghìn). 2. Trạng thái "Mới"/"Chờ duyệt", tổng tiền có dấu chấm. 3. "Đang bật" (không phải true). 4. Hạng Thường/Bạc/Vàng/VIP, tiền có dấu chấm. 5. Ô chọn cũng tiếng Việt (Mới, Chờ duyệt, Đang bật/Đang tắt, Thời trang).
+- **PASS/FAIL:** PASS khi không còn mã thô new/true/false/pending-approval/fashion/standard/silver/gold và không số tiền trần kiểu 600000 ở các bảng trên. FAIL nếu còn bất kỳ mã thô nào hoặc áo/váy/túi ghi Điện tử.
+- **Hậu điều kiện:** Không sửa dữ liệu mẫu; nếu đã tạo đơn chờ duyệt để test thì ghi rõ.
+
+### UX5-05 — Cảnh báo nháp canvas chưa lưu khi rời mục, thay graph và tải lại trang
+
+| Trường | Giá trị |
+|---|---|
+| **ID / Role / Module** | UX5-05 / SHOP / Canvas quy trình |
+| **Loại / Priority / Severity** | usability / P1 / major |
+| **Truy vết** | Feedback vòng 5 (nháp chưa lưu mất không cảnh báo) · P4-B |
+
+- **Tiền điều kiện:** Đang ở mục Quy trình, canvas có quy trình; chưa lưu thay đổi sắp tạo.
+- **Dữ liệu test:** Sửa tên quy trình hoặc cấu hình một bước (không lưu).
+- **Bước thực hiện:** 1. Sửa một chỗ trên canvas. 2. Bấm chuyển sang mục khác, chọn "Ở lại lưu trước". 3. Chuyển mục lại, chọn "Vẫn chuyển mục", rồi quay lại Quy trình. 4. Mở một mẫu/quy trình đã lưu khác. 5. Sửa tiếp rồi tải lại trang (F5).
+- **Kết quả kỳ vọng:** 1. Không hộp thoại khi đang sửa. 2. Hộp "Canvas còn thay đổi chưa lưu" hiện; ở lại thì vẫn ở Quy trình, thay đổi còn nguyên. 3. Chuyển được; quay lại canvas vẫn còn thay đổi. 4. Hỏi xác nhận trước khi thay graph, huỷ thì giữ nguyên nháp. 5. Trình duyệt hỏi xác nhận rời trang; huỷ thì ở lại.
+- **PASS/FAIL:** PASS khi cả ba đường rời (chuyển mục, thay graph, tải lại) đều cảnh báo và huỷ giữ được nháp; sau khi Lưu nháp thành công thì chuyển mục/tải lại không còn hỏi. FAIL nếu mất nháp âm thầm hoặc hỏi cả khi chưa sửa gì/vừa lưu xong.
+- **Hậu điều kiện:** Lưu nháp hoặc bỏ thay đổi có chủ đích; ghi trạng thái để lại.
+
+### UX5-06 — Xoá thông báo trạng thái cũ khi trạng thái đã đổi
+
+| Trường | Giá trị |
+|---|---|
+| **ID / Role / Module** | UX5-06 / OPS / Kết nối & khoá + Nhật ký hệ thống + Hộp thư đi |
+| **Loại / Priority / Severity** | usability / P1 / minor |
+| **Truy vết** | Feedback vòng 5 (dòng "Chưa cấu hình khoá Slack" còn sót; thông báo rỗng của từ khoá cũ) · P4-B |
+
+- **Tiền điều kiện:** Shop gói Pro (hoặc demo nâng Pro giả lập); chưa có khoá Slack; nhật ký có dữ liệu.
+- **Dữ liệu test:** Một Slack webhook test hợp lệ; hai từ khoá log: một không khớp, một khớp.
+- **Bước thực hiện:** 1. Ở Kết nối & khoá bấm Gửi thử qua Slack khi chưa có khoá, đọc kết quả. 2. Tạo khoá Slack, đọc thẻ kênh. 3. Sang Hộp thư đi đọc trạng thái kênh. 4. Ở Nhật ký gõ từ khoá không khớp, chờ thông báo rỗng, rồi đổi sang từ khoá khớp.
+- **Kết quả kỳ vọng:** 1. Kết quả nói rõ chưa cấu hình/chỉ ghi hộp thư đi. 2. Thẻ Slack ghi "đã kết nối" và dòng kết quả cũ ở bước 1 biến mất. 3. Trạng thái kênh là đã kết nối, không còn "Chưa kết nối" cũ. 4. Thông báo rỗng của từ khoá cũ bị xoá ngay khi đổi từ khoá (hiện Đang tìm…), rồi ra kết quả của từ khoá mới; kết quả cũ về muộn không ghi đè.
+- **PASS/FAIL:** PASS khi không thông báo cũ nào còn sót cạnh trạng thái mới ở cả ba màn. FAIL nếu còn dòng chưa cấu hình/chưa kết nối/thông báo rỗng của từ khoá cũ.
+- **Hậu điều kiện:** Xoá khoá Slack test nếu là dữ liệu dùng chung; xoá ô tìm log.
+
+### UX5-07 — Quota đầy chặn tạo mới ngay từ đầu, không mở wizard rồi mới chặn
+
+| Trường | Giá trị |
+|---|---|
+| **ID / Role / Module** | UX5-07 / SHOP / Hạn mức quy trình |
+| **Loại / Priority / Severity** | boundary / P0 / major |
+| **Truy vết** | Feedback vòng 5 (5/5 Free vẫn mở wizard, chặn lúc lưu) · TECH-11 · P4-B |
+
+- **Tiền điều kiện:** Shop gói Miễn phí đã dùng đủ 5/5 quy trình (chuẩn bị trước, ghi cách chuẩn bị).
+- **Dữ liệu test:** 5 quy trình đã có; một quy trình cũ để sửa/lưu phiên bản mới.
+- **Bước thực hiện:** 1. Bấm "Tạo khuyến mãi". 2. Bấm "Tạo workflow mới". 3. Nhân bản một quy trình. 4. Mở một quy trình cũ, sửa nhỏ, Lưu nháp. 5. (Nếu xoá được một quy trình thành 4/5) bấm Tạo khuyến mãi lại.
+- **Kết quả kỳ vọng:** 1–3. Không wizard nào mở; hộp thoại ngay từ đầu ghi rõ "Đã đầy hạn mức quy trình (5/5)", hướng xoá quy trình cũ hoặc nâng gói, không nút "Vẫn thử". 4. Lưu phiên bản mới của quy trình đã có vẫn được (không tính thêm suất). 5. Còn 1 suất thì cảnh báo sắp hết và cho tiếp tục mở wizard.
+- **PASS/FAIL:** PASS khi chặn ngay ở cả ba điểm tạo mới + sửa cũ vẫn lưu được + 4/5 chỉ cảnh báo. FAIL nếu wizard mở được khi 5/5, chặn chỉ lúc lưu, hoặc sửa quy trình cũ bị chặn oan.
+- **Hậu điều kiện:** Khôi phục số quy trình/gói ban đầu hoặc ghi rõ trạng thái để lại.
+
+### UX5-08 — Khuyến mãi chỉ cho một hạng: khách mẫu tự theo hạng đó
+
+| Trường | Giá trị |
+|---|---|
+| **ID / Role / Module** | UX5-08 / SHOP / Wizard khuyến mãi |
+| **Loại / Priority / Severity** | functional / P2 / minor |
+| **Truy vết** | Feedback vòng 5 (mặc định Thường) · PROMO-01 · P4-B |
+
+- **Tiền điều kiện:** Wizard khuyến mãi đang mở, khách mẫu đang Thường.
+- **Dữ liệu test:** Giảm 10%, đơn tối thiểu 500.000đ, chỉ áp dụng cho hạng VIP.
+- **Bước thực hiện:** 1. Chọn "Chỉ áp dụng cho hạng khách" = VIP, đọc ô Khách mẫu và đơn 600.000đ. 2. Đổi lại "Mọi hạng khách", đọc khách mẫu.
+- **Kết quả kỳ vọng:** 1. Khách mẫu tự chuyển VIP, khuyến mãi giảm 60.000đ kèm nhãn cộng dồn các khoản khác. 2. Không tự nhảy hạng lung tung; người dùng tự chọn lại Thường nếu muốn.
+- **PASS/FAIL:** PASS khi bước 1 không ra kết quả "không giảm" chỉ vì khách mẫu sai hạng. FAIL nếu khách mẫu đứng yên ở Thường và kết quả gây hiểu lầm khuyến mãi không hoạt động.
+- **Hậu điều kiện:** Không lưu; đóng wizard.
+
+**Regression P4 nhánh C — Kết nối gói Free + đăng xuất shell (CONN5)**
+
+> Thêm ở vòng P4 (nhánh C), truy vết feedback blind vòng 5: (1) trang Kết nối
+> & khoá ở gói Miễn phí hiện hướng dẫn bảo dán khoá vào ô bên dưới trong khi
+> Free không có ô nhập khoá (khoá kết nối là tính năng Pro theo bảng giá);
+> (2) đăng xuất ở shell phải xoá sạch trạng thái phiên phía shell, quay về
+> landing sạch và lần Dùng thử sau tạo shop mới, không hồi sinh shop cũ.
+> Gating giữ nguyên: Free bị chặn tạo khoá API/khoá kết nối đúng bảng giá;
+> sửa ở vòng này là chữ hướng dẫn theo trạng thái gói, không mở khoá cho Free.
+
+### CONN5-01 — Gói Free chưa có khoá: không hướng dẫn dán khoá, rõ tính năng Pro + nút nâng cấp
+
+| Trường | Giá trị |
+|---|---|
+| **ID** | CONN5-01 |
+| **Tiêu đề** | Gói Free chưa có khoá: không hướng dẫn dán khoá, rõ tính năng Pro + nút nâng cấp |
+| **Role / Persona** | SHOP — Chủ shop không biết code, đang dùng thử gói Miễn phí |
+| **Module / Chức năng** | Kết nối & khoá / Gating theo gói |
+| **Loại test** | usability |
+| **Ưu tiên (priority)** | P1 — High |
+| **Severity** | major (hướng dẫn chỉ vào ô không tồn tại làm người dùng kẹt/mất niềm tin) |
+| **Truy vết** | FB-BLIND-R5 (hướng dẫn dán khoá ở Free nhưng không có ô nhập) · P4-C · SYNC-06 · TRUST-06 |
+
+- **Tiền điều kiện:** Phiên dùng thử/shop gói Miễn phí, chưa có khoá kết nối nào; đã đăng nhập quản trị shop.
+- **Dữ liệu test cụ thể:** Bốn thẻ kênh Gmail (SMTP), Slack, Telegram, Zalo OA ở trạng thái chưa kết nối.
+- **Bước thực hiện:**
+1. Mở mục Kết nối & khoá, đọc phần giới thiệu và từng thẻ kênh.
+2. Tìm ô nhập/dán khoá, hướng dẫn lấy khoá từng bước và ô nội dung gửi thử trên trang.
+3. Bấm nút "Xem gói & nâng cấp Pro (giả lập)" trên một thẻ kênh.
+4. Quay lại Kết nối & khoá (chưa nâng cấp) và thử bấm nút Gửi thử của một kênh.
+- **Kết quả kỳ vọng (theo từng bước):**
+1. Trang nói rõ kết nối kênh/khoá kết nối thuộc gói Pro, shop đang ở gói Miễn phí, thông báo chỉ ghi hộp thư đi chưa gửi thật.
+2. Không có ô dán khoá, không có hướng dẫn kiểu "dán khoá/mã vào ô…" và không có ô gửi thử nào để nhầm là ô nhập khoá.
+3. Nút đưa tới trang Gói & thanh toán; nâng cấp ghi rõ giả lập, chưa thu tiền thật.
+4. Nút Gửi thử ở trạng thái khoá (disabled) kèm nhãn/chú thích thuộc gói Pro, bấm không gửi gì.
+- **Tiêu chí PASS/FAIL (đo được):** PASS khi đủ 4 ý: không chỉ dẫn dán khoá nào xuất hiện ở Free, mỗi thẻ kênh có giải thích Pro + nút nâng cấp bấm được, gửi thử bị khoá rõ ràng. FAIL nếu còn hướng dẫn bảo dán khoá vào ô không tồn tại, còn ô nhập gây nhầm, hoặc không có lối nâng cấp/xem gói.
+- **Hậu điều kiện / Dọn dữ liệu:** Không nâng cấp, không tạo khoá; giữ nguyên gói Miễn phí cho CONN5-02 nếu chạy nối tiếp bằng shop khác.
+
+### CONN5-02 — Gói Free có khoá cũ tạm ngưng: vẫn không hướng dẫn dán khoá, khoá cũ xem/xoá được
+
+| Trường | Giá trị |
+|---|---|
+| **ID** | CONN5-02 |
+| **Tiêu đề** | Gói Free có khoá cũ tạm ngưng: vẫn không hướng dẫn dán khoá, khoá cũ xem/xoá được |
+| **Role / Persona** | BUY — Chủ doanh nghiệp cân nhắc mua, vừa hạ từ Pro về Miễn phí |
+| **Module / Chức năng** | Kết nối & khoá / Gating theo gói + khoá tạm ngưng |
+| **Loại test** | functional |
+| **Ưu tiên (priority)** | P1 — High |
+| **Severity** | major |
+| **Truy vết** | FB-BLIND-R5 · P4-C · TRUST-06 |
+
+- **Tiền điều kiện:** Shop Pro đã có ít nhất 1 khoá kết nối (vd Telegram bot) rồi hạ về gói Miễn phí.
+- **Dữ liệu test cụ thể:** Khoá kết nối cũ còn nguyên trong danh sách, trạng thái tạm ngưng.
+- **Bước thực hiện:**
+1. Mở Kết nối & khoá, đọc thẻ kênh có khoá cũ và danh sách khoá.
+2. Tìm hướng dẫn lấy khoá/ô dán khoá/ô gửi thử; thử bấm Kiểm tra và Gửi thử của khoá cũ.
+3. Kiểm tra nút Xoá khoá cũ và nút nâng cấp Pro còn dùng được không (không xoá thật nếu cần giữ cho bước 4).
+4. Nâng cấp Pro giả lập rồi quay lại Kết nối & khoá.
+- **Kết quả kỳ vọng (theo từng bước):**
+1. Thẻ kênh và danh sách cùng nói khoá đang tạm ngưng do gói Miễn phí, nâng Pro là khoá tự dùng lại không cần dán lại.
+2. Không hướng dẫn dán khoá, không ô nhập khoá/gửi thử; Kiểm tra/Gửi thử bị khoá hoặc chặn bằng tiếng Việt.
+3. Vẫn xem được tên + 4 ký tự cuối, nút Xoá và nút Xem gói & nâng cấp Pro bấm được.
+4. Sau nâng Pro, form tạo khoá + hướng dẫn lấy khoá + gửi thử hiện lại, khoá cũ dùng lại được.
+- **Tiêu chí PASS/FAIL (đo được):** PASS khi đủ 4 ý và trạng thái tạm ngưng nhất quán mọi nơi. FAIL nếu Free còn chỉ dẫn dán khoá, khoá cũ biến mất/không xoá được, hoặc nâng Pro xong vẫn không thấy form/hướng dẫn.
+- **Hậu điều kiện / Dọn dữ liệu:** Giữ gói Pro và khoá cũ cho CONN5-03; ghi tên khoá + 4 ký tự cuối vào báo cáo, không ghi giá trị khoá.
+
+### CONN5-03 — Gói Pro: hướng dẫn Gmail/Zalo/Telegram đầy đủ kèm form và gửi thử
+
+| Trường | Giá trị |
+|---|---|
+| **ID** | CONN5-03 |
+| **Tiêu đề** | Gói Pro: hướng dẫn Gmail/Zalo/Telegram đầy đủ kèm form và gửi thử |
+| **Role / Persona** | OPS — Vận hành SME, không rành API |
+| **Module / Chức năng** | Kết nối & khoá / Hướng dẫn kết nối kênh |
+| **Loại test** | functional |
+| **Ưu tiên (priority)** | P1 — High |
+| **Severity** | major (ẩn nhầm hướng dẫn của Pro là regression chặn kết nối thật) |
+| **Truy vết** | FB-BLIND-R5 · P4-C · OPS-01 · OPS-13 |
+
+- **Tiền điều kiện:** Shop gói Pro (nâng cấp giả lập), đăng nhập quản trị shop.
+- **Dữ liệu test cụ thể:** Thẻ kênh Gmail (SMTP), Telegram, Zalo OA; không cần khoá thật cho case này.
+- **Bước thực hiện:**
+1. Mở Kết nối & khoá, mở hướng dẫn từng bước của Gmail (SMTP).
+2. Mở hướng dẫn Telegram và Zalo OA.
+3. Kiểm tra form tạo khoá kết nối mới và đổi loại khoá sang Gmail (SMTP)/Telegram bot/Zalo OA.
+4. Kiểm tra ô nội dung gửi thử + nút Gửi thử của từng kênh.
+- **Kết quả kỳ vọng (theo từng bước):**
+1. Hướng dẫn Gmail đầy đủ: bật xác minh 2 bước, tạo mật khẩu ứng dụng 16 ký tự, dán vào ô nào, không dùng mật khẩu đăng nhập chính.
+2. Hướng dẫn Telegram đủ @BotFather/bot token/Chat ID; Zalo OA đủ Access Token/Refresh Token/App ID/Secret Key/User ID và tự gia hạn.
+3. Form tạo khoá hiện với đúng ô theo từng loại khoá đã chọn.
+4. Ô gửi thử và nút Gửi thử bấm được (chưa có khoá thì kết quả nói rõ chỉ ghi hộp thư đi, chưa gửi thật).
+- **Tiêu chí PASS/FAIL (đo được):** PASS khi Pro thấy đủ hướng dẫn 3 kênh + form + gửi thử như trước vòng P4. FAIL nếu hướng dẫn/form bị ẩn như ở Free hoặc thiếu bước lấy khoá của bất kỳ kênh nào trong ba kênh.
+- **Hậu điều kiện / Dọn dữ liệu:** Không lưu khoá test vào shop dùng chung; đóng hướng dẫn, giữ nguyên gói Pro.
+
+### CONN5-04 — Đăng xuất shell: landing sạch, Dùng thử sau tạo shop mới không hồi sinh shop cũ
+
+| Trường | Giá trị |
+|---|---|
+| **ID** | CONN5-04 |
+| **Tiêu đề** | Đăng xuất shell: landing sạch, Dùng thử sau tạo shop mới không hồi sinh shop cũ |
+| **Role / Persona** | SHOP — Chủ shop không biết code, đang ở phiên dùng thử |
+| **Module / Chức năng** | Shell Angular / Đăng xuất + phiên dùng thử |
+| **Loại test** | functional |
+| **Ưu tiên (priority)** | P0 — Critical |
+| **Severity** | blocker (hồi sinh shop cũ sau khi đã xác nhận xoá dữ liệu là mất niềm tin/cách ly phiên) |
+| **Truy vết** | FB-BLIND-R5 (đăng xuất xong shop cũ quay lại) · P4-C |
+
+- **Tiền điều kiện:** Phiên dùng thử mới trong shell; ghi lại mã shop (tenant) hiển thị ở banner/topbar.
+- **Dữ liệu test cụ thể:** Tạo một dữ liệu đánh dấu riêng trong shop cũ (vd quy trình/sản phẩm tên chứa hậu tố duy nhất của vòng test) để nhận diện nếu bị hồi sinh.
+- **Bước thực hiện:**
+1. Tạo dữ liệu đánh dấu, ghi mã shop cũ.
+2. Bấm Đăng xuất ở topbar shell, đọc hộp xác nhận rồi bấm "Đăng xuất và xoá dữ liệu dùng thử".
+3. Quan sát landing sau đăng xuất; kiểm tra storage của trình duyệt (session/local) còn khoá phiên muonroi-auth-token/muonroi-auth-user/muonroi-api-key không (người quan sát kỹ thuật kiểm tra, không ghi giá trị token vào báo cáo).
+4. Bấm "Dùng thử ngay" trên landing, vào Studio, ghi mã shop mới và tìm dữ liệu đánh dấu của shop cũ.
+- **Kết quả kỳ vọng (theo từng bước):**
+1. Dữ liệu đánh dấu tồn tại trong shop cũ.
+2. Hộp xác nhận trong trang nói rõ đăng xuất xoá shop tạm + dữ liệu, không khôi phục được; có nút Ở lại.
+3. Landing sạch: hiện Đăng nhập/Dùng thử ngay, không hiện Vào Studio/tên shop cũ/gói cũ; không còn khoá phiên trong storage (tuỳ chọn theme được giữ).
+4. Shop mới có mã tenant khác shop cũ, không thấy dữ liệu đánh dấu hay dữ liệu đã tạo ở phiên cũ; banner dùng thử của shop mới.
+- **Tiêu chí PASS/FAIL (đo được):** PASS khi đủ 4 ý, đặc biệt mã shop mới khác mã shop cũ và dữ liệu đánh dấu vắng mặt. FAIL nếu landing còn trạng thái đã đăng nhập, Dùng thử quay vào shop cũ, hoặc dữ liệu đánh dấu xuất hiện lại.
+- **Hậu điều kiện / Dọn dữ liệu:** Đăng xuất khỏi shop mới sau khi ghi bằng chứng; không ghi token/cookie vào báo cáo, chỉ ghi mã shop cũ/mới.
+
+### CONN5-05 — Đăng xuất khi gọi máy chủ lỗi: không tự khôi phục phiên từ trạng thái còn sót
+
+| Trường | Giá trị |
+|---|---|
+| **ID** | CONN5-05 |
+| **Tiêu đề** | Đăng xuất khi gọi máy chủ lỗi: không tự khôi phục phiên từ trạng thái còn sót |
+| **Role / Persona** | TECH — Người dùng kỹ thuật kiểm chứng độ bền phiên |
+| **Module / Chức năng** | Shell Angular / Đăng xuất + khôi phục phiên |
+| **Loại test** | negative |
+| **Ưu tiên (priority)** | P2 — Medium |
+| **Severity** | major |
+| **Truy vết** | FB-BLIND-R5 · P4-C |
+
+- **Tiền điều kiện:** Phiên dùng thử trong shell, ghi mã shop cũ; công cụ chặn request của trình duyệt (DevTools) chặn được POST /api/auth/logout.
+- **Dữ liệu test cụ thể:** Chặn /api/auth/logout trong lúc đăng xuất; dữ liệu đánh dấu như CONN5-04 nếu có.
+- **Bước thực hiện:**
+1. Bật chặn POST /api/auth/logout, bấm Đăng xuất và xác nhận xoá dữ liệu.
+2. Quan sát landing; chờ vài giây và chuyển qua lại landing/trang đăng nhập trong cùng tab (không tải lại toàn trang).
+3. Tắt chặn request, bấm "Dùng thử ngay", ghi mã shop và tìm dữ liệu của shop cũ.
+- **Kết quả kỳ vọng (theo từng bước):**
+1. Đăng xuất vẫn hoàn tất phía giao diện, quay về landing.
+2. Landing/trang đăng nhập không tự hiện Vào Studio hay tự đưa vào Studio của shop cũ dù cookie phía máy chủ có thể chưa bị xoá.
+3. Dùng thử tạo shop mới (mã tenant khác), không thấy dữ liệu shop cũ.
+- **Tiêu chí PASS/FAIL (đo được):** PASS khi đủ 3 ý trong cùng tab/SPA. FAIL nếu phiên cũ tự khôi phục sau đăng xuất hoặc Dùng thử vào lại shop cũ. Giới hạn đã biết: tải lại toàn trang khi máy chủ chưa xoá được cookie HttpOnly nằm ngoài phạm vi case này, phải ghi riêng nếu quan sát thấy.
+- **Hậu điều kiện / Dọn dữ liệu:** Tắt mọi rule chặn request; đăng xuất khỏi shop mới; không ghi token/cookie vào báo cáo.

@@ -514,6 +514,8 @@ public sealed partial class AdminApiController(
         string? temporaryPassword = string.IsNullOrEmpty(request?.Password)
             ? TemporaryPassword.Generate() : null;
         target!.PasswordHash = PasswordHasher.Hash(temporaryPassword ?? request!.Password!);
+        // Revoke every session issued before the reset (P4-A sv claim).
+        target.SessionVersion++;
         Audit(actor!, "user.reset-password", "User", target.Id.ToString(), target.TenantId,
             $"Đặt lại mật khẩu cho {target.Email}.");
         await db.SaveChangesAsync(ct);
@@ -538,15 +540,20 @@ public sealed partial class AdminApiController(
         if (!string.IsNullOrWhiteSpace(q))
         {
             string needle = q.Trim();
+            string[] labelActions = AuditService.ActionsMatchingLabel(needle);
             query = query.Where(a => a.Action.Contains(needle) ||
-                a.Details.Contains(needle) || a.ActorEmail.Contains(needle));
+                a.Details.Contains(needle) || a.ActorEmail.Contains(needle) ||
+                labelActions.Contains(a.Action));
         }
         var items = await query.Take(Math.Clamp(take, 1, 200)).ToListAsync(ct);
         return Ok(items.Select(a => new
         {
             id = a.Id, actorUserId = a.ActorUserId, actorEmail = a.ActorEmail,
-            action = a.Action, targetType = a.TargetType, targetId = a.TargetId,
-            tenantId = a.TenantId, details = a.Details, createdAt = a.CreatedAt
+            action = a.Action, actionLabelVi = AuditService.LabelVi(a.Action),
+            targetType = a.TargetType, targetId = a.TargetId,
+            tenantId = a.TenantId,
+            details = AuditService.SanitizeDetails(a.Details),
+            createdAt = a.CreatedAt
         }));
     }
 

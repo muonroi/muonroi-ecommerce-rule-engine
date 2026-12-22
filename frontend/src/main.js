@@ -12,7 +12,7 @@ import { loadLogs, loadOutbox, loadRuns } from './runs-logs.js';
 import { initCredentials, loadCredentials } from './credentials.js';
 import { renderSimPanel, runPricingSim } from './simulation.js';
 import { initShell, loadAdmin, loadDashboard, setShellTitle } from './shell-dashboard.js';
-import { $, debounce, toast } from './util.js';
+import { $, confirmDialog, debounce, toast } from './util.js';
 import { buildWithAi, closeWizard, finishWizard, openAiModal, openWizard, renderWizardStep } from './wizard-ai.js';
 import { loadMyWorkflows, loadSavedWorkflows, loadTemplate, openSavedWorkflow, saveWorkflow } from './workflows.js';
 import { loadBilling } from './billing.js';
@@ -24,8 +24,27 @@ import { icon } from './icons.js';
 import { closePromoWizard, initPromoWizard, openPromoWizard } from './promo-wizard.js';
 
 /* ───────────────────────── Navigation / demo / init ───────────────────────── */
-export function switchTab(name) {
+let tabSwitchConfirming = false;
+export async function switchTab(name, opts = {}) {
   if (!TAB_KEYS.includes(name)) name = 'dashboard';
+  /* Rời mục Quy trình khi canvas còn nháp chưa lưu: hỏi trước (P4-B).
+     Canvas vẫn giữ nguyên khi chuyển mục, nhưng người dùng dễ tưởng đã
+     lưu — hộp xác nhận nhắc lưu nháp trước khi đi. */
+  if (!opts.skipDirtyConfirm && name !== 'workflow' &&
+      document.body.dataset.activeTab === 'workflow' &&
+      S.canvasDirty && !tabSwitchConfirming) {
+    tabSwitchConfirming = true;
+    try {
+      const ok = await confirmDialog({
+        title: 'Canvas còn thay đổi chưa lưu',
+        message: 'Quy trình trên canvas đang có thay đổi chưa lưu. Chuyển mục khác ' +
+          'không xoá canvas, nhưng nếu tải lại trang hoặc mở quy trình khác, thay đổi ' +
+          'chưa lưu sẽ mất. Hãy ở lại bấm Lưu nháp/Xuất bản nếu muốn giữ chắc chắn.',
+        confirmLabel: 'Vẫn chuyển mục',
+        cancelLabel: 'Ở lại lưu trước'});
+      if (!ok) return;
+    } finally { tabSwitchConfirming = false; }
+  }
   document.body.dataset.activeTab = name;
   document.querySelectorAll('.tab').forEach(t => t.classList.toggle('active', t.dataset.tab === name));
   document.querySelectorAll('.tab-panel').forEach(p =>
@@ -68,7 +87,7 @@ export async function runDemo(demo) {
     switchTab('workflow');
     await loadTemplate('pricing', 'Giảm thêm 10% cho đơn VIP');
     const node = S.graph.nodes.find(n => n.type === 'customDiscount');
-    if (node) { node.config = {mode:'percent', value:10, minSubtotal:0, requiredTier:''}; S.selectedNodeId = node.id; }
+    if (node) { node.config = {mode:'percent', value:10, minSubtotal:0, requiredTier:''}; S.selectedNodeId = node.id; S.canvasDirty = true; }
     Object.assign(cart, {tier:'vip', unitPrice:600000, quantity:1, stock:5, coupon:'WELCOME10'});
     renderSimPanel(); refreshWorkflow();
     setTimeout(() => runPricingSim(true), 500);
@@ -209,9 +228,17 @@ export async function init() {
     const prev = S.undoStack.pop();
     if (!prev) { toast('Chưa có thay đổi nào để hoàn tác.'); return; }
     S.graph = JSON.parse(prev);
+    S.canvasDirty = true;
     refreshWorkflow(); toast('Đã hoàn tác.');
   });
   $('wfReset').addEventListener('click', () => loadTemplate(S.templateType));
+  $('wfName').addEventListener('input', () => { S.canvasDirty = true; });
+  // Tải lại/đóng trang khi canvas còn nháp chưa lưu: trình duyệt hỏi lại.
+  window.addEventListener('beforeunload', e => {
+    if (!S.canvasDirty) return;
+    e.preventDefault();
+    e.returnValue = 'Canvas còn thay đổi chưa lưu.';
+  });
   $('wfSaveDraft').addEventListener('click', () => saveWorkflow('draft'));
   $('wfPublish').addEventListener('click', () => saveWorkflow('published'));
   initFocusMode();
@@ -224,6 +251,7 @@ export async function init() {
       // The JSON view masks secrets; applying it must not overwrite a
       // secret held in memory (or the stored one) with the mask.
       S.graph = mergeMaskedSecrets(JSON.parse($('wfJson').value), S.graph);
+      S.canvasDirty = true;
       S.templateType = S.graph.metadata?.templateType || S.templateType;
       renderSimPanel(); refreshWorkflow();
       toast('Đã áp dụng JSON.');

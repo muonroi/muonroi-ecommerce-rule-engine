@@ -170,8 +170,10 @@ public sealed class CredentialsController(
             await notify.RefreshZaloAccessTokenAsync(tenant, ct);
             credential = await vault.FirstOfTypeAsync(tenant, type, ct) ?? credential;
         }
-        Audit(user, "credential.create", credential,
-            $"Tạo khoá {CredentialVaultService.TypeLabelVi(type)} “{name}” (••••{credential.Last4})");
+        Audit(user, existingChannel is null ? "credential.create" : "credential.save",
+            credential,
+            $"{(existingChannel is null ? "Tạo" : "Lưu")} khoá " +
+            $"{CredentialVaultService.TypeLabelVi(type)} “{name}” (••••{credential.Last4})");
         await db.SaveChangesAsync(ct);
         return Created($"/api/studio/credentials/{credential.Id}", Dto(credential));
     }
@@ -218,8 +220,13 @@ public sealed class CredentialsController(
                 "Hãy xoá và tạo lại khoá kết nối.")
             : await sender.TestAsync(tenant, credential, values, ct);
         Audit(user!, "credential.test", credential,
-            $"Kiểm tra khoá “{credential.Name}” ({result.CheckKind ?? "unknown"}): " +
-            (result.Success ? "thành công" : "thất bại"));
+            $"Kiểm tra khoá {CredentialVaultService.TypeLabelVi(credential.Type)} " +
+            $"“{credential.Name}” (••••{credential.Last4}): " +
+            (result.Success
+                ? result.Verified
+                    ? "thành công (đã kết nối/gửi thử thật)."
+                    : "qua kiểm tra định dạng (chưa chứng thực với hệ thống đích)."
+                : $"thất bại. {AuditService.SanitizeDetails(result.Error)}"));
         await db.SaveChangesAsync(ct);
         string message = result.Success
             ? credential.Type switch

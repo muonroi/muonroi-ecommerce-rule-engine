@@ -139,6 +139,16 @@ if (!embed.includes("'muonroi-nav'") || !embed.includes('TAB_KEYS')) {
   failed = true;
   console.error('EMBED: postMessage muonroi-nav contract missing from embed.js');
 }
+// Regression (P4 QA): switchTab is async (dirty-canvas confirm) — the
+// muonroi-nav handler must await it through the serial queue and ack only
+// after a real switch; acking early / resetting applyingShellNav in a
+// sync finally desynced shell sidebar/route when the user cancelled, and
+// a second nav during the confirm bypassed it.
+if (!embed.includes('await switchTab(tab)') || !embed.includes('enqueueShellNav')
+    || !embed.includes("postToShell({type: 'muonroi:tab-changed', tab: currentTab})")) {
+  failed = true;
+  console.error('EMBED NAV: muonroi-nav must await switchTab via the serial queue and correct the shell route on dirty-confirm cancel');
+}
 if (!editor.includes('MIN_READABLE_ZOOM = 0.7')) {
   failed = true;
   console.error('CANVAS: readable zoom floor 0.7 missing from workflow-editor.js');
@@ -238,5 +248,19 @@ if (!workflowsJs.includes('loadSavedWorkflows(saved.id)') ||
     !workflowsJs.includes('refreshUiOptions(true)')) {
   failed = true;
   console.error('PUBLISH REFRESH: saved/sub-workflow dropdowns must refresh after publish');
+}
+// Regression (P4-C): gói Free ở Kết nối & khoá không được hiện hướng dẫn
+// "dán khoá vào ô…" / ô gửi thử khi form tạo khoá đã khoá theo gói Pro —
+// chỉ nói rõ tính năng Pro + nút nâng cấp. Pro vẫn thấy hướng dẫn đầy đủ.
+// Đăng xuất phải xoá cả ApiKey gõ tay (muonroi-api-key) khỏi storage.
+for (const needle of ['hướng dẫn lấy khoá và ô dán khoá chỉ hiện sau khi nâng Pro',
+    'trang này không có ô dán khoá', "querySelectorAll('[data-goto-billing]')"])
+  if (!credentialsJs.includes(needle)) {
+    failed = true;
+    console.error(`FREE CONNECTIONS missing ${needle} in credentials.js`);
+  }
+if (!apiJs.includes("sessionStorage.removeItem('muonroi-api-key')")) {
+  failed = true;
+  console.error('LOGOUT CLEANUP: setAuthSession(null) must clear muonroi-api-key');
 }
 process.exit(failed ? 1 : 0);

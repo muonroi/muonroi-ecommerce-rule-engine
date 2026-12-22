@@ -157,16 +157,22 @@ function buildNotifyPanel() {
   loadNotifyChannels();
 }
 
+let notifySeq = 0;
 export async function loadNotifyChannels() {
   const body = $('notifyChannelsBody');
   if (!body) return;
+  const seq = ++notifySeq;
+  // Trạng thái cũ (vd "Chưa kết nối Slack") không được đứng yên trong lúc
+  // tải lại sau khi shop vừa kết nối khoá ở mục Kết nối & khoá (P4-B).
+  body.innerHTML = '<p class="muted">Đang tải trạng thái kênh…</p>';
   let status;
   try {
     status = await fetchJson('/api/notify-channels');
   } catch (e) {
-    body.innerHTML = `<p class="muted">${esc(e.message)}</p>`;
+    if (seq === notifySeq) body.innerHTML = `<p class="muted">${esc(e.message)}</p>`;
     return;
   }
+  if (seq !== notifySeq) return;
   body.innerHTML = `<div class="table-wrap"><table>
     <tr><th>Kênh</th><th>Trạng thái</th><th>Người nhận / đích</th></tr>
     ${(status.channels || []).map(s => {

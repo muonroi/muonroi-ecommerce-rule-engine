@@ -325,8 +325,8 @@
       </div>
       <div class="toolbar-group">
         <label class="inline">Khách mẫu
-          <select id="pdfSampleTier"><option value="vip">VIP + coupon</option>
-          <option value="standard">Thường</option><option value="review">Cần duyệt</option></select></label>
+          <select id="pdfSampleTier"><option value="standard">Thường</option>
+          <option value="vip">VIP + coupon</option><option value="review">Cần duyệt</option></select></label>
         <button class="btn secondary" id="pdfPreviewBtn"><span data-icon="eye" data-icon-size="15"></span> Xem trước</button>
         <button class="btn" id="pdfSaveDraft">Lưu nháp</button>
         <button class="btn primary" id="pdfPublish">Xuất bản mẫu</button>
@@ -504,10 +504,11 @@
       </div>
       <div class="field">
         <label for="promoCoupon">Mã coupon (không bắt buộc)</label>
-        <input id="promoCoupon" type="text" placeholder="Để trống = tự áp dụng khi đủ điều kiện"
+        <input id="promoCoupon" type="text" placeholder="Để trống = chưa giảm thật cho khách"
           autocomplete="off"/>
-        <p class="hint">Có mã: chỉ khách nhập đúng mã mới được giảm, để trống ô mã là không áp.
-          Không mã: đơn đủ điều kiện tự được giảm.</p>
+        <p class="hint">Có mã: chỉ khách nhập đúng mã mới được giảm thật khi đặt hàng,
+          để trống ô mã là không áp. Không mã: khuyến mãi nằm trong quy trình tính giá
+          để chạy thử/sửa tiếp, chưa tự trừ vào đơn thật.</p>
       </div>
       <div class="field">
         <label for="promoTier">Chỉ áp dụng cho hạng khách</label>
@@ -517,7 +518,8 @@
       <div class="field">
         <label for="promoSampleTier">Khách mẫu để chạy thử</label>
         <select id="promoSampleTier"></select>
-        <p class="hint">Chọn hạng cao để thấy mức giảm chồng tối đa trước khi xuất bản.</p>
+        <p class="hint">Mặc định khách Thường để thấy đúng khoản giảm của khuyến mãi này.
+          Chọn VIP khi muốn kiểm tra mức giảm chồng tối đa trước khi xuất bản.</p>
       </div>
       <div class="field">
         <label for="promoName">Tên khuyến mãi (không bắt buộc)</label>

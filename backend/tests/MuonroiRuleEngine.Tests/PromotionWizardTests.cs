@@ -50,7 +50,7 @@ public sealed class PromotionWizardUnitTests
         Assert.NotNull(promo);
         Assert.Contains("giảm 10% cho đơn từ 500.000đ", promo!.Summary);
         Assert.StartsWith("Khuyến mãi: ", promo.Name);
-        Assert.Equal("vip", promo.SampleTier); // stacking visible by default
+        Assert.Equal("standard", promo.SampleTier); // P4-B: khách Thường mặc định, không giảm chồng VIP
     }
 
     [Fact]

@@ -10,14 +10,16 @@ import { api, authToken, currentTenantId } from './api.js';
 import { fitToView, refreshWorkflow } from './workflow-editor.js';
 import { renderSimPanel } from './simulation.js';
 import { switchTab } from './main.js';
-import { loadMyWorkflows, loadSavedWorkflows, openSavedWorkflow } from './workflows.js';
+import { ensureQuotaForNewWorkflow, loadMyWorkflows, loadSavedWorkflows, openSavedWorkflow } from './workflows.js';
 import { $, debounce, esc, money, toast } from './util.js';
 import { icon } from './icons.js';
 
-const TIERS = [['', 'Mọi hạng khách'], ['standard', 'Thường'], ['silver', 'Bạc (Silver)'],
-  ['gold', 'Vàng (Gold)'], ['vip', 'VIP']];
-const SAMPLE_TIERS = [['vip', 'VIP — thấy giảm chồng nhiều nhất'], ['gold', 'Vàng (Gold)'],
-  ['silver', 'Bạc (Silver)'], ['standard', 'Thường — ít ưu đãi nhất']];
+const TIERS = [['', 'Mọi hạng khách'], ['standard', 'Thường'], ['silver', 'Bạc'],
+  ['gold', 'Vàng'], ['vip', 'VIP']];
+/* Mặc định khách Thường (P4-B): thấy đúng khoản giảm của khuyến mãi này
+   trước; chọn VIP khi muốn kiểm tra mức giảm chồng tối đa. */
+const SAMPLE_TIERS = [['standard', 'Thường — mặc định, ít ưu đãi nhất'], ['silver', 'Bạc'],
+  ['gold', 'Vàng'], ['vip', 'VIP — thấy giảm chồng nhiều nhất']];
 
 let previewSeq = 0;
 let lastPreview = null;
@@ -35,7 +37,10 @@ function formValues() {
   };
 }
 
-export function openPromoWizard() {
+export async function openPromoWizard() {
+  // Đầy hạn mức quy trình thì chặn ngay, không mở wizard rồi chặn lúc lưu.
+  if (!await ensureQuotaForNewWorkflow('Tạo khuyến mãi mới')) return;
+  $('promoSampleTier').value = 'standard'; // mỗi lần mở lại về khách Thường
   $('promoModal').hidden = false;
   $('promoSaveResult').innerHTML = '';
   runPreview();
@@ -89,7 +94,7 @@ function breakdownHtml(sample) {
 function sampleHtml(sample) {
   const stacking = sample.stacking?.length ? `
     <div class="promo-warning" role="alert">
-      <strong>${icon('alert', 15)} Cảnh báo giảm chồng:</strong>
+      <strong>${icon('alert', 15)} Đang cộng dồn các khoản giảm khác:</strong>
       ngoài khuyến mãi này, đơn mẫu còn được giảm thêm
       <strong>${money(sample.stackingTotal)}</strong> bởi các khoản đang có:
       <ul>${sample.stacking.map(s =>
@@ -116,11 +121,29 @@ function sampleHtml(sample) {
   </section>`;
 }
 
+/* Sự thật theo code máy chủ (P4-B, kiểm tra PricingService +
+   DynamicController): đơn thật tính giảm nền của shop (hạng, bảng quyết
+   định, thân thiết) + đúng MỘT mã coupon khách nhập đang bật; các quy
+   trình tính giá đã xuất bản KHÔNG tự cộng dồn vào đơn thật. Ngược lại,
+   quy trình dữ liệu (sản phẩm/khách/đơn/khuyến mãi) đã xuất bản cùng
+   thao tác thì chạy TẤT CẢ, nối tiếp nhau, mỗi quy trình lấy bản mới nhất. */
+const MULTI_WORKFLOW_NOTE = `<div class="promo-note-box" role="note">
+  <strong>Nhiều quy trình đã xuất bản thì áp dụng thế nào?</strong>
+  Tiền của đơn thật gồm các khoản giảm nền của shop (hạng khách, bảng quyết định,
+  thân thiết — cộng dồn với nhau) và <b>đúng một mã coupon</b> khách nhập nếu mã đang bật.
+  Khuyến mãi <b>không mã</b> chỉ nằm trong quy trình tính giá để chạy thử/sửa tiếp —
+  xuất bản nhiều quy trình tính giá <b>không</b> tự cộng dồn vào đơn thật; muốn khách
+  được giảm thật, hãy đặt mã coupon cho khuyến mãi và đưa mã cho khách.
+  Riêng quy trình dữ liệu (khi tạo/sửa/xoá sản phẩm, khách, đơn, khuyến mãi) đã xuất bản
+  cùng một thao tác sẽ <b>chạy tất cả, nối tiếp nhau</b> (mỗi quy trình lấy phiên bản mới nhất).
+</div>`;
+
 function previewHtml(result) {
   return `<p class="promo-summary">Bạn sắp tạo: <strong>${esc(result.summary)}</strong>.</p>
     <p class="muted">${esc(result.sampleCustomerLabel)}. Hai đơn mẫu dưới đây chạy bằng
       đúng quy tắc tính giá thật của shop (giảm theo hạng, bảng quyết định, thuế, vận chuyển).</p>
-    ${result.samples.map(sampleHtml).join('')}`;
+    ${result.samples.map(sampleHtml).join('')}
+    ${MULTI_WORKFLOW_NOTE}`;
 }
 
 async function savePromo(status) {
@@ -175,6 +198,7 @@ export function openPreviewGraphOnCanvas() {
   S.lastSavedWorkflow = null;
   S.selectedNodeId = 'promo'; S.selectedEdgeIdx = -1;
   S.simResult = null; S.undoStack = [];
+  S.canvasDirty = true; // nháp khuyến mãi trên canvas, chưa lưu
   $('wfName').value = lastPreview.name;
   $('publishInfo').hidden = true;
   renderSimPanel(); refreshWorkflow(); fitToView();
@@ -190,6 +214,12 @@ export function initPromoWizard() {
     r.addEventListener('change', () => { syncModeUi(); schedulePreview(); }));
   ['promoName', 'promoValue', 'promoMin', 'promoCoupon', 'promoTier', 'promoSampleTier']
     .forEach(id => $(id).addEventListener('input', schedulePreview));
+  // Khuyến mãi chỉ cho một hạng thì khách mẫu tự theo hạng đó, tránh
+  // chạy thử ra "không giảm" chỉ vì khách mẫu Thường không thuộc hạng.
+  $('promoTier').addEventListener('change', () => {
+    if ($('promoTier').value) $('promoSampleTier').value = $('promoTier').value;
+    schedulePreview();
+  });
   $('promoClose').addEventListener('click', closePromoWizard);
   $('promoPreviewBtn').addEventListener('click', runPreview);
   $('promoSaveDraft').addEventListener('click', () => savePromo('draft'));

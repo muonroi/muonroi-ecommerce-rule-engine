@@ -12,9 +12,25 @@ import { $, confirmDialog, esc, fmtDateTime, promptDialog, toast } from './util.
 import { SECRET_MASK, webhookAuthHeaders } from './workflow-utils.js';
 
 /* ───────────────────────── Templates / save / load ───────────────────────── */
+/* Thay graph trên canvas (mở mẫu/mở quy trình đã lưu) khi đang có nháp
+   chưa lưu: hỏi trước, không âm thầm xoá công đang sửa (P4-B). */
+export async function confirmDiscardCanvasDraft(actionLabel) {
+  if (!S.canvasDirty) return true;
+  const ok = await confirmDialog({
+    title: 'Canvas còn thay đổi chưa lưu',
+    message: `Quy trình trên canvas đang có thay đổi chưa lưu. ${actionLabel} sẽ thay ` +
+      'toàn bộ canvas và mất các thay đổi đó. Hãy bấm Lưu nháp/Xuất bản trước nếu muốn giữ.',
+    confirmLabel: 'Bỏ thay đổi, tiếp tục',
+    cancelLabel: 'Ở lại sửa tiếp',
+    danger: true});
+  if (ok) S.canvasDirty = false;
+  return ok;
+}
+
 export async function loadTemplate(key, name) {
   const tpl = S.templates[key];
-  if (!tpl) return;
+  if (!tpl) return false;
+  if (!await confirmDiscardCanvasDraft('Mở mẫu khác')) return false;
   S.graph = JSON.parse(JSON.stringify(tpl.graph));
   S.templateType = key;
   S.selectedNodeId = null; S.selectedEdgeIdx = -1; S.simResult = null;
@@ -41,11 +57,13 @@ export async function loadTemplate(key, name) {
     note.hidden = false;
   }
   S.loadedWorkflowVersion = null;
+  S.canvasDirty = false; // mẫu vừa mở, chưa sửa gì
   $('publishInfo').hidden = true;
   $('aiBanner').hidden = true;
   renderSimPanel();
   refreshWorkflow();
   fitToView();
+  return true;
 }
 export async function loadSavedWorkflows(selectId) {
   try {
@@ -57,26 +75,39 @@ export async function loadSavedWorkflows(selectId) {
       $('wfSaved').value = String(keep);
   } catch { /* optional */ }
 }
-async function warnQuotaBeforeCreate(actionLabel) {
-  // Cảnh báo TRƯỚC khi tạo quy trình mới khi hạn mức sắp hết/đã hết;
-  // lỗi đọc gói (host/chưa đăng nhập) thì không chặn thao tác.
+/* Hạn mức quy trình (P4-B): đầy quota (vd 5/5 gói Miễn phí) thì chặn
+   NGAY TỪ ĐẦU — không mở wizard tạo khuyến mãi/tạo workflow rồi mới chặn
+   lúc lưu, và không có nút "Vẫn thử" cho việc chắc chắn bị máy chủ chặn.
+   Sắp đầy (còn 1 suất) thì cảnh báo rồi cho tiếp tục. Lỗi đọc gói
+   (host/chưa đăng nhập) thì không chặn: khách chưa đăng nhập vẫn chạy
+   thử được, lúc lưu máy chủ vẫn là chốt chặn cuối. */
+export async function ensureQuotaForNewWorkflow(actionLabel) {
   try {
     const me = await api('/api/billing/me');
     const max = me.plan?.maxWorkflows;
     const used = me.usage?.workflows ?? 0;
     if (max == null || used < max - 1) return true;
+    if (used >= max) {
+      const goBilling = await confirmDialog({
+        title: `Đã đầy hạn mức quy trình (${used}/${max})`,
+        message: `Shop đã dùng ${used}/${max} quy trình của gói ${me.plan?.nameVi || 'hiện tại'} ` +
+          `nên chưa ${actionLabel.charAt(0).toLowerCase() + actionLabel.slice(1)} được. ` +
+          'Hãy xoá một quy trình cũ ở mục “Quy trình của tôi”, hoặc nâng gói ở mục ' +
+          'Gói & thanh toán. Sửa/lưu phiên bản mới của quy trình đã có thì không tính thêm suất.',
+        confirmLabel: 'Xem gói & nâng cấp',
+        cancelLabel: 'Đóng'});
+      if (goBilling) switchTab('billing', {skipDirtyConfirm: true});
+      return false;
+    }
     return await confirmDialog({
-      title: used >= max ? 'Đã hết hạn mức quy trình' : 'Sắp hết hạn mức quy trình',
-      message: used >= max
-        ? `Shop đã dùng ${used}/${max} quy trình của gói ${me.plan?.nameVi || ''}. ` +
-          `${actionLabel} sẽ bị máy chủ chặn. Hãy nâng gói ở mục Gói & thanh toán, ` +
-          'hoặc xoá/đổi tên quy trình cũ. Lưu phiên bản mới của quy trình đã có thì không tính thêm.'
-        : `Shop đã dùng ${used}/${max} quy trình của gói ${me.plan?.nameVi || ''}. ` +
-          `${actionLabel} sẽ dùng suất cuối cùng.`,
-      confirmLabel: used >= max ? 'Vẫn thử' : 'Tiếp tục',
+      title: 'Sắp hết hạn mức quy trình',
+      message: `Shop đã dùng ${used}/${max} quy trình của gói ${me.plan?.nameVi || ''}. ` +
+        `${actionLabel} sẽ dùng suất cuối cùng.`,
+      confirmLabel: 'Tiếp tục',
       cancelLabel: 'Huỷ'});
   } catch { return true; }
 }
+const warnQuotaBeforeCreate = ensureQuotaForNewWorkflow;
 
 export async function saveWorkflow(status) {
   const name = $('wfName').value.trim() || 'Quy trình của tôi';
@@ -89,6 +120,7 @@ export async function saveWorkflow(status) {
       description: S.currentDescription || null, status, graph: S.graph,
       expectedVersion: S.loadedWorkflowVersion ?? undefined});
     S.lastSavedWorkflow = saved;
+    S.canvasDirty = false; // vừa lưu xong
   notifyPresence();
     notifyPresence(); // island: shell hiện đúng workflow đang sửa
     S.loadedWorkflowVersion = saved.version;
@@ -155,7 +187,7 @@ export function renderPublishInfo(saved, status) {
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.error || ('Lỗi ' + res.status));
       toast(`Đã chạy: ${data.status === 'success' ? 'thành công' : data.status}. Xem từng bước ở Lịch sử chạy.`);
-      switchTab('runs');
+      switchTab('runs', {skipDirtyConfirm: true});
       loadRuns(data.runId);
     } catch (e) { toast('Gửi thử không được: ' + e.message); }
   });
@@ -223,6 +255,7 @@ export async function loadMyWorkflows() {
   } catch (e) { $('myWorkflows').textContent = e.message; }
 }
 export async function openSavedWorkflow(id) {
+  if (!await confirmDiscardCanvasDraft('Mở quy trình đã lưu khác')) return;
   const saved = await client().workflows.get(id);
   S.graph = saved.graph;
   S.templateType = S.graph.metadata?.templateType || 'blank';
@@ -231,6 +264,7 @@ export async function openSavedWorkflow(id) {
   S.loadedWorkflowVersion = saved.version;
   S.selectedNodeId = null; S.selectedEdgeIdx = -1;
   S.simResult = null; S.genericResult = null; S.campaignResult = null; S.undoStack = [];
+  S.canvasDirty = false; // vừa mở bản đã lưu, chưa sửa gì
   $('wfName').value = saved.name;
   const note = $('wfTemplateNote');
   if (note) note.hidden = true;

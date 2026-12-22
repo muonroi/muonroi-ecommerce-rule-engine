@@ -19,6 +19,10 @@ export function setAuthSession(token, user) {
   } else {
     sessionStorage.removeItem('muonroi-auth-token');
     sessionStorage.removeItem('muonroi-auth-user');
+    // ApiKey gõ tay cũng là trạng thái phiên: đăng xuất phải xoá, nếu
+    // không lần Dùng thử sau vẫn mang khoá của phiên/shop cũ.
+    sessionStorage.removeItem('muonroi-api-key');
+    try { localStorage.removeItem('muonroi-api-key'); } catch { /* bị chặn thì bỏ qua */ }
   }
 }
 

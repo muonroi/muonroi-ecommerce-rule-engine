@@ -96,7 +96,8 @@ public sealed class UserAuthService
         string[]? ExplicitPermissions = null,
         bool IsGuest = false, DateTime? DemoExpiresAt = null,
         int? ImpersonatedById = null, string? ImpersonatedByEmail = null,
-        string[]? OrgPermissions = null, int? OrgUnitId = null)
+        string[]? OrgPermissions = null, int? OrgUnitId = null,
+        int SessionVersion = 0)
     {
         public string[] PermissionsList =>
             Permissions.For(Role, IsHostAdmin, ExplicitPermissions, OrgPermissions);
@@ -112,7 +113,7 @@ public sealed class UserAuthService
         user.Id, user.Email, user.DisplayName, user.TenantId, user.Role,
         user.IsHostAdmin, Permissions.ParseExplicit(user.PermissionsJson),
         user.IsGuest, demoExpiresAt, impersonatedById, impersonatedByEmail,
-        orgPermissions, user.OrgUnitId);
+        orgPermissions, user.OrgUnitId, user.SessionVersion);
 
     /// <summary>Org-unit permission grants for a user: own unit + ancestors
     /// (inheritance down the tree). Cycle-safe, tenant-scoped.</summary>
@@ -163,6 +164,15 @@ public sealed class UserAuthService
         if (!user.IsActive)
             return new FreshSession(null, StatusCodes.Status403Forbidden,
                 "Tài khoản của bạn đã bị tạm khoá. Hãy liên hệ quản trị shop để được mở lại.");
+        // Logout revocation (P4-A): a token issued before the last logout
+        // carries an older "sv" claim and is dead even if the browser (or
+        // the Angular shell) retained the Bearer token / session cookie.
+        // This is what stops the landing page resurrecting the previous
+        // guest shop after đăng xuất.
+        if (claims.SessionVersion != user.SessionVersion)
+            return new FreshSession(null, StatusCodes.Status401Unauthorized,
+                "Phiên đăng nhập đã đăng xuất hoặc đã bị thu hồi. " +
+                "Hãy đăng nhập lại, hoặc bấm “Dùng thử ngay” để tạo phiên mới.");
         Shop? shop = null;
         if (!user.IsHostAdmin)
         {
@@ -227,6 +237,7 @@ public sealed class UserAuthService
             hostAdmin = user.IsHostAdmin,
             permissions = FromUser(user).PermissionsList,
             guest = user.IsGuest,
+            sv = user.SessionVersion,
             impBy = impersonator?.Id,
             impEmail = impersonator?.Email,
             iss = UiActivationTokenService.Issuer,
@@ -249,7 +260,27 @@ public sealed class UserAuthService
         return TryValidate(token);
     }
 
-    public SessionUser? TryValidate(string? token)
+    /// <summary>Resolve the caller for LOGOUT only: signature/scope are
+    /// still verified, but an expired token still identifies whose guest
+    /// shop / session version to revoke — otherwise an expired-but-retained
+    /// cookie could never be cleaned up server-side.</summary>
+    public SessionUser? ResolveForLogout(HttpContext context)
+    {
+        string? token = null;
+        string auth = context.Request.Headers.Authorization.ToString();
+        if (auth.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase))
+            token = auth["Bearer ".Length..].Trim();
+        // Bearer first, then cookie: try both so a stale Bearer in shell
+        // storage cannot mask the cookie's guest session (and vice versa
+        // the caller revokes the Bearer identity it presented).
+        return TryValidate(token, ignoreExpiry: true) ??
+               TryValidate(context.Request.Cookies[CookieName], ignoreExpiry: true);
+    }
+
+    public SessionUser? TryValidate(string? token) =>
+        TryValidate(token, ignoreExpiry: false);
+
+    private SessionUser? TryValidate(string? token, bool ignoreExpiry)
     {
         if (string.IsNullOrWhiteSpace(token)) return null;
         string[] parts = token.Split('.');
@@ -274,7 +305,8 @@ public sealed class UserAuthService
                       scope.GetString() == SessionScope &&
                       root.TryGetProperty("exp", out JsonElement exp) &&
                       exp.TryGetInt64(out long expUnix) &&
-                      expUnix > _time.GetUtcNow().ToUnixTimeSeconds() &&
+                      (ignoreExpiry ||
+                       expUnix > _time.GetUtcNow().ToUnixTimeSeconds()) &&
                       root.TryGetProperty("sub", out JsonElement sub) &&
                       int.TryParse(sub.GetString(), out id);
             if (!ok) return null;
@@ -291,7 +323,11 @@ public sealed class UserAuthService
                     impBy.ValueKind == JsonValueKind.Number && impBy.TryGetInt32(out int impId)
                     ? impId : null,
                 root.TryGetProperty("impEmail", out JsonElement impEmail) &&
-                    impEmail.ValueKind == JsonValueKind.String ? impEmail.GetString() : null);
+                    impEmail.ValueKind == JsonValueKind.String ? impEmail.GetString() : null,
+                null, null,
+                root.TryGetProperty("sv", out JsonElement sv) &&
+                    sv.ValueKind == JsonValueKind.Number && sv.TryGetInt32(out int svValue)
+                    ? svValue : 0);
         }
         catch (Exception ex) when (ex is FormatException or JsonException or KeyNotFoundException)
         {
@@ -309,12 +345,20 @@ public sealed class UserAuthService
             Expires = session.ExpiresAt
         });
 
-    public void ClearSessionCookie(HttpContext context) =>
+    /// <summary>Expire the session cookie with exactly the attributes it
+    /// was set with (Path=/, HttpOnly, SameSite=Lax, Secure on https) so
+    /// the browser actually drops it — a mismatched Path/Secure delete is
+    /// how a leftover cookie resurrects the old guest shop on landing.</summary>
+    public void ClearSessionCookie(HttpContext context)
+    {
         context.Response.Cookies.Delete(CookieName, new CookieOptions
         {
             HttpOnly = true, SameSite = SameSiteMode.Lax,
-            Secure = context.Request.IsHttps, Path = "/"
+            Secure = context.Request.IsHttps, Path = "/",
+            Expires = DateTimeOffset.UnixEpoch
         });
+        context.Response.Headers.CacheControl = "no-store";
+    }
 
     private byte[] Sign(string signingInput)
     {

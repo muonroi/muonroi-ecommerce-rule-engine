@@ -18,7 +18,7 @@ export const S = {
   lastSavedWorkflow: null,
   sampleFacts: [
     {key: 'name', value: 'Khách mẫu'}, {key: 'email', value: 'khach@example.com'},
-    {key: 'total', value: '600000'}, {key: 'tier', value: 'vip'},
+    {key: 'total', value: '600000'}, {key: 'tier', value: 'standard'},
     {key: 'items', value: '[100000,200000,300000]'}
   ],
   currentEntity: 'products',
@@ -36,6 +36,10 @@ export const S = {
   // Realtime/focus batch: version of the workflow currently loaded in the
   // editor (optimistic-concurrency guard on save), presence snapshot.
   loadedWorkflowVersion: null,
+  // Canvas có thay đổi chưa lưu (P4-B): bật khi sửa graph/tên, tắt khi
+  // mở mẫu/quy trình đã lưu hoặc lưu thành công. Dùng cho beforeunload
+  // + hộp xác nhận khi chuyển mục/thay graph.
+  canvasDirty: false,
   presenceUsers: [],
   realtimeConnected: false
 };

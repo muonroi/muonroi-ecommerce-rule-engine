@@ -430,6 +430,7 @@ html.app-dark #toast{background:#e6f2f2;color:#10201f}
 .promo-error ul{margin:6px 0;padding-left:20px}
 .promo-success{background:#e6f4ea;border:1px solid #8fceaa;color:#14532d;border-radius:10px;
   padding:11px 13px;margin:10px 0;line-height:1.55}
+.promo-note-box{background:var(--surface-2,#f4f6f8);border:1px solid var(--border);border-radius:10px;padding:11px 13px;margin:12px 0;line-height:1.55}
 .promo-details summary{cursor:pointer;font-weight:700;color:var(--brand-dark)}
 .promo-table{width:100%;border-collapse:collapse;margin-top:8px}
 .promo-table td{padding:7px 6px;border-bottom:1px solid var(--border);vertical-align:top}

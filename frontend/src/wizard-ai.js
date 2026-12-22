@@ -8,7 +8,7 @@ import { icon } from './icons.js';
 import { switchTab } from './main.js';
 import { renderSimPanel } from './simulation.js';
 import { $, esc, toast } from './util.js';
-import { loadTemplate } from './workflows.js';
+import { confirmDiscardCanvasDraft, ensureQuotaForNewWorkflow, loadTemplate } from './workflows.js';
 
 /* ───────────────────────── Create-workflow wizard ───────────────────────── */
 
@@ -19,7 +19,9 @@ export const WIZARD_TRIGGERS = [
   ['crud','Khi dữ liệu thay đổi','Chạy khi tạo/sửa/xoá sản phẩm, khách hàng, đơn hàng…'],
   ['pricing','Khi tính giá đơn hàng','Quy trình tính giá: giảm giá, coupon, vận chuyển, thuế, rủi ro.']
 ];
-export function openWizard() {
+export async function openWizard() {
+  // Đầy hạn mức thì chặn ngay từ đầu, không mở wizard rồi chặn lúc lưu.
+  if (!await ensureQuotaForNewWorkflow('Tạo workflow mới')) return;
   S.wizardState = {step: 1, name: '', description: '', trigger: 'webhook', startFrom: 'blank'};
   $('wizardModal').hidden = false;
   renderWizardStep();
@@ -73,10 +75,11 @@ export async function finishWizard() {
   closeWizard();
   switchTab('workflow');
   if (w.startFrom !== 'blank' && w.trigger !== 'pricing') {
-    await loadTemplate(w.startFrom, w.name.trim() || undefined);
+    if (!await loadTemplate(w.startFrom, w.name.trim() || undefined)) return;
   } else if (w.trigger === 'pricing') {
-    await loadTemplate('pricing', w.name.trim() || undefined);
+    if (!await loadTemplate('pricing', w.name.trim() || undefined)) return;
   } else {
+    if (!await confirmDiscardCanvasDraft('Tạo canvas trống mới')) return;
     // Truly blank canvas with only the chosen trigger node.
     const triggerNode = {
       manual: {type:'trigger', label:'Bắt đầu', config:{triggerKind:'manual'}},
@@ -96,6 +99,7 @@ export async function finishWizard() {
     S.templateType = w.trigger === 'crud' ? 'crud' : 'automation';
     S.selectedNodeId = 'start'; S.selectedEdgeIdx = -1;
     S.simResult = null; S.genericResult = null; S.campaignResult = null; S.undoStack = [];
+    S.canvasDirty = true; // canvas trống mới dựng, chưa lưu
     $('wfName').value = w.name.trim() || 'Workflow mới của tôi';
     renderSimPanel();
     refreshWorkflow();
@@ -161,6 +165,7 @@ export async function buildWithAi() {
       {method:'POST', body: JSON.stringify({prompt})});
     if (!result.configured) { openAiModal(); return; }
     if (!result.graph) throw new Error(result.error || 'AI không dựng được workflow.');
+    if (!await confirmDiscardCanvasDraft('Mở bản nháp AI vừa dựng')) return;
     $('aiModal').hidden = true;
     switchTab('workflow');
     S.graph = result.graph;
@@ -169,6 +174,7 @@ export async function buildWithAi() {
     S.lastSavedWorkflow = null;
     S.selectedNodeId = null; S.selectedEdgeIdx = -1;
     S.simResult = null; S.genericResult = null; S.campaignResult = null; S.undoStack = [];
+    S.canvasDirty = true; // nháp AI dựng, chưa lưu
     $('wfName').value = result.name || 'Workflow AI dựng';
     $('publishInfo').hidden = true;
     const banner = $('aiBanner');

@@ -74,6 +74,7 @@ async function stopImpersonation() {
 }
 
 export async function startGuestSession() {
+  sessionStorage.removeItem('muonroi-logged-out');
   const session = await api('/api/auth/guest', {method: 'POST', body: '{}'});
   setAuthSession(session.token, session.user);
   currentUser = session.user;
@@ -132,6 +133,7 @@ function renderMode() {
 }
 
 async function submitAuth(email, password, displayName) {
+  sessionStorage.removeItem('muonroi-logged-out');
   const sdk = client();
   const session = mode === 'register'
     ? await sdk.auth.register({email, password, displayName: displayName || undefined})
@@ -156,7 +158,17 @@ async function logout() {
       cancelLabel: 'Ở lại', danger: true});
     if (!ok) return;
   }
-  try { await client().auth.logout(); } catch { /* vẫn xoá phiên phía trình duyệt */ }
+  // Đánh dấu đã đăng xuất TRƯỚC khi tải lại trang: nếu cookie còn sót
+  // (mạng lỗi, shell giữ token), initAuth không được hồi sinh shop cũ
+  // qua /api/auth/me. Dấu này bị xoá khi đăng nhập/dùng thử thật.
+  sessionStorage.setItem('muonroi-logged-out', '1');
+  try {
+    // Gọi thẳng kèm cookie + Bearer hiện tại để máy chủ xoá phiên khách/
+    // thu hồi token và trả Set-Cookie hết hạn đúng thuộc tính.
+    const token = sessionStorage.getItem('muonroi-auth-token');
+    await fetch('/api/auth/logout', {method: 'POST', credentials: 'same-origin',
+      headers: token ? {Authorization: 'Bearer ' + token} : {}});
+  } catch { /* vẫn xoá phiên phía trình duyệt; dấu đăng xuất chặn hồi sinh */ }
   setAuthSession(null, null);
   currentUser = null;
   window.__muonroiActivation = undefined;
@@ -220,6 +232,7 @@ export async function initAuth() {
       const data = event.data;
       if (!data || data.type !== 'muonroi:session') return;
       const incoming = data.token || null;
+      if (incoming) sessionStorage.removeItem('muonroi-logged-out');
       if (incoming === sessionStorage.getItem('muonroi-auth-token')
         && (currentUser?.tenantId || null) === (data.user?.tenantId || null)) return;
       if (!incoming && !data.user) {
@@ -245,6 +258,18 @@ export async function initAuth() {
   // thấy token trong sessionStorage của nó: cookie HttpOnly dùng chung
   // với shell nên phiên shell vừa tạo vẫn nhận diện được ngay lần đầu.
   const hadToken = !!sessionStorage.getItem('muonroi-auth-token');
+  if (!hadToken && sessionStorage.getItem('muonroi-logged-out')) {
+    // Vừa đăng xuất trong tab này: không khôi phục phiên qua cookie còn
+    // sót. Gọi lại logout để máy chủ xoá nốt cookie/phiên khách nếu lần
+    // trước chưa tới được máy chủ, rồi hiện trạng thái chưa đăng nhập.
+    try {
+      await fetch('/api/auth/logout', {method: 'POST', credentials: 'same-origin'});
+    } catch { /* giữ dấu đăng xuất, lần tải sau thử lại */ }
+    setAuthSession(null, null);
+    currentUser = null;
+    renderAuthState();
+    return;
+  }
   try {
     const me = await client().auth.me();
     currentUser = me.user;

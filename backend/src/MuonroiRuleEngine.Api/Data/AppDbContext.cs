@@ -212,6 +212,11 @@ public sealed class AppUser
     /// <summary>Org unit (phòng ban/nhóm) inside the tenant; its permission
     /// grants (plus ancestors') are unioned into the effective permissions.</summary>
     public int? OrgUnitId { get; set; }
+    /// <summary>Session revocation counter (P4-A): every issued token
+    /// carries the value at issue time ("sv" claim); logout increments it
+    /// so retained Bearer tokens / leftover cookies die server-side
+    /// instead of living out their 12h JWT lifetime.</summary>
+    public int SessionVersion { get; set; }
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
 }
 

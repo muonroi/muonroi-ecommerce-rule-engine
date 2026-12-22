@@ -15,8 +15,12 @@
  *     {type:'muonroi:escape'}            phím Esc khi focus ở shell
  * - Island -> shell:
  *     {type:'muonroi-ready', embed:true} island sẵn sàng
- *     {type:'muonroi-nav-ack', tab}      đã chuyển mục theo lệnh shell
- *     {type:'muonroi:tab-changed', tab}  người dùng tự đổi tab trong island
+ *     {type:'muonroi-nav-ack', tab}      đã chuyển thật theo lệnh shell
+ *                                        (sau dirty-confirm, không gửi sớm)
+ *     {type:'muonroi:tab-changed', tab}  người dùng tự đổi tab trong island,
+ *                                        hoặc sửa route/sidebar shell khi
+ *                                        huỷ dirty-confirm của lệnh shell
+ *                                        (tab = tab island đang ở thật)
  *     {type:'muonroi:focus-changed', focus}
  *     {type:'muonroi:presence', tab, workflowId, workflowName}
  *     {type:'muonroi:auth-expired'}      /api/auth/me trả 401 thật
@@ -98,6 +102,45 @@ export function notifyPlanChanged(planNameVi, planKey) {
   }));
 }
 
+/* Lệnh nav từ shell chạy TUẦN TỰ qua hàng đợi: switchTab nay async (hỏi
+ * xác nhận khi rời Quy trình mà canvas còn nháp chưa lưu). Lệnh thứ hai
+ * tới lúc hộp xác nhận đang mở phải chờ lệnh đầu xong — chạy song song
+ * sẽ bỏ qua xác nhận rồi lệnh đầu resolve kéo island về tab cũ. */
+let shellNavQueue = Promise.resolve();
+let queuedShellNavs = 0; // số lệnh đang chờ sau lệnh đang chạy
+
+async function applyShellNav(switchTab, tab) {
+  dismissToast();
+  // Giữ applyingShellNav suốt thời gian chờ xác nhận, không reset ngay:
+  // onTabChanged chỉ chạy khi chuyển thật và không echo tab-changed.
+  applyingShellNav = true;
+  try { await switchTab(tab); } catch { /* coi như chưa chuyển */ }
+  finally { applyingShellNav = false; }
+  if (currentTab === tab) {
+    // Chỉ ack khi island đã ở đúng tab shell yêu cầu.
+    postToShell({type: 'muonroi-nav-ack', tab});
+  } else if (queuedShellNavs === 0) {
+    // Người dùng chọn "Ở lại lưu trước" (hoặc chuyển lỗi): island vẫn ở
+    // currentTab trong khi route/sidebar shell đã sang tab đích. Gửi
+    // tab-changed sửa để shell quay về tab thật; shell đặt currentTab
+    // trước khi navigate nên không echo muonroi-nav ngược lại.
+    postToShell({type: 'muonroi:tab-changed', tab: currentTab});
+  }
+  // Còn lệnh nav mới đang chờ: chưa sửa route vội (shell đang ở route
+  // của lệnh mới nhất) — lệnh đó sẽ ack/sửa khi nó kết thúc.
+  notifyPresence();
+}
+
+function enqueueShellNav(switchTab, tab) {
+  queuedShellNavs++;
+  const run = async () => {
+    queuedShellNavs--;
+    await applyShellNav(switchTab, tab);
+  };
+  // run ở cả hai nhánh: một lệnh lỗi không được làm kẹt hàng đợi.
+  shellNavQueue = shellNavQueue.then(run, run);
+}
+
 /**
  * Khởi tạo phía island. hooks: {setFocus(focus), escape()} từ main.js
  * (focus/Esc thật nằm ở main để dùng chung standalone + island).
@@ -125,11 +168,7 @@ export function initEmbed(switchTab, hooks = {}) {
     switch (data.type) {
       case 'muonroi-nav': {
         if (!TAB_KEYS.includes(data.tab)) return;
-        dismissToast();
-        applyingShellNav = true;
-        try { switchTab(data.tab); } finally { applyingShellNav = false; }
-        postToShell({type: 'muonroi-nav-ack', tab: data.tab});
-        notifyPresence();
+        enqueueShellNav(switchTab, data.tab);
         break;
       }
       case 'muonroi:set-theme':

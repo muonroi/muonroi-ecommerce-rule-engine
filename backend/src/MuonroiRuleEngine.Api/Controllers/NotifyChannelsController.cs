@@ -54,9 +54,11 @@ public sealed class NotifyChannelsController(
         }
         try
         {
+            UserAuthService.SessionUser? actor = auth.Resolve(HttpContext);
             NotifyChannelService.ChannelStatus status = await notify.SaveCredentialAsync(
                 tenant!, channel, input.Secret ?? "", input.TargetId ?? "", ct,
-                input.RefreshToken, input.AppId, input.AppSecret);
+                input.RefreshToken, input.AppId, input.AppSecret,
+                actor?.Email ?? "", actor?.Id ?? 0);
             return Ok(new
             {
                 status.Channel, status.Configured, status.SecretHint, status.TargetId,
@@ -78,7 +80,9 @@ public sealed class NotifyChannelsController(
         if (error is not null) return error;
         try
         {
-            bool removed = await notify.DeleteCredentialAsync(tenant!, channel, ct);
+            UserAuthService.SessionUser? actor = auth.Resolve(HttpContext);
+            bool removed = await notify.DeleteCredentialAsync(tenant!, channel, ct,
+                actor?.Email ?? "", actor?.Id ?? 0);
             return Ok(new
             {
                 removed,
@@ -100,8 +104,10 @@ public sealed class NotifyChannelsController(
         if (error is not null) return error;
         try
         {
+            UserAuthService.SessionUser? actor = auth.Resolve(HttpContext);
             NotifyChannelService.SendResult result = await notify.SendAsync(
-                tenant!, channel, input.Message ?? "", input.TargetId, ct);
+                tenant!, channel, input.Message ?? "", input.TargetId, ct,
+                actor?.Email ?? "", actor?.Id ?? 0);
             return Ok(new { result.Channel, result.Status, result.Message, result.Detail });
         }
         catch (FormatException ex) { return BadRequest(new { error = ex.Message }); }

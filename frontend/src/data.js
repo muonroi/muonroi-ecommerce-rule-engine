@@ -6,7 +6,7 @@ import { fieldHtml, optionLabel } from './workflow-utils.js';
 import { icon } from './icons.js';
 import { loadOutbox } from './runs-logs.js';
 import { refreshExchangeHint } from './data-exchange.js';
-import { $, confirmDialog, esc, toast } from './util.js';
+import { $, confirmDialog, esc, money, toast } from './util.js';
 
 /* ───────────────────────── Data tab ───────────────────────── */
 
@@ -24,6 +24,24 @@ export async function loadSchemas() {
   $('entityTabs').querySelectorAll('[data-entity]').forEach(b =>
     b.addEventListener('click', () => { S.currentEntity = b.dataset.entity; S.editingRecordId = null; loadSchemas(); loadData(); refreshExchangeHint(); }));
 }
+/* Hiển thị bảng dữ liệu bằng tiếng Việt + tiền có dấu chấm nghìn
+   (P4-B): không lộ mã thô new/true/pending-approval/fashion hay số
+   600000 trần. Giá trị lưu/gửi máy chủ giữ nguyên, chỉ đổi cách hiện. */
+const MONEY_FIELDS = new Set(['price', 'total', 'totalSpent', 'maxDiscount']);
+function displayCell(field, value) {
+  if (value === null || value === undefined || value === '') return '—';
+  if (field.type === 'bool' || typeof value === 'boolean')
+    return value ? 'Đang bật' : 'Đang tắt';
+  if (field.type === 'select') return optionLabel(value);
+  if (field.type === 'number' || typeof value === 'number') {
+    if (MONEY_FIELDS.has(field.name)) return money(value);
+    if (field.name === 'discountPercent')
+      return `${Number(value).toLocaleString('vi-VN')}%`;
+    return Number(value).toLocaleString('vi-VN');
+  }
+  return String(value);
+}
+
 export async function loadData() {
   const schema = S.schemas.find(s => s.entity === S.currentEntity);
   if (!schema) {
@@ -38,7 +56,7 @@ export async function loadData() {
     return;
   }
   $('dataTable').innerHTML = records.length ? `<div class="table-wrap"><table><tr>${schema.fields.map(f => `<th>${esc(f.label)}</th>`).join('')}<th></th></tr>
-    ${records.map(r => `<tr>${schema.fields.map(f => `<td>${esc(r.data[f.name] ?? '')}</td>`).join('')}
+    ${records.map(r => `<tr>${schema.fields.map(f => `<td>${esc(displayCell(f, r.data[f.name]))}</td>`).join('')}
       <td style="white-space:nowrap">
         <button class="btn secondary small" data-edit-record="${r.id}">Sửa</button>
         <button class="btn secondary small" data-del-record="${r.id}">Xoá</button></td></tr>`).join('')}</table></div>`
@@ -70,8 +88,8 @@ export function renderDataForm(data) {
       ? `<select data-field="${f.name}">${(f.options || []).map(o =>
           `<option value="${esc(o)}" ${String(data[f.name] ?? '') === o ? 'selected' : ''}>${esc(optionLabel(o))}</option>`).join('')}</select>`
       : f.type === 'bool'
-        ? `<select data-field="${f.name}"><option value="true" ${data[f.name] ? 'selected' : ''}>Bật</option>
-           <option value="false" ${!data[f.name] ? 'selected' : ''}>Tắt</option></select>`
+        ? `<select data-field="${f.name}"><option value="true" ${data[f.name] ? 'selected' : ''}>Đang bật</option>
+           <option value="false" ${!data[f.name] ? 'selected' : ''}>Đang tắt</option></select>`
         : `<input data-field="${f.name}" type="${f.type === 'number' ? 'number' : 'text'}"
              step="0.01" value="${esc(data[f.name] ?? '')}"/>`
   )).join('');

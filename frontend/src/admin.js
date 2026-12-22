@@ -229,8 +229,13 @@ const AUDIT_ACTION_LABELS = {
   'billing.checkout.simulated': 'Đổi gói (giả lập)', 'billing.cancel': 'Huỷ gia hạn (giả lập)',
   'billing.change_plan': 'Nâng/hạ gói', 'billing.cancel_renewal': 'Huỷ gia hạn (giả lập)',
   'apikey.create': 'Tạo khoá API', 'apikey.revoke': 'Thu hồi khoá API',
-  'credential.create': 'Tạo khoá kết nối', 'credential.delete': 'Xoá khoá kết nối',
+  'credential.create': 'Tạo khoá kết nối', 'credential.save': 'Lưu khoá kết nối',
+  'credential.delete': 'Xoá khoá kết nối',
   'credential.test': 'Kiểm tra khoá kết nối',
+  'notify.sent': 'Gửi thông báo thành công', 'notify.failed': 'Gửi thông báo thất bại',
+  'notify.outbox': 'Thông báo chưa gửi thật (hộp thư đi)',
+  'promotion.wizard.publish': 'Xuất bản khuyến mãi', 'promotion.wizard.save': 'Lưu khuyến mãi',
+  'demo.session.create': 'Tạo phiên dùng thử', 'auth.logout': 'Đăng xuất',
   'quota.blocked': 'Bị chặn hạn mức (quota)',
   'plan.gate_blocked': 'Bị chặn tính năng gói Pro',
   'workflow.publish': 'Xuất bản quy trình',
@@ -247,7 +252,7 @@ function auditHtml() {
     ${auditEntries.map(a => {
       const when = a.createdAt || a.time || a.timestamp || a.at;
       const actor = a.actorEmail || a.actorDisplayName || a.actor || a.userEmail || a.performedBy || '—';
-      const action = AUDIT_ACTION_LABELS[a.action] || a.action || '—';
+      const action = a.actionLabelVi || AUDIT_ACTION_LABELS[a.action] || a.action || '—';
       const target = a.targetLabel || [a.targetType, a.targetId].filter(Boolean).join(' ')
         || a.target || a.tenantId || '—';
       const details = typeof a.details === 'string' ? a.details

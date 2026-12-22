@@ -165,7 +165,7 @@ export async function loadDashboard() {
       ? `<div class="table-wrap"><table><tr><th>Lượt chạy</th><th>Quy trình</th><th>Trạng thái</th><th>Thời gian</th></tr>
          ${stats.recentRuns.map(r => `<tr><td>#${esc(r.id ?? '')}</td>
            <td>${esc(r.workflowName ?? r.workflowId ?? '')}</td>
-           <td>${esc(r.status ?? '')}</td>
+           <td>${esc({success: 'Thành công', failed: 'Thất bại', partial: 'Xong nhưng có lỗi', running: 'Đang chạy'}[r.status] || r.status || '')}</td>
            <td>${esc(r.startedAt ? fmtDateTime(r.startedAt) : '')}</td></tr>`).join('')}
          </table></div>`
       : '<p class="muted">Chưa có lượt chạy thật nào. Xuất bản một quy trình rồi bấm “Chạy thật ngay”, hoặc gửi dữ liệu thử — lượt chạy sẽ hiện tại đây và ở mục Lịch sử chạy.</p>';

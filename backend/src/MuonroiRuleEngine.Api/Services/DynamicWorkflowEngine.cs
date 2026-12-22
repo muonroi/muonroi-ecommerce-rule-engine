@@ -697,6 +697,8 @@ public sealed partial class DynamicWorkflowEngine(AppDbContext db, HttpNodeExecu
                 ? $" tới {recipient}" : "";
             if (!ctx.DryRun)
             {
+                await AuditNotifyAsync(ctx, "notify.outbox", channelLabel, null,
+                    $"chưa gửi thật {reason}; đã ghi vào hộp thư đi.", ct);
                 await AddOutboxAsync(ctx, "notification", recipient, $"[{channel}] Thông báo", body, ct);
                 record["notificationOutbox"] = true;
             }
@@ -713,6 +715,8 @@ public sealed partial class DynamicWorkflowEngine(AppDbContext db, HttpNodeExecu
                          "(trường email của dữ liệu đang trống).";
             if (!ctx.DryRun)
             {
+                await AuditNotifyAsync(ctx, "notify.failed", channelLabel, credential,
+                    msg, ct);
                 await AddOutboxAsync(ctx, "notification", recipient, "[email] Thông báo", body, ct);
                 record["notificationOutbox"] = true;
             }
@@ -732,6 +736,10 @@ public sealed partial class DynamicWorkflowEngine(AppDbContext db, HttpNodeExecu
                 ctx.TenantId, credential, values, body, ct);
         if (sent.Success)
         {
+            await AuditNotifyAsync(ctx, "notify.sent", channelLabel, credential,
+                channel == "email"
+                    ? $"đã gửi thật tới {recipient}."
+                    : "đã gửi thật vào kênh Slack.", ct);
             record["notificationSent"] = true;
             await AddOutboxAsync(ctx, "notification", recipient,
                 channel == "email" ? $"[email đã gửi thật] {subject}" : "[Slack đã gửi thật]",
@@ -740,6 +748,8 @@ public sealed partial class DynamicWorkflowEngine(AppDbContext db, HttpNodeExecu
                 ? $"Đã gửi email thật {via} tới {recipient}: {subject} — {body}"
                 : $"Đã gửi Slack thật {via}: {body}", true, null);
         }
+        await AuditNotifyAsync(ctx, "notify.failed", channelLabel, credential,
+            sent.Error ?? "gửi thông báo thất bại.", ct);
         await AddOutboxAsync(ctx, "notification", recipient, $"[{channel}] Thông báo (gửi lỗi)", body, ct);
         record["notificationOutbox"] = true;
         return (sent.Error ?? "Gửi thông báo thất bại.", false, sent.Error);
@@ -1155,6 +1165,34 @@ public sealed partial class DynamicWorkflowEngine(AppDbContext db, HttpNodeExecu
         {
             TenantId = ctx.TenantId, Kind = kind, Recipient = recipient,
             Subject = subject, Body = body
+        });
+        await db.SaveChangesAsync(ct);
+    }
+
+    /// <summary>Audit an external notification outcome from a workflow
+    /// step (P4-A) so the Nhật ký page shows email/Slack sends — success,
+    /// failure and outbox fallback — not only the Gửi thử button path
+    /// (NotifyChannelService audits Telegram/Zalo + test sends itself).
+    /// Name/last4 + outcome only; never secret values or message body.</summary>
+    private async Task AuditNotifyAsync(Context ctx, string action,
+        string channelLabel, TenantCredential? credential, string details,
+        CancellationToken ct)
+    {
+        if (ctx.DryRun) return;
+        db.AuditLogs.Add(new AuditLog
+        {
+            ActorUserId = 0,
+            ActorEmail = string.Empty,
+            Action = action,
+            TargetType = "Credential",
+            TargetId = credential?.Id.ToString() ?? channelLabel,
+            TenantId = ctx.TenantId,
+            Details = AuditService.SanitizeDetails(
+                $"{channelLabel}" +
+                (credential is null
+                    ? ""
+                    : $" qua khoá “{credential.Name}” (••••{credential.Last4})") +
+                $" (bước thông báo trong quy trình): {details}")
         });
         await db.SaveChangesAsync(ct);
     }
