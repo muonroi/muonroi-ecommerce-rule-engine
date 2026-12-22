@@ -98,12 +98,21 @@ public static class PricingExplanationBuilder
         decimal loyaltyRate, decimal seasonalRate, decimal firstOrderRate,
         int loyaltyYears, bool isCampaignPeriod, bool isFirstOrder)
     {
-        string tierLabel = tier.ToUpperInvariant();
+        // Friendly Vietnamese tier label (Thường/Bạc/Vàng/VIP) — the raw
+        // code (STANDARD/SILVER/...) must not leak into explanations.
+        string tierLabel = tier.Trim().ToLowerInvariant() switch
+        {
+            "vip" => "VIP",
+            "gold" => "Vàng",
+            "silver" => "Bạc",
+            "standard" or "" => "Thường",
+            var other => other.ToUpperInvariant()
+        };
         return
         [
             new("tier-discount", $"Giảm theo hạng {tierLabel}", tierRate,
                 $"Khách hạng {tierLabel} được giảm theo hạng.",
-                $"Không giảm theo hạng: khách hạng {tierLabel} chưa có mức giảm theo hạng (Silver 5%, Gold 10%, VIP 15%)."),
+                $"Không giảm theo hạng: khách hạng {tierLabel} chưa có mức giảm theo hạng (Bạc 5%, Vàng 10%, VIP 15%)."),
             new("decision-table-discount", "Giảm thêm theo bảng quyết định của shop", extraRate,
                 "Bảng quyết định giảm giá của shop khớp dòng ưu đãi cho hạng/giá trị đơn này.",
                 "Bảng quyết định giảm giá của shop không có dòng ưu đãi nào khớp hạng/giá trị đơn này nên không giảm thêm."),

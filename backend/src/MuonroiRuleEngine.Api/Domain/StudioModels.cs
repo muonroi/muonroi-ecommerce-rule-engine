@@ -60,6 +60,9 @@ public sealed class SimulateWorkflowResponse
     public PricingResponse? Result { get; set; }
     public decimal DeltaVsBaseline { get; set; }
     public List<string> Explanations { get; set; } = [];
+    /// <summary>Same tree as Result.DecisionTrace, hoisted for convenience:
+    /// core pricing group + configured workflow nodes, áp/không áp + lý do.</summary>
+    public Services.DecisionTraceView? DecisionTrace { get; set; }
     public string PdfDocumentType { get; set; } = "invoice";
 }
 

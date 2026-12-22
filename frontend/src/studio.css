@@ -443,3 +443,34 @@ html.app-dark .promo-warning{background:#2a2410;border-color:#6b5a1e;color:#f0d9
 html.app-dark .promo-error{background:#331616;border-color:#7a2e2e;color:#f3b8b8}
 html.app-dark .promo-success{background:#123324;border-color:#1f5c3d;color:#b7e4c7}
 html.app-dark .promo-sample{border-color:var(--border)}
+
+/* DecisionTrace explanation tree (core-demo-a): áp/không áp + lý do + trước/sau */
+.decision-trace{margin-top:16px}
+.dt-tree{list-style:none;padding:0;margin:8px 0}
+.dt-node{border-left:4px solid var(--border);padding:7px 10px;margin-bottom:6px;background:#fbfdfd;border-radius:0 9px 9px 0;line-height:1.45;overflow-wrap:anywhere}
+.dt-node.applied{border-left-color:var(--ok)}
+.dt-node.not-applied{border-left-color:#c3d2d2;color:var(--muted)}
+.dt-node.skipped{border-left-color:#c3d2d2;color:var(--muted);border-left-style:dashed}
+.dt-node.failed{border-left-color:var(--bad)}
+.dt-head{display:flex;align-items:center;gap:7px;flex-wrap:wrap}
+.dt-icon{display:inline-flex}
+.dt-icon.applied{color:var(--ok)}.dt-icon.failed{color:var(--bad)}
+.dt-icon.not-applied,.dt-icon.skipped{color:var(--muted)}
+.dt-badge{font-size:11px;font-weight:800;border-radius:999px;padding:2px 8px;background:var(--soft);color:var(--brand-dark)}
+.dt-badge.not-applied,.dt-badge.skipped{background:#eef2f2;color:var(--muted)}
+.dt-badge.failed{background:#fde8e8;color:var(--bad)}
+.dt-kind{font-size:12px}
+.dt-reason{margin:4px 0 0}
+.dt-changes{list-style:none;padding:0;margin:5px 0 0;font-size:13px}
+.dt-changes li{margin:2px 0}
+.dt-change-label{font-weight:700}
+.dt-before{color:var(--muted);text-decoration:line-through;text-decoration-thickness:1px}
+.dt-arrow{color:var(--muted)}
+.dt-children{margin-top:6px}
+.dt-children>summary{cursor:pointer;font-weight:700;font-size:13px;color:var(--brand-dark);padding:3px 0}
+.dt-children .dt-tree{margin-left:10px}
+.dt-source{font-size:12px}
+html.app-dark .dt-node{background:#122524}
+html.app-dark .dt-badge{background:#1d3a38;color:var(--text)}
+html.app-dark .dt-badge.not-applied,html.app-dark .dt-badge.skipped{background:#223636}
+html.app-dark .dt-badge.failed{background:#3d1714;color:#fca5a5}

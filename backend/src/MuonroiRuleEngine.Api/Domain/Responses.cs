@@ -42,6 +42,10 @@ public sealed class PricingResponse
     public string DecisionExplanation { get; set; } = string.Empty;
     public IReadOnlyDictionary<string, object?> Facts { get; set; } = new Dictionary<string, object?>();
     public IReadOnlyList<RuleTraceEntry> Trace { get; set; } = [];
+    /// <summary>Core DecisionTrace explanation tree (áp/không áp, lý do tiếng
+    /// Việt, giá trị trước/sau) mapped for Studio; see DecisionTraceView.
+    /// Null only on responses persisted before this field existed.</summary>
+    public Services.DecisionTraceView? DecisionTrace { get; set; }
     public double DurationMs { get; set; }
     public DateTimeOffset EvaluatedAt { get; set; }
 }

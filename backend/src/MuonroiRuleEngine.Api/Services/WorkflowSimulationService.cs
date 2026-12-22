@@ -207,6 +207,11 @@ public sealed class WorkflowSimulationService(
         string pdfType = "invoice";
         var explanations = new List<string>(baseline.Reasons);
         var effects = new List<NodeEffect>();
+        // Parallel to effects: applied | notApplied | skipped | failed for
+        // the explanation tree, plus an optional nested core trace per node
+        // (decision-table nodes carry their table tree as a child).
+        var nodeOutcomes = new List<string>();
+        var nodeChildren = new List<TraceNodeView?>();
         int step = 0;
 
         decimal Merchandise()
@@ -223,8 +228,11 @@ public sealed class WorkflowSimulationService(
             string text;
             decimal? delta = null;
             bool ok = true;
+            string outcome = "applied";
+            TraceNodeView? traceChild = null;
             if (!active)
             {
+                outcome = "skipped";
                 text = $"Bước '{node.Label}' chưa nối vào quy trình — không áp dụng, không ảnh hưởng tổng tiền.";
                 ok = false;
                 if (node.Type == "customDiscount")
@@ -239,9 +247,11 @@ public sealed class WorkflowSimulationService(
                     break;
                 case "stock":
                     ok = baseline.Decision != "reject" || !baseline.Reasons.Any(r => r.Contains("Hết hàng"));
+                    if (!ok) outcome = "failed";
                     text = ok ? "Đủ tồn kho cho mọi sản phẩm." : "Có sản phẩm hết hàng — đơn sẽ bị từ chối.";
                     break;
                 case "tier":
+                    if (tierRate == 0) outcome = "notApplied";
                     text = tierRate > 0
                         ? $"Hạng {PricingLabels.Tier(request.Customer.Tier)}: giảm {VndMoney.Percent(tierRate)}."
                         : $"Hạng {PricingLabels.Tier(request.Customer.Tier)}: chưa có giảm giá theo hạng.";
@@ -256,6 +266,7 @@ public sealed class WorkflowSimulationService(
                             : node.Id.Contains("season", StringComparison.OrdinalIgnoreCase)
                                 ? ("Giảm mùa vụ/campaign", seasonalRate, "đơn không nằm trong đợt campaign/mùa vụ")
                                 : ("Giảm đơn đầu tiên", firstOrderRate, "khách đã từng đặt hàng trước đây");
+                    if (rate == 0) outcome = "notApplied";
                     text = rate > 0
                         ? $"{label}: giảm {VndMoney.Percent(rate)} × {VndMoney.Format(subtotal, shop.Currency)} = " +
                           $"{VndMoney.Format(VndMoney.Round(subtotal * rate), shop.Currency)}."
@@ -266,10 +277,13 @@ public sealed class WorkflowSimulationService(
                 case "decisionTable":
                 {
                     string tableId = GetString(node, "tableId") ?? "discount-pricing";
-                    (string effect, decimal? amount) = await ApplyDecisionTableAsync(
-                        tableId, request, subtotal,
-                        v => extraRate = v, v => shipping = v, v => taxRate = v, ct);
-                    text = effect; delta = amount;
+                    (string effect, decimal? amount, TraceNodeView? tableTrace) =
+                        await ApplyDecisionTableAsync(
+                            tableId, request, subtotal,
+                            v => extraRate = v, v => shipping = v, v => taxRate = v, ct);
+                    text = effect; delta = amount; traceChild = tableTrace;
+                    if (tableTrace is null) outcome = "failed";
+                    else if (!tableTrace.Applied) outcome = "notApplied";
                     if (tableId == "shipping-pricing") shippingNote = effect;
                     if (tableId == "tax-pricing")
                         taxSourceNote = $"theo bảng thuế của shop (bước '{node.Label}')";
@@ -282,6 +296,7 @@ public sealed class WorkflowSimulationService(
                         if (baseline.Facts.TryGetValue("freeShippingCoupon", out object? fs) && fs is true)
                             shipping = Fact("shippingFee");
                         couponStatus = "disabled";
+                        outcome = "notApplied";
                         couponNote = enteredCoupon is null
                             ? "Không áp coupon: ô mã giảm giá để trống và bước Coupon đang tắt trong quy trình."
                             : $"Coupon {enteredCoupon} không được áp: bước Coupon đang tắt trong quy trình.";
@@ -290,6 +305,7 @@ public sealed class WorkflowSimulationService(
                     else if (enteredCoupon is null)
                     {
                         couponStatus = "none";
+                        outcome = "notApplied";
                         couponNote = "Không áp coupon: ô mã giảm giá để trống. Coupon chỉ áp khi bạn nhập mã" +
                             (acceptedCoupon is not null
                                 ? $" (quy trình này chấp nhận mã {acceptedCoupon} — nhập mã đó vào ô Coupon nếu muốn dùng)."
@@ -299,6 +315,7 @@ public sealed class WorkflowSimulationService(
                     }
                     else if (couponGateNote is not null)
                     {
+                        outcome = "notApplied";
                         text = couponGateNote;
                         delta = 0m;
                     }
@@ -306,6 +323,7 @@ public sealed class WorkflowSimulationService(
                     {
                         couponNote = baseline.Facts.TryGetValue("couponNote", out object? cn)
                             ? cn?.ToString() : couponNote;
+                        if (couponAmount == 0 && couponStatus != "applied") outcome = "notApplied";
                         text = couponNote ?? (couponAmount > 0
                             ? $"Coupon {enteredCoupon} (bạn đã nhập): giảm {VndMoney.Format(couponAmount, shop.Currency)}."
                             : $"Coupon {enteredCoupon}: không áp dụng được.");
@@ -323,6 +341,7 @@ public sealed class WorkflowSimulationService(
                     bool eligible = subtotal >= minSubtotal && tierOk;
                     if (!eligible || value <= 0)
                     {
+                        outcome = "notApplied";
                         text = value <= 0
                             ? $"Bước '{node.Label}' chưa đặt mức giảm — bấm vào bước để cấu hình, nên chưa giảm đồng nào."
                             : subtotal < minSubtotal
@@ -429,6 +448,8 @@ public sealed class WorkflowSimulationService(
                     break;
             }
             effects.Add(new NodeEffect(node.Id, node.Type, node.Label, step, text, delta, ok));
+            nodeOutcomes.Add(outcome);
+            nodeChildren.Add(traceChild);
         }
 
         // Recompute totals with FINAL_PRICING formulas.
@@ -526,17 +547,23 @@ public sealed class WorkflowSimulationService(
             DecisionExplanation = explanation.DecisionExplanation,
             Facts = baseline.Facts,
             Trace = baseline.Trace,
+            DecisionTrace = baseline.DecisionTrace is not null
+                ? DecisionTraceViewBuilder.WithWorkflowNodes(
+                    baseline.DecisionTrace, effects, nodeOutcomes, shop.Currency,
+                    explanation.DecisionExplanation, nodeChildren)
+                : null,
             DurationMs = baseline.DurationMs,
             EvaluatedAt = baseline.EvaluatedAt
         };
         response.DeltaVsBaseline = VndMoney.Round(grandTotal - baseline.GrandTotal);
+        response.DecisionTrace = response.Result.DecisionTrace;
         response.NodeEffects = effects;
         response.Explanations = explanations;
         response.PdfDocumentType = pdfType;
         return response;
     }
 
-    private async Task<(string Effect, decimal? Amount)> ApplyDecisionTableAsync(
+    private async Task<(string Effect, decimal? Amount, TraceNodeView? TableTrace)> ApplyDecisionTableAsync(
         string tableId, PricingRequest request, decimal subtotal,
         Action<decimal> setExtraRate, Action<decimal> setShipping, Action<decimal> setTaxRate,
         CancellationToken ct)
@@ -546,7 +573,7 @@ public sealed class WorkflowSimulationService(
                 .FirstOrDefaultAsync(t => t.TenantId == request.TenantId && t.TableId == tableId, ct)
             ?? await db.DecisionTables.AsNoTracking()
                 .FirstOrDefaultAsync(t => t.TenantId == "default" && t.TableId == tableId, ct);
-        if (record is null) return ($"Không tìm thấy bảng quyết định '{tableId}'.", null);
+        if (record is null) return ($"Không tìm thấy bảng quyết định '{tableId}'.", null, null);
 
         DecisionTable table = JsonSerializer.Deserialize<DecisionTable>(record.TableJson, SeedData.JsonOptions)
             ?? throw new InvalidOperationException($"Decision table '{tableId}' is corrupted.");
@@ -557,9 +584,15 @@ public sealed class WorkflowSimulationService(
             ["region"] = request.Region,
             ["country"] = request.Country
         };
-        DecisionTableExecutionResult result = await tableExecutor.ExecuteAsync(table, inputs, ct);
+        // Traced: the table tree (rows áp/không áp + điều kiện) nests under
+        // this workflow node in the explanation tree.
+        DecisionTableExecutionResult result =
+            await tableExecutor.ExecuteWithTraceAsync(table, inputs, ct);
+        TraceNodeView? tableTrace = result.Trace is not null
+            ? DecisionTraceViewBuilder.FromCore(result.Trace, "VND").Root
+            : null;
         if (!result.Matched || result.Outputs.Count == 0)
-            return ("Bảng quyết định không khớp dòng nào.", null);
+            return ("Bảng quyết định không khớp dòng nào cho đơn này.", null, tableTrace);
         var outputs = result.Outputs[0].Outputs;
         decimal Val(string key) => outputs.TryGetValue(key, out object? v) && v is not null
             ? Convert.ToDecimal(v, CultureInfo.InvariantCulture) : 0m;
@@ -569,21 +602,21 @@ public sealed class WorkflowSimulationService(
             decimal rate = Val("extraDiscountRate");
             setExtraRate(rate);
             return ($"Bảng quyết định: giảm thêm {VndMoney.Percent(rate)} theo hạng khách và giá trị đơn.",
-                -VndMoney.Round(subtotal * rate));
+                -VndMoney.Round(subtotal * rate), tableTrace);
         }
         if (outputs.ContainsKey("shippingFee"))
         {
             decimal fee = Val("shippingFee");
             setShipping(fee);
-            return ($"Bảng quyết định: phí vận chuyển {VndMoney.Format(fee)}.", fee);
+            return ($"Bảng quyết định: phí vận chuyển {VndMoney.Format(fee)}.", fee, tableTrace);
         }
         if (outputs.ContainsKey("taxRate"))
         {
             decimal rate = Val("taxRate");
             setTaxRate(rate);
-            return ($"Bảng quyết định: thuế suất {VndMoney.Percent(rate)}.", null);
+            return ($"Bảng quyết định: thuế suất {VndMoney.Percent(rate)}.", null, tableTrace);
         }
-        return ("Bảng quyết định đã chạy.", null);
+        return ("Bảng quyết định đã chạy.", null, tableTrace);
     }
 
     private static HashSet<string> ReachableNodeIds(WorkflowGraph graph, List<WorkflowNode> ordered)

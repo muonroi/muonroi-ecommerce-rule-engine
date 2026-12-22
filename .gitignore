@@ -17,3 +17,8 @@ licenses/
 # Frontend: dependencies + generated wwwroot (built by frontend/scripts/build.mjs)
 node_modules/
 backend/src/MuonroiRuleEngine.Api/wwwroot/
+
+# Local NuGet feed (Muonroi 3.1.0-dev placeholder): built by
+# scripts/build-local-feed.sh from the pinned core commit, never committed.
+local-feed/*.nupkg
+local-feed/feed-manifest.txt

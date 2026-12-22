@@ -37,7 +37,10 @@ public sealed class CartValidationRule : IRule<OrderContext>
             Reasons.Add(facts, "Giỏ hàng không hợp lệ (rỗng hoặc số lượng/giá sai).");
             return Task.FromResult(RuleResult.Failure("Cart is empty or contains invalid quantity/price."));
         }
-        return Task.FromResult(RuleResult.Passed());
+        // Applied/NotApplied + Vietnamese reason feed the core DecisionTrace
+        // explanation tree Studio renders (see Services/DecisionTraceView.cs).
+        return Task.FromResult(RuleResult.Applied(
+            $"Giỏ hàng hợp lệ: {ctx.Items.Sum(i => i.Quantity)} sản phẩm, tạm tính {VndMoney.Format(subtotal)}."));
     }
 }
 
@@ -58,7 +61,7 @@ public sealed class StockEligibilityRule : IRule<OrderContext>
             Reasons.Add(facts, $"Hết hàng: {string.Join(", ", outOfStock)}.");
             return Task.FromResult(RuleResult.Failure($"Out of stock: {string.Join(", ", outOfStock)}"));
         }
-        return Task.FromResult(RuleResult.Passed());
+        return Task.FromResult(RuleResult.Applied("Đủ tồn kho cho mọi sản phẩm trong giỏ."));
     }
 }
 
@@ -76,7 +79,11 @@ public sealed class CustomerTierRule : IRule<OrderContext>
         facts.Set("tier", tier);
         facts.Set("tierDiscountRate", rate);
         if (rate > 0) Reasons.Add(facts, $"Hạng {PricingLabels.Tier(tier)}: giảm {VndMoney.Percent(rate)}.");
-        return Task.FromResult(RuleResult.Passed());
+        return Task.FromResult(rate > 0
+            ? RuleResult.Applied($"Khách hạng {PricingLabels.Tier(tier)} được giảm {VndMoney.Percent(rate)} theo hạng.")
+            : RuleResult.NotApplied(
+                $"Không giảm theo hạng: khách hạng {PricingLabels.Tier(tier)} chưa có mức giảm theo hạng " +
+                "(Bạc 5%, Vàng 10%, VIP 15%)."));
     }
 }
 
@@ -127,7 +134,14 @@ public sealed class DecisionTablePricingRule(AppDbContext db, IDecisionTableExec
         facts.Set("decisionTableRows", new List<string> { dRow ?? "-", sRow ?? "-", tRow ?? "-" });
         if (extra > 0) Reasons.Add(facts, $"Bảng quyết định giảm thêm {VndMoney.Percent(extra)} theo hạng khách và giá trị đơn.");
         if (shipping == 0) Reasons.Add(facts, "Miễn phí vận chuyển theo bảng giá vận chuyển.");
-        return RuleResult.Passed();
+        return RuleResult.Applied(
+            (extra > 0
+                ? $"Bảng giảm giá khớp dòng ưu đãi: giảm thêm {VndMoney.Percent(extra)}. "
+                : "Bảng giảm giá không có dòng ưu đãi nào khớp hạng/giá trị đơn này nên không giảm thêm. ") +
+            (shipping == 0
+                ? "Bảng vận chuyển cho miễn phí vận chuyển. "
+                : $"Bảng vận chuyển tính phí {VndMoney.Format(shipping)}. ") +
+            $"Bảng thuế cho thuế suất {VndMoney.Percent(taxRate)}.");
     }
 
     private async Task<(decimal Value, string? RowId)> RunTableAsync(
@@ -141,7 +155,12 @@ public sealed class DecisionTablePricingRule(AppDbContext db, IDecisionTableExec
 
         DecisionTable table = JsonSerializer.Deserialize<DecisionTable>(record.TableJson, SeedData.JsonOptions)
             ?? throw new InvalidOperationException($"Decision table '{tableId}' is corrupted.");
-        DecisionTableExecutionResult result = await executor.ExecuteAsync(table, inputs, ct);
+        // Traced execution: the table's own explanation tree (per-row
+        // applied/not-applied + condition children) nests under this rule's
+        // node via the ambient DecisionTraceScope the orchestrator pushes.
+        DecisionTableExecutionResult result = await executor.ExecuteWithTraceAsync(table, inputs, ct);
+        if (result.Trace is not null)
+            DecisionTraceScope.Current?.AddChild(result.Trace.Root);
         if (!result.Matched || result.Outputs.Count == 0) return (0m, null);
         object? raw = result.Outputs[0].Outputs.TryGetValue(outputKey, out object? v) ? v : null;
         return (Convert.ToDecimal(raw ?? 0m, System.Globalization.CultureInfo.InvariantCulture), result.MatchedRowIds.FirstOrDefault());
@@ -170,7 +189,7 @@ public sealed class CouponPromotionRule(AppDbContext db) : IRule<OrderContext>
             facts.Set("couponNote",
                 "Không áp coupon: ô mã giảm giá để trống. Coupon chỉ áp khi bạn nhập mã " +
                 "(ví dụ WELCOME10) — hệ thống không tự áp mã nào.");
-            return RuleResult.Passed();
+            return RuleResult.NotApplied(facts.Get<string>("couponNote"));
         }
 
         decimal subtotal = facts.Get<decimal>("subtotal");
@@ -195,7 +214,9 @@ public sealed class CouponPromotionRule(AppDbContext db) : IRule<OrderContext>
             facts.Set("couponStatus", "rejected");
             facts.Set("couponNote", $"Coupon {code} không được áp: {reject}. Đơn vẫn tính bình thường, không giảm theo mã này.");
             Reasons.Add(facts, $"Mã giảm giá {code} không áp dụng được: {reject}.");
-            return RuleResult.Passed(); // soft rejection: order continues without coupon
+            // Soft rejection: order continues without coupon; the trace
+            // still shows the coupon as evaluated-but-not-applied.
+            return RuleResult.NotApplied(facts.Get<string>("couponNote"));
         }
 
         facts.Set("couponStatus", "applied");
@@ -231,7 +252,7 @@ public sealed class CouponPromotionRule(AppDbContext db) : IRule<OrderContext>
                     : $"Mã giảm giá {code}: giảm {VndMoney.Percent(promo.Value)}.");
                 break;
         }
-        return RuleResult.Passed();
+        return RuleResult.Applied(facts.Get<string>("couponNote"));
     }
 }
 
@@ -260,7 +281,11 @@ public sealed class AutoPromotionRule(AppDbContext db) : IRule<OrderContext>
         facts.Set("autoPromotionLines", result.Lines);
         foreach (Services.AutoPromotionService.Evaluation applied in result.Applied)
             Reasons.Add(facts, applied.Note);
-        return RuleResult.Passed();
+        return result.TotalAmount > 0
+            ? RuleResult.Applied(string.Join(" ", result.Applied.Select(a => a.Note)))
+            : RuleResult.NotApplied(result.Lines.Count == 0
+                ? "Shop chưa có khuyến mãi tự động (không cần mã) nào đang bật nên không giảm thêm khoản này."
+                : string.Join(" ", result.Lines.Select(l => l.Note)));
     }
 }
 
@@ -299,7 +324,11 @@ public sealed class RiskAssessmentRule(AppDbContext db) : IRule<OrderContext>
         facts.Set("recentExecutionsLastHour", recentExecutions);
         facts.Set("requiresReview", requiresReview);
         if (requiresReview) Reasons.Add(facts, $"Điểm rủi ro {score} ({string.Join(", ", flags.Select(PricingLabels.RiskFlag))}) — cần duyệt tay.");
-        return RuleResult.Passed();
+        return RuleResult.Applied(requiresReview
+            ? $"Điểm rủi ro {score} đạt/vượt ngưỡng duyệt tay {ctx.Settings.ReviewRiskScoreThreshold}" +
+              (flags.Count > 0 ? $" ({string.Join(", ", flags.Select(PricingLabels.RiskFlag))})" : "") +
+              " — cần nhân viên kiểm tra trước khi chốt đơn."
+            : $"Điểm rủi ro {score} dưới ngưỡng duyệt tay {ctx.Settings.ReviewRiskScoreThreshold} — không có dấu hiệu bất thường.");
     }
 }
 
@@ -355,7 +384,12 @@ public sealed class FinalPricingRule : IRule<OrderContext>
         facts.Set("taxAmount", tax);
         facts.Set("grandTotal", total);
         facts.Set("decision", decision);
-        return Task.FromResult(RuleResult.Passed());
+        return Task.FromResult(RuleResult.Applied(decision switch
+        {
+            "reject" => $"Đơn bị từ chối nên không chốt thanh toán (tổng tạm tính {VndMoney.Format(total)}).",
+            "review" => $"Tổng cộng {VndMoney.Format(total)}; đơn cần duyệt tay trước khi xác nhận.",
+            _ => $"Tổng cộng {VndMoney.Format(total)}; đơn được duyệt tự động."
+        }));
     }
 }
 
@@ -375,8 +409,30 @@ public abstract class GeneratedRuleAdapter(IRule<OrderContext> inner) : IRule<Or
     public RuleType Type => inner.Type;
     public string Name => inner.Name;
     public IEnumerable<Type> Dependencies => [];
-    public Task<RuleResult> EvaluateAsync(OrderContext ctx, FactBag facts, CancellationToken ct) =>
-        inner.EvaluateAsync(ctx, facts, ct);
+
+    public async Task<RuleResult> EvaluateAsync(OrderContext ctx, FactBag facts, CancellationToken ct)
+    {
+        RuleResult result = await inner.EvaluateAsync(ctx, facts, ct);
+        if (!result.IsSuccess) return result;
+        // The generated rule only returns a rate; 0% means the condition did
+        // not match. Say so explicitly or the DecisionTrace would show a
+        // 0% discount as "Đã áp dụng".
+        decimal rate = facts.Get<decimal>($"{Code}:result");
+        (string applied, string notApplied) = Code switch
+        {
+            "LOYALTY_DISCOUNT" => (
+                $"Khách gắn bó {ctx.Customer.LoyaltyYears} năm nên được giảm thân thiết {VndMoney.Percent(rate)}.",
+                $"Không giảm thân thiết: khách gắn bó {ctx.Customer.LoyaltyYears} năm (từ 2 năm giảm 2%, từ 5 năm giảm 5%)."),
+            "SEASONAL_DISCOUNT" => (
+                $"Đơn nằm trong đợt campaign/mùa vụ của shop nên được giảm {VndMoney.Percent(rate)}.",
+                "Không giảm mùa vụ: đơn không nằm trong đợt campaign/mùa vụ nào của shop."),
+            "FIRST_ORDER_DISCOUNT" => (
+                $"Đây là đơn đầu tiên của khách nên được giảm {VndMoney.Percent(rate)}.",
+                "Không giảm đơn đầu: khách đã từng đặt hàng trước đây."),
+            _ => ($"Giảm {VndMoney.Percent(rate)}.", "Điều kiện giảm không khớp đơn này.")
+        };
+        return rate > 0 ? RuleResult.Applied(applied) : RuleResult.NotApplied(notApplied);
+    }
 }
 
 public sealed class LoyaltyDiscountRule() : GeneratedRuleAdapter(new LOYALTY_DISCOUNTRule());

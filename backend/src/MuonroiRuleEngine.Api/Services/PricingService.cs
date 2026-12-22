@@ -31,7 +31,11 @@ public sealed class PricingService(
 
         var sw = Stopwatch.StartNew();
         // BestEffort: collect every rule outcome/reason instead of throwing on first failure.
-        OrchestratorResult result = await orchestrator.ExecuteWithResultAsync(
+        // Traced path (core DecisionTrace): same run, plus the explanation
+        // tree — every rule applied/not-applied/skipped/failed with reason
+        // and before/after fact changes, decision tables nested under their
+        // rule. Plain ExecuteWithResultAsync collects no trace.
+        OrchestratorResult result = await orchestrator.ExecuteWithTraceAsync(
             context, ExecutionMode.BestEffort, cancellationToken: ct);
         sw.Stop();
 
@@ -73,6 +77,16 @@ public sealed class PricingService(
             BuildExplanationInput(request, settings, f, response));
         response.Breakdown = explanation.Lines;
         response.DecisionExplanation = explanation.DecisionExplanation;
+        // Explanation tree for Studio: core DecisionTrace when the package
+        // provides it (3.1.0-dev local feed), legacy adapter otherwise —
+        // same contract either way, source label states which one ran.
+        response.DecisionTrace = result.Trace is not null
+            ? DecisionTraceViewBuilder.FromCore(
+                result.Trace, response.Currency, explanation.Lines,
+                explanation.DecisionExplanation)
+            : DecisionTraceViewBuilder.FromLegacy(
+                response.Trace, response.Currency, explanation.Lines,
+                explanation.DecisionExplanation);
         response.TotalDiscountAmount = response.DiscountAmount + response.CouponDiscountAmount;
         response.CouponCode = f.TryGet<string>("couponCode", out string? entered) ? entered : null;
         response.CouponStatus = f.Get<string>("couponStatus") ?? "none";

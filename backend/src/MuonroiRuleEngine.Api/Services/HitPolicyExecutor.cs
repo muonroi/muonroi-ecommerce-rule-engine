@@ -190,4 +190,39 @@ public sealed class HitPolicyDecisionTableExecutor : IDecisionTableExecutor
                 : []
         };
     }
+
+    /// <summary>
+    /// Traced path for the DecisionTrace explanation tree. Without this
+    /// override the interface default synthesizes a minimal tree (matched
+    /// rows only, no conditions, English reasons). Non-workaround policies
+    /// delegate to the raw executor's full tree; workaround policies keep
+    /// the demo aggregation for the outputs and take the tree from the same
+    /// Collect clone the workaround matches with (every matched row
+    /// contributes to a Collect*/OutputOrder result, so row outcomes stay
+    /// truthful). When the workaround is retired (core implements the full
+    /// hit policies), this collapses to a plain pass-through.
+    /// </summary>
+    public async Task<DecisionTableExecutionResult> ExecuteWithTraceAsync(
+        DecisionTable table,
+        IReadOnlyDictionary<string, object?> inputFacts,
+        CancellationToken cancellationToken = default)
+    {
+        if (!HitPolicyExecutor.NeedsWorkaround(table.HitPolicy))
+            return await _raw.ExecuteWithTraceAsync(table, inputFacts, cancellationToken);
+
+        DecisionTableExecutionResult aggregated =
+            await ExecuteAsync(table, inputFacts, cancellationToken);
+        DecisionTableExecutionResult traced = await _raw.ExecuteWithTraceAsync(
+            HitPolicyExecutor.CloneWithPolicy(table, HitPolicy.Collect),
+            inputFacts, cancellationToken);
+        return new DecisionTableExecutionResult
+        {
+            Matched = aggregated.Matched,
+            HitPolicy = aggregated.HitPolicy,
+            MatchedRowIds = aggregated.MatchedRowIds,
+            EvaluationTime = aggregated.EvaluationTime,
+            Outputs = aggregated.Outputs,
+            Trace = traced.Trace
+        };
+    }
 }

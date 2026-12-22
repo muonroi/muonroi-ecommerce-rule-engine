@@ -5,6 +5,7 @@ import { api, apiHeaders, client, currentTenantId } from './api.js';
 import { ensureNodesVisible, highlightNode, renderWizard, syncNodeStates } from './workflow-editor.js';
 import { cart, entityFields, fieldHtml, optionLabel, selectInput, validateClient } from './workflow-utils.js';
 import { icon } from './icons.js';
+import { decisionTraceHtml } from './decision-trace.js';
 import { switchTab } from './main.js';
 import { loadOutbox, loadRuns } from './runs-logs.js';
 import { $, confirmDialog, debounce, esc, money, toast } from './util.js';
@@ -124,7 +125,8 @@ export function pricingResultHtml(r, b) {
       ${bar(`Thuế (${Math.round((r.taxRate || 0) * 10000) / 100}%)`, r.taxAmount)}
       ${bar('Tổng cộng', r.grandTotal, 'total')}
     </div>
-    ${breakdownHtml}`;
+    ${breakdownHtml}
+    ${decisionTraceHtml(r.decisionTrace || S.simResult?.decisionTrace)}`;
 }
 
 export async function runPricingSim(animate) {
