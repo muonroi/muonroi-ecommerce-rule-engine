@@ -213,6 +213,20 @@ public sealed class WorkflowSimulationService(
         var nodeOutcomes = new List<string>();
         var nodeChildren = new List<TraceNodeView?>();
         int step = 0;
+        // P6-A: AmountDelta is each node's signed contribution to the grand
+        // total, and the contributions must sum exactly to it (blind round
+        // 8: cart +600.000đ and final +432.000đ double-counted, tax/shipping
+        // had no impact line). Each money component is claimed by the first
+        // node that represents it; duplicates contribute 0, the final node
+        // only carries any unrepresented remainder (auto promotions, cap,
+        // floor) labelled as such — never the grand total again.
+        var claimedComponents = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        bool Claim(string component) => claimedComponents.Add(component);
+        // Effect index carrying the shipping / tax impact; patched to the
+        // final amounts after totals are recomputed (a later node may
+        // still change the fee/rate).
+        int? shippingEffectIndex = null;
+        int? taxEffectIndex = null;
 
         decimal Merchandise()
         {
@@ -242,8 +256,17 @@ public sealed class WorkflowSimulationService(
             else switch (node.Type)
             {
                 case "cart":
-                    text = $"Giỏ hàng {VndMoney.Format(subtotal, shop.Currency)} ({request.Items.Sum(i => i.Quantity)} sản phẩm).";
-                    delta = subtotal;
+                    // Every assumption behind the money is an explicit input
+                    // here (P6-A): tier, loyalty years, region/country, coupon.
+                    text = $"Giỏ hàng {VndMoney.Format(subtotal, shop.Currency)} " +
+                           $"({request.Items.Sum(i => i.Quantity)} sản phẩm). " +
+                           $"Đầu vào khách mẫu: hạng {PricingLabels.Tier(request.Customer.Tier)}, " +
+                           $"gắn bó {request.Customer.LoyaltyYears} năm, " +
+                           $"khu vực giao {request.Region}, quốc gia {request.Country}, " +
+                           (enteredCoupon is null
+                               ? "không nhập mã coupon."
+                               : $"đã nhập mã coupon {enteredCoupon}.");
+                    delta = Claim("subtotal") ? subtotal : 0m;
                     break;
                 case "stock":
                     ok = baseline.Decision != "reject" || !baseline.Reasons.Any(r => r.Contains("Hết hàng"));
@@ -255,23 +278,26 @@ public sealed class WorkflowSimulationService(
                     text = tierRate > 0
                         ? $"Hạng {PricingLabels.Tier(request.Customer.Tier)}: giảm {VndMoney.Percent(tierRate)}."
                         : $"Hạng {PricingLabels.Tier(request.Customer.Tier)}: chưa có giảm giá theo hạng.";
-                    delta = -VndMoney.Round(subtotal * tierRate);
+                    delta = Claim("tier") ? -VndMoney.Round(subtotal * tierRate) : 0m;
                     break;
                 case "generatedDiscount":
                 {
-                    (string label, decimal rate, string notApplied) =
+                    (string component, string label, decimal rate, string notApplied) =
                         node.Id.Contains("loyal", StringComparison.OrdinalIgnoreCase)
-                            ? ("Giảm thân thiết", loyaltyRate,
+                            ? ("loyalty", "Giảm thân thiết", loyaltyRate,
                                $"khách gắn bó {request.Customer.LoyaltyYears} năm (từ 2 năm giảm 2%, từ 5 năm giảm 5%)")
                             : node.Id.Contains("season", StringComparison.OrdinalIgnoreCase)
-                                ? ("Giảm mùa vụ/campaign", seasonalRate, "đơn không nằm trong đợt campaign/mùa vụ")
-                                : ("Giảm đơn đầu tiên", firstOrderRate, "khách đã từng đặt hàng trước đây");
+                                ? ("seasonal", "Giảm mùa vụ/campaign", seasonalRate, "đơn không nằm trong đợt campaign/mùa vụ")
+                                : ("first-order", "Giảm đơn đầu tiên", firstOrderRate, "khách đã từng đặt hàng trước đây");
                     if (rate == 0) outcome = "notApplied";
                     text = rate > 0
                         ? $"{label}: giảm {VndMoney.Percent(rate)} × {VndMoney.Format(subtotal, shop.Currency)} = " +
-                          $"{VndMoney.Format(VndMoney.Round(subtotal * rate), shop.Currency)}."
+                          $"{VndMoney.Format(VndMoney.Round(subtotal * rate), shop.Currency)}" +
+                          (component == "loyalty"
+                              ? $" (đầu vào: khách gắn bó {request.Customer.LoyaltyYears} năm)."
+                              : ".")
                         : $"{label}: không áp dụng vì {notApplied}.";
-                    delta = -VndMoney.Round(subtotal * rate);
+                    delta = Claim(component) ? -VndMoney.Round(subtotal * rate) : 0m;
                     break;
                 }
                 case "decisionTable":
@@ -281,7 +307,23 @@ public sealed class WorkflowSimulationService(
                         await ApplyDecisionTableAsync(
                             tableId, request, subtotal,
                             v => extraRate = v, v => shipping = v, v => taxRate = v, ct);
-                    text = effect; delta = amount; traceChild = tableTrace;
+                    text = effect; traceChild = tableTrace;
+                    // Claim this table's money component once; a tax table's
+                    // amount is only known after merchandise is final, so it
+                    // is patched in below (delta stays null until then).
+                    string component = tableId switch
+                    {
+                        "shipping-pricing" => "shipping",
+                        "tax-pricing" => "tax",
+                        _ => "extra-discount"
+                    };
+                    if (Claim(component))
+                    {
+                        delta = amount;
+                        if (component == "shipping") shippingEffectIndex = effects.Count;
+                        if (component == "tax") taxEffectIndex = effects.Count;
+                    }
+                    else delta = 0m;
                     if (tableTrace is null) outcome = "failed";
                     else if (!tableTrace.Applied) outcome = "notApplied";
                     if (tableId == "shipping-pricing") shippingNote = effect;
@@ -292,7 +334,9 @@ public sealed class WorkflowSimulationService(
                 case "coupon":
                     if (GetBool(node, "enabled") == false)
                     {
-                        delta = couponAmount; couponAmount = 0m;
+                        // Coupon contributes 0 when disabled — a positive
+                        // delta here would invent money in the impact sum.
+                        delta = 0m; Claim("coupon"); couponAmount = 0m;
                         if (baseline.Facts.TryGetValue("freeShippingCoupon", out object? fs) && fs is true)
                             shipping = Fact("shippingFee");
                         couponStatus = "disabled";
@@ -327,7 +371,7 @@ public sealed class WorkflowSimulationService(
                         text = couponNote ?? (couponAmount > 0
                             ? $"Coupon {enteredCoupon} (bạn đã nhập): giảm {VndMoney.Format(couponAmount, shop.Currency)}."
                             : $"Coupon {enteredCoupon}: không áp dụng được.");
-                        delta = -couponAmount;
+                        delta = Claim("coupon") ? -couponAmount : 0m;
                     }
                     break;
                 case "customDiscount":
@@ -409,7 +453,8 @@ public sealed class WorkflowSimulationService(
                               "trong bảng phí của shop (tạm tính chưa đạt ngưỡng miễn phí của khu vực này).";
                         shippingNote ??= text;
                     }
-                    delta = shipping;
+                    if (Claim("shipping")) shippingEffectIndex = effects.Count;
+                    delta = shippingEffectIndex == effects.Count ? shipping : 0m;
                     break;
                 }
                 case "tax":
@@ -424,16 +469,34 @@ public sealed class WorkflowSimulationService(
                     }
                     else text = $"Thuế suất {VndMoney.Percent(taxRate)} theo quốc gia {request.Country} " +
                                 "(bảng thuế của shop), tính trên tiền hàng sau giảm.";
+                    // Impact line patched to the final tax amount below.
+                    if (Claim("tax")) taxEffectIndex = effects.Count;
                     break;
                 }
                 case "risk":
                 {
                     int? threshold = GetInt(node, "reviewThreshold");
                     if (threshold is { } t) riskThreshold = t;
-                    bool review = baseline.RiskScore >= riskThreshold;
-                    text = $"Điểm rủi ro {baseline.RiskScore} (ngưỡng duyệt {riskThreshold})" +
-                           (review ? " — cần duyệt tay." : " — an toàn.");
-                    ok = !review;
+                    bool risky = baseline.RiskScore >= riskThreshold;
+                    bool highValue = subtotal >= shop.HighValueThreshold;
+                    // Both manual-review gates, named (P6-A): the risk node
+                    // must not read "an toàn / Không" while the final
+                    // decision is "Cần duyệt tay: Có" because of the
+                    // high-value threshold.
+                    text = $"Điểm rủi ro {baseline.RiskScore} " +
+                           (risky
+                               ? $"đạt/vượt ngưỡng duyệt tay {riskThreshold} — cần duyệt tay vì rủi ro. "
+                               : $"dưới ngưỡng duyệt tay {riskThreshold} — không cần duyệt tay vì rủi ro. ") +
+                           $"Ngưỡng giá trị đơn: tạm tính {VndMoney.Format(subtotal, shop.Currency)} " +
+                           (highValue
+                               ? $"đạt/vượt ngưỡng duyệt tay {VndMoney.Format(shop.HighValueThreshold, shop.Currency)} " +
+                                 "của shop — đây là lý do đơn cần duyệt tay ở bước Tổng kết, " +
+                                 "dù điểm rủi ro không đạt ngưỡng."
+                               : $"dưới ngưỡng duyệt tay {VndMoney.Format(shop.HighValueThreshold, shop.Currency)} của shop.") +
+                           (risky || highValue
+                               ? " Kết luận: cần duyệt tay trước khi chốt đơn."
+                               : " Kết luận: không cần duyệt tay.");
+                    ok = !(risky || highValue);
                     break;
                 }
                 case "final":
@@ -511,13 +574,47 @@ public sealed class WorkflowSimulationService(
             ReviewBasisLabel = "tạm tính"
         });
         explanations = new List<string>(explanation.Explanations);
+        // P6-A impact reconciliation: patch shipping/tax impact lines to
+        // the final amounts, then the final node carries only the
+        // remainder no canvas node represents (auto promotions, shop
+        // discount cap, merchandise floor, rounding) — labelled, so the
+        // impact lines sum exactly to the grand total and the final node
+        // never double-counts it.
+        if (shippingEffectIndex is { } shipIdx && shipIdx < effects.Count)
+            effects[shipIdx] = effects[shipIdx] with { AmountDelta = shipping };
+        if (taxEffectIndex is { } taxIdx && taxIdx < effects.Count)
+            effects[taxIdx] = effects[taxIdx] with
+            {
+                AmountDelta = taxAmount,
+                EffectText = effects[taxIdx].EffectText +
+                    $" Thuế {VndMoney.Percent(taxRate)} × tiền hàng sau giảm " +
+                    $"{VndMoney.Format(merchandise, shop.Currency)} = " +
+                    $"{VndMoney.Format(taxAmount, shop.Currency)}."
+            };
+        decimal impactSum = effects
+            .Where(e => e.Type != "final")
+            .Sum(e => e.AmountDelta ?? 0m);
+        decimal remainder = grandTotal - impactSum;
+        bool finalPatched = false;
         for (int i = 0; i < effects.Count; i++)
-            if (effects[i].Type == "final")
+            if (effects[i].Type == "final" && !finalPatched)
+            {
+                finalPatched = true;
                 effects[i] = effects[i] with
                 {
-                    EffectText = $"Tổng cộng {VndMoney.Format(grandTotal, shop.Currency)}. {explanation.DecisionExplanation}",
-                    AmountDelta = grandTotal
+                    EffectText = $"Tổng cộng {VndMoney.Format(grandTotal, shop.Currency)} " +
+                        "= cộng các dòng “Ảnh hưởng lên tổng tiền” của từng bước ở trên" +
+                        (remainder != 0m
+                            ? $", gồm {(remainder < 0 ? "−" : "+")}{VndMoney.Format(Math.Abs(remainder), shop.Currency)} " +
+                              "từ các khoản nền của shop không có bước riêng trên canvas " +
+                              "(khuyến mãi tự động, giới hạn giảm tối đa, làm tròn — xem bảng " +
+                              "“Vì sao ra số này?”). Bước Tổng kết chỉ chốt số, không cộng " +
+                              "tổng tiền thêm lần nữa. "
+                            : ". Bước Tổng kết chỉ chốt số, không cộng tổng tiền thêm lần nữa. ") +
+                        explanation.DecisionExplanation,
+                    AmountDelta = remainder
                 };
+            }
 
         response.Result = new PricingResponse
         {

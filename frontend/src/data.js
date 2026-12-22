@@ -28,10 +28,13 @@ export async function loadSchemas() {
    (P4-B): không lộ mã thô new/true/pending-approval/fashion hay số
    600000 trần. Giá trị lưu/gửi máy chủ giữ nguyên, chỉ đổi cách hiện. */
 const MONEY_FIELDS = new Set(['price', 'total', 'totalSpent', 'maxDiscount',
-  'originalTotal', 'promotionDiscount']);
-/* P5-A: máy chủ tự điền kết quả khuyến mãi không mã trên đơn — chỉ hiện
-   ở bảng, không cho sửa tay trong form (sửa tổng tiền thì máy chủ tính lại). */
-const READONLY_FIELDS = new Set(['originalTotal', 'promotionDiscount', 'promotionNote']);
+  'originalTotal', 'promotionDiscount', 'merchandiseTotal', 'shippingFee',
+  'taxAmount']);
+/* P5-A/P6-A: máy chủ tự điền các thành phần tiền của đơn (giảm khuyến mãi,
+   tiền hàng sau giảm, phí ship, thuế) — chỉ hiện ở bảng, không sửa tay
+   trong form (sửa tạm tính thì máy chủ tính lại toàn bộ). */
+const READONLY_FIELDS = new Set(['originalTotal', 'promotionDiscount',
+  'merchandiseTotal', 'shippingFee', 'taxAmount', 'promotionNote']);
 function displayCell(field, value) {
   if (value === null || value === undefined || value === '') return '—';
   if (field.type === 'bool' || typeof value === 'boolean')
@@ -87,11 +90,21 @@ export async function loadData() {
 }
 export function renderDataForm(data) {
   const schema = S.schemas.find(s => s.entity === S.currentEntity);
+  /* Sửa đơn đã chốt tiền: ô tổng hiện tạm tính trước khuyến mãi (số đã
+     nhập), không hiện tổng phải trả — tránh hiểu nhầm rồi nhập chồng
+     thuế/giảm lần nữa. Máy chủ tính lại toàn bộ khi lưu. */
+  if (S.currentEntity === 'orders' && data.originalTotal !== undefined
+      && data.originalTotal !== null && data.originalTotal !== '')
+    data = {...data, total: data.originalTotal};
   const hint = S.currentEntity === 'orders'
-    ? `<p class="hint">Nhập <b>Tổng tiền</b> là tổng trước khuyến mãi. Nếu shop có
-       khuyến mãi không mã đang bật và đơn đủ điều kiện, máy chủ tự giảm ngay khi lưu:
-       cột “Tổng tiền” thành số khách phải trả, kèm “Giảm khuyến mãi tự động” và
-       “Giải thích khuyến mãi” ở bảng bên cạnh.</p>`
+    ? `<p class="hint">Nhập <b>Tổng phải trả</b> là <b>tạm tính trước khuyến mãi</b>
+       (chưa gồm thuế/phí vận chuyển). Khi lưu, máy chủ tính như xem trước của
+       wizard khuyến mãi: tự áp khuyến mãi không mã đủ điều kiện, cộng phí vận
+       chuyển theo khu vực và thuế trên tiền hàng sau giảm — cột “Tổng phải trả”
+       là số khách trả cuối cùng, kèm từng thành phần (tạm tính, giảm, tiền hàng
+       sau giảm, phí ship, thuế) và “Giải thích tiền đơn” ở bảng bên cạnh.
+       Đơn mẫu 600.000đ giảm 10% sẽ chốt 583.200đ (thuế 8% = 43.200đ), khớp
+       xem trước.</p>`
     : '';
   $('dataForm').innerHTML = hint + schema.fields
     .filter(f => !READONLY_FIELDS.has(f.name)).map(f => fieldHtml(f.label,
@@ -116,12 +129,25 @@ export function readDataForm() {
   return data;
 }
 export function showDataTrace(result, headline) {
+  /* P6-A: khuyến mãi tự động vừa áp cho đơn thì không được nói "chưa có
+     quy tắc/khuyến mãi nào" ngay bên dưới — mâu thuẫn khiến chủ shop tưởng
+     khuyến mãi chưa chạy (blind vòng 8). */
+  const promoNote = result.record?.data?.promotionNote;
+  const promoDiscount = Number(result.record?.data?.promotionDiscount || 0);
   $('dataTrace').innerHTML = `<div class="issue" style="background:#e9f7ee;border-radius:10px;padding:11px;margin-top:12px">
       ${icon('checkCircle', 15)} <strong>${esc(headline)}</strong></div>
     ${(result.trace || []).length
       ? `<h3>Quy tắc đã chạy</h3><ul class="trace">${result.trace.map(t =>
           `<li class="${t.isSuccess ? 'ok' : 'bad'}"><strong>${esc(t.label)}:</strong> ${esc(t.effectText)}</li>`).join('')}</ul>`
-      : '<p class="muted">Chưa có quy tắc đã xuất bản nào cho thao tác này.</p>'}`;
+      : promoDiscount > 0
+        ? `<p class="muted">Khuyến mãi tự động của shop đã áp cho đơn này
+           (giảm ${money(promoDiscount)}) — xem “Giải thích tiền đơn” ở bảng.
+           Ngoài khuyến mãi đó, chưa có quy trình dữ liệu đã xuất bản nào
+           khác chạy cho thao tác này.</p>`
+        : promoNote
+          ? `<p class="muted">${esc(promoNote)} Ngoài phần tính tiền trên,
+             chưa có quy trình dữ liệu đã xuất bản nào khác chạy cho thao tác này.</p>`
+          : '<p class="muted">Chưa có quy trình dữ liệu đã xuất bản nào chạy cho thao tác này.</p>'}`;
 }
 export function showDataError(e) {
   const trace = e.data?.trace || [];
@@ -147,9 +173,7 @@ export async function saveDataRecord() {
              `dynamic-create-${S.currentEntity}`, data, createNonce)},
            body: JSON.stringify(data)});
     if (!S.editingRecordId) createNonce++;
-    const promoNote = result.record?.data?.promotionNote;
-    showDataTrace(result, (S.editingRecordId ? 'Đã cập nhật bản ghi.' : 'Đã tạo bản ghi mới.') +
-      (promoNote ? ' ' + promoNote : ''));
+    showDataTrace(result, S.editingRecordId ? 'Đã cập nhật bản ghi.' : 'Đã tạo bản ghi mới.');
     toast('Đã lưu dữ liệu.');
     S.editingRecordId = null;
     $('dataFormTitle').textContent = 'Thêm mới';

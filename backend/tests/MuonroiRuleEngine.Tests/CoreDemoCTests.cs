@@ -205,7 +205,7 @@ public sealed class CoreDemoCApiTests(ApiFactory factory) : IClassFixture<ApiFac
         Assert.False(first.Replayed);
         JsonElement data = first.Body.GetProperty("record").GetProperty("data");
         Assert.Equal(60_000m, data.GetProperty("promotionDiscount").GetDecimal());
-        Assert.Equal(540_000m, data.GetProperty("total").GetDecimal());
+        Assert.Equal(583_200m, data.GetProperty("total").GetDecimal()); // gồm thuế 8% như xem trước (P6-A)
 
         var second = await SendAsync(token, HttpMethod.Post,
             $"/api/dynamic/orders?tenantId={tenantId}", order, key);

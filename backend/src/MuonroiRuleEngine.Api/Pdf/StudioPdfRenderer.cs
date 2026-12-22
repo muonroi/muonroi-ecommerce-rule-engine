@@ -304,6 +304,16 @@ public sealed partial class StudioPdfRenderer(IMPdfService pdf,
         </style></head><body>
         """);
 
+        // P6-A: the default template carries BOTH a discountLines block and
+        // a totals block. discountLines itemises each discount; totals then
+        // shows only the "Tổng giảm giá" summary — the same line must never
+        // print twice (blind round 8). Repeated money blocks render once.
+        var allVisible = NormalizeBands(template)
+            .SelectMany(b => b.Controls)
+            .Where(c => KnownBlockTypes.Contains(c.Type) && ConditionMatches(c.Condition, req, res))
+            .ToList();
+        bool itemisedElsewhere = allVisible.Any(c => c.Type == "discountLines");
+        var renderedMoneyBlocks = new HashSet<string>();
         foreach (PdfBand band in NormalizeBands(template))
         {
             var visible = band.Controls
@@ -312,7 +322,12 @@ public sealed partial class StudioPdfRenderer(IMPdfService pdf,
             if (visible.Count == 0) continue;
             sb.Append("<div class=\"band\">");
             foreach (PdfBlock block in visible)
-                sb.Append(RenderBlock(block, req, res, shop, vars, brand));
+            {
+                if (block.Type is "discountLines" or "totals" &&
+                    !renderedMoneyBlocks.Add(block.Type))
+                    continue;
+                sb.Append(RenderBlock(block, req, res, shop, vars, brand, itemisedElsewhere));
+            }
             sb.Append("</div>");
         }
         sb.Append("</body></html>");
@@ -320,7 +335,8 @@ public sealed partial class StudioPdfRenderer(IMPdfService pdf,
     }
 
     private static string RenderBlock(PdfBlock block, PricingRequest req, PricingResponse res,
-        ShopSettings shop, Dictionary<string, string> vars, string brand)
+        ShopSettings shop, Dictionary<string, string> vars, string brand,
+        bool itemisedElsewhere = false)
     {
         PdfBlockStyle style = block.Style ?? new PdfBlockStyle();
         string align = style.Align is "center" or "right" ? style.Align : "left";
@@ -337,7 +353,7 @@ public sealed partial class StudioPdfRenderer(IMPdfService pdf,
         {
             "itemsTable" or "table" => ItemsTable(req, res, brand),
             "discountLines" => DiscountLines(res),
-            "totals" => TotalsTable(res),
+            "totals" => TotalsTable(res, itemisedElsewhere),
             "conditionalBadge" => $"<div class=\"badge\" style=\"{css}\">{text}</div>",
             "qrPlaceholder" or "qrCode" => QrBlock(block, vars, css),
             "barcode" => BarcodeBlock(block, vars, css),
@@ -406,25 +422,40 @@ public sealed partial class StudioPdfRenderer(IMPdfService pdf,
         return sb.ToString();
     }
 
-    private static string DiscountLines(PricingResponse res)
+    /// <summary>Each stacked discount on its own line with its own
+    /// name/rate/amount (InvoiceMoneyLines) — never one blended line whose
+    /// percent label does not produce its amount.</summary>
+    private static string DiscountRows(PricingResponse res)
     {
-        var sb = new StringBuilder("<table class=\"totals\">");
-        sb.Append($"<tr><td>Giảm giá ({VndMoney.Percent(res.TotalDiscountRate)})</td><td class=\"num\">-{Money(res.DiscountAmount, res.Currency)}</td></tr>");
-        sb.Append($"<tr><td>Coupon</td><td class=\"num\">-{Money(res.CouponDiscountAmount, res.Currency)}</td></tr>");
-        sb.Append("</table><div style=\"clear: both;\"></div>");
-        return sb.ToString();
+        var lines = InvoiceMoneyLines.DiscountLines(res);
+        if (lines.Count == 0)
+            return $"<tr><td>Giảm giá</td><td class=\"num\">-{Money(0m, res.Currency)}</td></tr>";
+        return string.Concat(lines.Select(l =>
+            $"<tr><td>{Esc(l.Label)}</td><td class=\"num\">" +
+            $"{(l.Amount < 0 ? "-" + Money(-l.Amount, res.Currency) : "+" + Money(l.Amount, res.Currency))}</td></tr>"));
     }
 
-    private static string TotalsTable(PricingResponse res) => $"""
+    private static string DiscountLines(PricingResponse res) =>
+        $"<table class=\"totals\">{DiscountRows(res)}</table><div style=\"clear: both;\"></div>";
+
+    private static string TotalsTable(PricingResponse res, bool itemisedElsewhere = false)
+    {
+        // With a discountLines block in the template the itemised lines are
+        // already printed; totals carries the summary only, so no discount
+        // line repeats. Without it, totals itemises inline.
+        string discountRows = itemisedElsewhere
+            ? $"<tr><td>Tổng giảm giá</td><td class=\"num\">-{Money(InvoiceMoneyLines.TotalDiscount(res), res.Currency)}</td></tr>"
+            : DiscountRows(res);
+        return $"""
         <table class="totals">
           <tr><td>Tạm tính</td><td class="num">{Money(res.Subtotal, res.Currency)}</td></tr>
-          <tr><td>Giảm giá ({VndMoney.Percent(res.TotalDiscountRate)})</td><td class="num">-{Money(res.DiscountAmount, res.Currency)}</td></tr>
-          <tr><td>Coupon</td><td class="num">-{Money(res.CouponDiscountAmount, res.Currency)}</td></tr>
+          {discountRows}
           <tr><td>Vận chuyển</td><td class="num">{Money(res.ShippingFee, res.Currency)}</td></tr>
           <tr><td>Thuế ({VndMoney.Percent(res.TaxRate)})</td><td class="num">{Money(res.TaxAmount, res.Currency)}</td></tr>
           <tr class="grand"><td>Tổng cộng</td><td class="num">{Money(res.GrandTotal, res.Currency)}</td></tr>
         </table><div style="clear: both;"></div>
         """;
+    }
 
     public static string Esc(string? s) => WebUtility.HtmlEncode(s ?? string.Empty);
 

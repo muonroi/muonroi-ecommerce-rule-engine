@@ -100,12 +100,21 @@ public sealed class PdfDocumentService(IMPdfService pdf)
                       $"<td class=\"num\">{item.Quantity}</td>" +
                       $"<td class=\"num\">{Money(item.UnitPrice * item.Quantity, res.Currency)}</td></tr>");
         }
+        // P6-A: each stacked discount on its own line with its own
+        // name/rate/amount (shared InvoiceMoneyLines) — no blended
+        // "Giảm giá (2%) −132.000đ" line, no repeats.
+        var discountLines = InvoiceMoneyLines.DiscountLines(res);
         sb.Append($$"""
         </tbody></table>
         <table class="totals">
           <tr><td>Tạm tính</td><td class="num">{{Money(res.Subtotal, res.Currency)}}</td></tr>
-          <tr><td>Giảm giá ({{VndMoney.Percent(res.TotalDiscountRate)}})</td><td class="num">-{{Money(res.DiscountAmount, res.Currency)}}</td></tr>
-          <tr><td>Coupon</td><td class="num">-{{Money(res.CouponDiscountAmount, res.Currency)}}</td></tr>
+        """);
+        if (discountLines.Count == 0)
+            sb.Append($"<tr><td>Giảm giá</td><td class=\"num\">-{Money(0m, res.Currency)}</td></tr>");
+        foreach (InvoiceMoneyLines.Line line in discountLines)
+            sb.Append($"<tr><td>{Esc(line.Label)}</td><td class=\"num\">" +
+                      $"{(line.Amount < 0 ? "-" + Money(-line.Amount, res.Currency) : "+" + Money(line.Amount, res.Currency))}</td></tr>");
+        sb.Append($$"""
           <tr><td>Vận chuyển</td><td class="num">{{Money(res.ShippingFee, res.Currency)}}</td></tr>
           <tr><td>Thuế ({{VndMoney.Percent(res.TaxRate)}})</td><td class="num">{{Money(res.TaxAmount, res.Currency)}}</td></tr>
           <tr class="grand"><td>Tổng cộng</td><td class="num">{{Money(res.GrandTotal, res.Currency)}}</td></tr>

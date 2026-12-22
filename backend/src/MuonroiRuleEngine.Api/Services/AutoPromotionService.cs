@@ -40,8 +40,15 @@ public static class AutoPromotionService
         PromotionRule Rule, bool Applied, decimal Amount, string Note)
     {
         public string Name => Rule.Name ?? Rule.Description;
+        // Label carries the promotion's own rate/amount (P6-A): an invoice
+        // line "Khuyến mãi tự động … (10%) −110.000đ" must never borrow the
+        // rate of a different stacked discount.
         public ExtraDiscountLine ToLine() => new(
-            $"auto-promo-{Rule.Id}", $"Khuyến mãi tự động “{Name}” (không cần mã)",
+            $"auto-promo-{Rule.Id}",
+            $"Khuyến mãi tự động “{Name}” (không cần mã, " +
+            (Rule.DiscountType == "Fixed"
+                ? $"giảm cố định {VndMoney.Format(Rule.Value)})"
+                : $"giảm {VndMoney.Percent(Rule.Value)})"),
             Amount, Applied, Note);
     }
 
@@ -261,13 +268,21 @@ public static class AutoPromotionService
 
     /// <summary>
     /// Apply the tenant's auto promotions to a dynamic order record
-    /// (Dữ liệu → Đơn hàng, or an imported Excel/CSV row). The entered
-    /// "total" is the pre-promotion total; the record keeps it as
-    /// originalTotal, stores promotionDiscount + a Vietnamese
-    /// promotionNote, and "total" becomes what the customer pays.
-    /// Re-editing an already-discounted order without changing its
-    /// displayed total reuses originalTotal as the base, so saving twice
-    /// never discounts twice. Returns the discount taken (0 = none).
+    /// (Dữ liệu → Đơn hàng, or an imported Excel/CSV row) and price it
+    /// exactly like the wizard preview / pricing quote (P6-A, blind
+    /// round 8): the entered "total" is the pre-discount subtotal
+    /// (originalTotal); the record stores every money component —
+    /// promotionDiscount, merchandiseTotal, shippingFee, taxRate,
+    /// taxAmount — and "total" becomes the payable grand total including
+    /// tax and shipping from the same shipping-pricing / tax-pricing
+    /// decision tables the preview uses (600.000đ − 10% + thuế 8%
+    /// 43.200đ = 583.200đ both places, never 540.000đ on the real order).
+    /// Region/country come from the record when present; otherwise the
+    /// wizard sample assumption (VN-HCM / VN) is stored on the record and
+    /// named in the note, never hidden. Re-editing an already-priced
+    /// order without changing its displayed total reuses originalTotal
+    /// as the base, so saving twice never discounts/taxes twice.
+    /// Returns the promotion discount taken (0 = none).
     /// </summary>
     public static async Task<decimal> ApplyToOrderRecordAsync(
         AppDbContext db, string tenantId, Dictionary<string, object?> record,
@@ -284,7 +299,14 @@ public static class AutoPromotionService
             baseTotal = prevOriginal;
         else if (Number(record, "originalTotal") is { } original &&
                  Number(record, "promotionDiscount") is { } priorDiscount &&
-                 entered == original - priorDiscount && priorDiscount > 0)
+                 (entered == original - priorDiscount && priorDiscount > 0 ||
+                  // Exported/re-imported priced order: total already is the
+                  // payable (merchandise + shipping + tax) of originalTotal.
+                  entered == Math.Max(0m, original - priorDiscount)
+                      + (Number(record, "shippingFee") ?? 0m)
+                      + (Number(record, "taxAmount") ?? 0m) &&
+                  (priorDiscount > 0 || (Number(record, "taxAmount") ?? 0m) > 0 ||
+                   (Number(record, "shippingFee") ?? 0m) > 0)))
             baseTotal = original;
 
         promotions ??= await LatestAsync(db, tenantId, ct);
@@ -293,23 +315,108 @@ public static class AutoPromotionService
         // Stacked total via the core CollectSum table (limits: core
         // defaults — the DI executor is configured in Program.cs; the
         // fallback executor here carries the same defaults explicitly).
+        IDecisionTableExecutor tableExecutor = executor ??
+            new DecisionTableExecutor(limits: RuleExecutionLimits.Default);
         Result result = await EvaluateCollectAsync(
-            executor ?? new DecisionTableExecutor(limits: RuleExecutionLimits.Default),
-            promotions, baseTotal, tier, ct: ct);
+            tableExecutor, promotions, baseTotal, tier, ct: ct);
 
+        // Tax + shipping from the same decision tables as the pricing
+        // quote / wizard preview, so preview and real order agree to the
+        // đồng. Missing region/country defaults to the wizard sample
+        // (VN-HCM / VN) and is named as an assumption in the note.
+        string? region = Text(record, "region");
+        string? country = Text(record, "country");
+        bool assumedPlace = region is null || country is null;
+        region ??= "VN-HCM";
+        country ??= "VN";
+        decimal merchandise = Math.Max(0m, baseTotal - result.TotalAmount);
+        decimal shippingFee = VndMoney.Round(await TableValueAsync(
+            db, tenantId, "shipping-pricing", tableExecutor,
+            new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase)
+                { ["region"] = region, ["subtotal"] = baseTotal },
+            "shippingFee", ct));
+        decimal taxRate = await TableValueAsync(
+            db, tenantId, "tax-pricing", tableExecutor,
+            new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase)
+                { ["country"] = country },
+            "taxRate", ct);
+        decimal taxAmount = VndMoney.Round(merchandise * taxRate);
+        decimal payable = merchandise + shippingFee + taxAmount;
+
+        record["region"] = region;
+        record["country"] = country;
         record["originalTotal"] = baseTotal;
         record["promotionDiscount"] = result.TotalAmount;
-        record["total"] = Math.Max(0m, baseTotal - result.TotalAmount);
-        record["promotionNote"] = result.Evaluations.Count == 0
-            ? ""
-            : string.Join(" ", result.Evaluations.Select(e => e.Note)) +
-              (result.TotalAmount > 0
-                  ? $" Tổng tiền đơn: {VndMoney.Format(baseTotal)} − giảm khuyến mãi " +
-                    $"{VndMoney.Format(result.TotalAmount)} = " +
-                    $"{VndMoney.Format(Math.Max(0m, baseTotal - result.TotalAmount))}."
-                  : "");
+        record["merchandiseTotal"] = merchandise;
+        record["shippingFee"] = shippingFee;
+        record["taxRate"] = taxRate;
+        record["taxAmount"] = taxAmount;
+        record["total"] = payable;
+        string placeNote = assumedPlace
+            ? $" Đơn chưa ghi khu vực/quốc gia giao hàng nên tính như {RegionLabel(region)}, " +
+              $"{CountryLabel(country)} — cùng giả định đơn mẫu của wizard khuyến mãi; " +
+              "sửa hai ô Khu vực giao/Quốc gia trên đơn nếu giao nơi khác."
+            : "";
+        record["promotionNote"] =
+            (result.Evaluations.Count == 0
+                ? "Shop chưa có khuyến mãi tự động (không cần mã) nào đang bật nên đơn không giảm khoản này."
+                : string.Join(" ", result.Evaluations.Select(e => e.Note))) +
+            $" Tiền đơn: tạm tính {VndMoney.Format(baseTotal)}" +
+            (result.TotalAmount > 0
+                ? $" − giảm khuyến mãi {VndMoney.Format(result.TotalAmount)}" : "") +
+            $" = tiền hàng sau giảm {VndMoney.Format(merchandise)}" +
+            $" + phí vận chuyển {VndMoney.Format(shippingFee)}" +
+            (shippingFee == 0 ? " (miễn phí theo bảng phí khu vực)" : "") +
+            $" + thuế {VndMoney.Percent(taxRate)} × tiền hàng sau giảm = {VndMoney.Format(taxAmount)}" +
+            $" → tổng phải trả {VndMoney.Format(payable)}." + placeNote;
         return result.TotalAmount;
     }
+
+    /// <summary>One output value from a seeded pricing decision table
+    /// (tenant table wins, "default" tenant fallback — same resolution as
+    /// DecisionTablePricingRule). No table / no match = 0.</summary>
+    private static async Task<decimal> TableValueAsync(
+        AppDbContext db, string tenantId, string tableId,
+        IDecisionTableExecutor executor,
+        IReadOnlyDictionary<string, object?> inputs, string outputKey,
+        CancellationToken ct)
+    {
+        DecisionTableRecord? record =
+            await db.DecisionTables.AsNoTracking()
+                .FirstOrDefaultAsync(t => t.TenantId == tenantId && t.TableId == tableId, ct)
+            ?? await db.DecisionTables.AsNoTracking()
+                .FirstOrDefaultAsync(t => t.TenantId == "default" && t.TableId == tableId, ct);
+        if (record is null) return 0m;
+        DecisionTableModel table = System.Text.Json.JsonSerializer
+            .Deserialize<DecisionTableModel>(record.TableJson, SeedData.JsonOptions)
+            ?? throw new InvalidOperationException($"Decision table '{tableId}' is corrupted.");
+        DecisionTableExecutionResult exec = await executor.ExecuteAsync(table, inputs, ct);
+        if (!exec.Matched || exec.Outputs.Count == 0) return 0m;
+        object? raw = exec.Outputs[0].Outputs.TryGetValue(outputKey, out object? v) ? v : null;
+        return Convert.ToDecimal(raw ?? 0m, CultureInfo.InvariantCulture);
+    }
+
+    private static string RegionLabel(string region) => region switch
+    {
+        "VN-HCM" => "TP.HCM",
+        "VN-HN" => "Hà Nội",
+        "VN-OTHER" => "tỉnh khác",
+        "INTL" => "quốc tế",
+        _ => region
+    };
+
+    private static string CountryLabel(string country) => country switch
+    {
+        "VN" => "Việt Nam",
+        "US" => "Hoa Kỳ",
+        "DE" => "Đức",
+        _ => country
+    };
+
+    private static string? Text(
+        IReadOnlyDictionary<string, object?> record, string field) =>
+        record.TryGetValue(field, out object? v) &&
+        !string.IsNullOrWhiteSpace(v?.ToString()) ? v!.ToString()!.Trim() : null;
 
     /// <summary>Tier of the order's customer from Dữ liệu → Khách hàng
     /// (matched by exact name), so a VIP-only auto promotion can apply
