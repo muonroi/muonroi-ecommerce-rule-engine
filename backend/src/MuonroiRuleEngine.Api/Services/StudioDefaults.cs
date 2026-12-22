@@ -13,6 +13,23 @@ public static class StudioDefaults
     /// for real; without an SMTP credential it lands in the outbox.</summary>
     public const string OpsSampleEmail = "doi-van-hanh@cuahang.example";
 
+    /// <summary>P6-C (blind vòng 8): sample workflows seeded into a fresh
+    /// trial/demo shop are marked CreatedBy="seed" and do NOT eat the
+    /// plan workflow quota — a new Free trial must be able to create its
+    /// first promotion immediately instead of starting at 2/5 (or 5/5
+    /// after earlier sessions). Saving a new version of a seed workflow
+    /// (CreatedBy=user/agent) makes that name count like any user
+    /// workflow. See BillingService.UsageAsync.</summary>
+    public const string SeedCreatedBy = "seed";
+    public const string DefaultPricingWorkflowName = "Quy trình tính giá mặc định";
+    public const string CrudSampleWorkflowName = "Quy tắc cho dữ liệu (mẫu)";
+
+    /// <summary>Names of every workflow the seed may create (guest seed +
+    /// shared demo seed). Used by the startup cleanup to re-mark seed
+    /// rows in demo/guest tenants created before the marker existed.</summary>
+    public static readonly string[] SeedWorkflowNames =
+        [DefaultPricingWorkflowName, CrudSampleWorkflowName, PackingFeeWorkflowName];
+
     private static Dictionary<string, JsonElement> Cfg(object value)
     {
         var dict = JsonSerializer.Deserialize<Dictionary<string, JsonElement>>(

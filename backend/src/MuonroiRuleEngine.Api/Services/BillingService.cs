@@ -98,19 +98,34 @@ public sealed class BillingService(
               "“Gói & thanh toán” rồi thử lại — bản demo nâng cấp giả lập, chưa thu tiền thật.";
     }
 
+    /// <summary>Workflows = user-created workflow names counting toward
+    /// quota; SeedWorkflows = sample workflows (CreatedBy="seed" only)
+    /// shown for transparency but never charged to quota (P6-C).</summary>
     public sealed record Usage(int Workflows, int Users, int RunsThisMonth,
-        DateTime PeriodStart, DateTime PeriodEnd);
+        DateTime PeriodStart, DateTime PeriodEnd, int SeedWorkflows = 0);
 
     public async Task<Usage> UsageAsync(string tenantId, CancellationToken ct = default)
     {
         DateTime now = DateTime.UtcNow;
         var periodStart = new DateTime(now.Year, now.Month, 1, 0, 0, 0, DateTimeKind.Utc);
-        int workflows = await db.Workflows.Where(w => w.TenantId == tenantId)
-            .Select(w => w.Name).Distinct().CountAsync(ct);
+        // P6-C: a workflow name counts toward quota only when the user
+        // (or agent) created/saved it. Pure seed samples (every version
+        // CreatedBy="seed") are free, so a fresh Free trial starts at
+        // 0/5 and can create its first promotion right away.
+        var workflowRows = await db.Workflows.AsNoTracking()
+            .Where(w => w.TenantId == tenantId)
+            .Select(w => new { w.Name, w.CreatedBy }).ToListAsync(ct);
+        int workflows = workflowRows
+            .Where(w => w.CreatedBy != StudioDefaults.SeedCreatedBy)
+            .Select(w => w.Name).Distinct().Count();
+        int seedWorkflows = workflowRows.Select(w => w.Name).Distinct()
+            .Count(name => workflowRows.Where(w => w.Name == name)
+                .All(w => w.CreatedBy == StudioDefaults.SeedCreatedBy));
         int users = await db.Users.CountAsync(u => u.TenantId == tenantId, ct);
         int runs = await db.WorkflowRuns.CountAsync(
             r => r.TenantId == tenantId && r.StartedAt >= periodStart, ct);
-        return new Usage(workflows, users, runs, periodStart, periodStart.AddMonths(1));
+        return new Usage(workflows, users, runs, periodStart,
+            periodStart.AddMonths(1), seedWorkflows);
     }
 
     /// <summary>Sync DB usage + plan limits into the building-block quota

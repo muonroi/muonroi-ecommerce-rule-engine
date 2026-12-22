@@ -137,7 +137,8 @@ public sealed class BillingController(
             isTrial = BillingService.IsTrial(sub.Status, shop!.IsDemoSession),
             usage = new
             {
-                workflows = usage.Workflows, users = usage.Users,
+                workflows = usage.Workflows, seedWorkflows = usage.SeedWorkflows,
+                users = usage.Users,
                 runsThisMonth = usage.RunsThisMonth,
                 periodStart = usage.PeriodStart, periodEnd = usage.PeriodEnd
             },
