@@ -34,6 +34,12 @@ public sealed class OssSecurityGateTests(
             EnableBoundaryValidationRunner = true,
             MaxBoundaryMutationsPerEndpoint = 30,
             EnableEnterprisePluginIfRegistered = false,
+            // Waves 2-3 OSS packs, explicit so a future default flip
+            // cannot silently shrink the gate: MSEC203/MSEC205
+            // business-logic + MSEC111-MSEC113 IAST sink probes.
+            EnableBuiltInBusinessLogicPacks = true,
+            EnableBuiltInSinkProbes = true,
+            EnableBehavioralAuthVerification = true,
             DefaultHeaders = new Dictionary<string, string>
             {
                 ["X-Api-Key"] = SecurityFactory.ApiKey
@@ -53,6 +59,8 @@ public sealed class OssSecurityGateTests(
         output.WriteLine(
             $"Endpoints={report.Coverage.TotalEndpoints} " +
             $"BoundaryMutations={report.Coverage.BoundaryMutationsExecuted} " +
+            $"BusinessLogicProbes={report.Coverage.BusinessLogicProbesExecuted} " +
+            $"IastProbes={report.Coverage.IastProbesExecuted} " +
             $"Unhandled5xx={report.Coverage.UnhandledServerErrors} " +
             $"Findings={report.Findings.Count}");
         foreach (MSecurityFinding f in report.Findings)
@@ -65,8 +73,15 @@ public sealed class OssSecurityGateTests(
             "Boundary runner executed no mutations.");
         Assert.Equal(0, report.Coverage.UnhandledServerErrors);
 
-        List<MSecurityFinding> blocking =
-            report.Findings.Where(f => !f.IsSuppressedByBaseline).ToList();
+        // Blocking semantics match upstream HasBlockingFailures
+        // (Waves 1-12): Info advisories and behaviorally verified
+        // static findings (anonymous probe got 401/403) are reported
+        // above but do not fail the gate.
+        List<MSecurityFinding> blocking = report.Findings
+            .Where(f => !f.IsSuppressedByBaseline
+                        && !f.IsBehavioralVerified
+                        && f.Severity >= MSecuritySeverity.Low)
+            .ToList();
         Assert.True(blocking.Count == 0,
             "OSS security gate findings:\n" + string.Join("\n", blocking.Select(f =>
                 $"[{f.RuleId}] ({f.Severity}) {f.EndpointId} {f.LocationMember}: {f.Message}")));

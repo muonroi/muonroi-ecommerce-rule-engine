@@ -34,9 +34,12 @@ namespace MuonroiRuleEngine.Tests.Security;
 /// for the AuthorizedOwner persona. The key is not tenant-scoped by
 /// design (trusted operator credential), so attacker personas must not
 /// receive it; agent-key scope is covered by manual scenario tests.
-/// RevokedToken persona is not probed by the runner here (no
-/// ITokenRevocationStore in the demo); the equivalent kill-switch —
-/// suspending the user/tenant — is covered by manual scenario tests.
+/// RevokedToken persona: PersonaTokenMinter registers the persona
+/// token's jti in the demo's ITokenRevocationStore (Muonroi.Auth
+/// TokenRevocationStore, registered in Program.cs); the adapter sees
+/// that registration, issues the equivalent demo session and revokes
+/// ITS jti too, so the probe genuinely replays a revoked demo token
+/// (MSEC303). Suspend user/tenant remains the coarser kill-switch.
 /// </summary>
 public sealed class PersonaAdapter : ISecurityDataSeeder
 {
@@ -147,7 +150,7 @@ public sealed class PersonaAdapterHandler(IServiceProvider services) : Delegatin
 
     private sealed record PersonaClaims(
         string? Subject, string? Tenant, long Exp, bool AlgNone,
-        bool HasDemoPermission);
+        bool HasDemoPermission, string? Jti = null);
 
     private static bool TryReadPersonaClaims(string jwt, out PersonaClaims claims)
     {
@@ -185,7 +188,10 @@ public sealed class PersonaAdapterHandler(IServiceProvider services) : Delegatin
                 // stripped personas carry "0" / empty / subset-of-one = none.
                 if (text.Contains('.')) hasPerm = true;
             }
-            claims = new PersonaClaims(sub, tenant, exp, algNone, hasPerm);
+            string? jti = root.TryGetProperty("jti", out JsonElement j) &&
+                          j.ValueKind == JsonValueKind.String
+                ? j.GetString() : null;
+            claims = new PersonaClaims(sub, tenant, exp, algNone, hasPerm, jti);
             return true;
         }
         catch (Exception ex) when (ex is FormatException or JsonException)
@@ -224,9 +230,24 @@ public sealed class PersonaAdapterHandler(IServiceProvider services) : Delegatin
             .FirstAsync(u => u.Email == email, ct);
         UserAuthService auth = scope.ServiceProvider.GetRequiredService<UserAuthService>();
 
-        string token = expired
-            ? CraftExpiredDemoToken(user)
-            : auth.Issue(user).Token;
+        string token;
+        if (expired)
+        {
+            token = CraftExpiredDemoToken(user);
+        }
+        else
+        {
+            UserAuthService.IssuedSession issued = auth.Issue(user);
+            token = issued.Token;
+            // RevokedToken persona: the minter pre-registered the
+            // persona jti in the app's revocation store. Mirror that
+            // revocation onto the translated demo session so the app
+            // must reject it as a post-revoke replay.
+            var store = scope.ServiceProvider
+                .GetService<Muonroi.Auth.Jwt.ITokenRevocationStore>();
+            if (persona.Jti is not null && store?.IsRevoked(persona.Jti) == true)
+                auth.RevokeToken(issued.Jti, issued.ExpiresAt);
+        }
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
 
         // Agent API: attach the trusted key only for the owner persona.

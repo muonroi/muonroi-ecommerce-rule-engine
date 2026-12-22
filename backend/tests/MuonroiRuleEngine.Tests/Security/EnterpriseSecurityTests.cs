@@ -11,8 +11,12 @@ using Xunit.Abstractions;
 namespace MuonroiRuleEngine.Tests.Security;
 
 /// <summary>
-/// Enterprise runtime audit (Muonroi.SecurityTesting.Enterprise 3.0.0,
-/// MSEC101-MSEC107) through the real orchestrator + PersonaAdapter.
+/// Enterprise runtime audit (Muonroi.SecurityTesting.Enterprise
+/// 3.1.0-dev from muonroi-building-block develop 1d19d1b2, Waves 1-12:
+/// MSEC101-MSEC113 persona/IAST + MSEC201-MSEC205 business-logic packs)
+/// through the real orchestrator + PersonaAdapter. The heavyweight
+/// deep-simulation run (MSEC301-MSEC313) lives in
+/// FullEnterpriseAuditTests (MUONROI_SECURITY_FULL=1, licensed only).
 /// The plugin enforces the security.runtime_audit license gate against
 /// the app's real LicenseState/ILicenseGuard — nothing is faked:
 ///  - unlicensed (local/CI without license env): the plugin must throw
@@ -36,13 +40,31 @@ public sealed class EnterpriseSecurityTests(
     //     / authz-evaluate) require a fresh session but no feature
     //     permission; their MSEC001 declaration names dashboard.view, so
     //     the BFLA persona (zero permissions) is still accepted by design.
-    private static bool IsDocumentedModelMismatch(MSecurityFinding f) =>
+    //  3. MSEC303 post-revoke replay on PUBLIC-declared endpoints
+    //     (capabilities / cep-status / rulesets list+versions): these
+    //     are declared public in SecurityEndpointDeclarations
+    //     (public-seed read, anonymous gets the same 200 and the same
+    //     public-tenant data; TenantScope pins a revoked/invalid
+    //     session back to the public tenant, never the caller's).
+    //     The C5 chain does not consult the public declaration, so a
+    //     200 there proves nothing about revocation. Auth-required
+    //     endpoints are NOT exempt: per-token jti revocation is real
+    //     (ITokenRevocationStore + PersonaAdapter translation) and
+    //     GET /api/api-keys must 401 for the revoked persona.
+    internal static bool IsDocumentedModelMismatch(MSecurityFinding f) =>
         (f.RuleId == MSecurityRuleIds.MSEC101 &&
          f.Message.Contains("TenantHeaderClaimMismatch")) ||
         (f.RuleId == MSecurityRuleIds.MSEC102 && f.EndpointId is
             "GET /api/auth/me" or "POST /api/ui/activation-token" or
             "POST /api/admin/impersonate/stop" or
-            "POST /api/rule-depth/authz/evaluate");
+            "POST /api/rule-depth/authz/evaluate") ||
+        (f.RuleId == MSecurityRuleIds.MSEC303 &&
+         f.Message.Contains("Post-revoke token replay") &&
+         f.EndpointId is
+            "GET /api/rule-depth/capabilities" or
+            "GET /api/rule-depth/cep/status" or
+            "GET /api/rule-depth/rulesets" or
+            "GET /api/rule-depth/rulesets/{workflowName}/versions");
 
     [Fact]
     public async Task EnterpriseAudit_RunsOnlyWhenLicenseGrantsRuntimeAudit()
@@ -70,15 +92,24 @@ public sealed class EnterpriseSecurityTests(
 
         MSecurityAuditReport report = await orchestrator.RunAuditAsync(host, options);
         output.WriteLine(
+            $"Endpoints={report.Coverage.TotalEndpoints} " +
             $"PersonaProbes={report.Coverage.PersonaProbesExecuted} " +
             $"IastProbes={report.Coverage.IastProbesExecuted} " +
+            $"BusinessLogicProbes={report.Coverage.BusinessLogicProbesExecuted} " +
             $"Findings={report.Findings.Count}");
         foreach (MSecurityFinding f in report.Findings)
-            output.WriteLine($"[{f.RuleId}] {f.EndpointId}: {f.Message} | Evidence: {f.Evidence}");
+            output.WriteLine(
+                $"[{f.RuleId}] ({f.Severity}) {f.EndpointId}: {f.Message} | Evidence: {f.Evidence}");
 
         Assert.True(report.Coverage.PersonaProbesExecuted > 0);
+        // Blocking semantics match upstream HasBlockingFailures:
+        // Info advisories, baseline-suppressed and behaviorally
+        // verified findings are reported above but do not fail.
         List<MSecurityFinding> unexpected = report.Findings
-            .Where(f => !IsDocumentedModelMismatch(f)).ToList();
+            .Where(f => !f.IsSuppressedByBaseline
+                        && !f.IsBehavioralVerified
+                        && f.Severity >= MSecuritySeverity.Low
+                        && !IsDocumentedModelMismatch(f)).ToList();
         Assert.True(unexpected.Count == 0,
             "Enterprise findings:\n" + string.Join("\n", unexpected.Select(f =>
                 $"[{f.RuleId}] {f.EndpointId}: {f.Message}")));

@@ -101,15 +101,67 @@ admin create user, workflow save/duplicate; multi-instance cần DB lock).
 artifact (`SECURITY_SARIF_PATH`). Full backend test ở bước trước cũng đã
 bao gồm security suite.
 
+## Vòng Waves 1-12 (2026-12-22, nhánh p7-e-security-enterprise)
+
+Package mới: `Muonroi.AspNetCore` + `Muonroi.SecurityTesting`
++ `.Abstractions` + `.Enterprise` + `.Extensions.Muonroi`
+3.1.0-dev pack từ muonroi-building-block `develop` **1d19d1b2**
+(Waves 1-12: MSEC101-113, business-logic MSEC201-205, deep runtime
+simulation MSEC301-313), đè lên feed 182ab6fa (xem
+`docs/LOCAL-NUGET-FEED.md`); đã xoá NuGet cache 3.1.0-dev của đúng
+5 package này trước khi rebuild (hash cache khớp hash feed).
+Môi trường test cô lập in-process (SQLite tạm, Production posture),
+không production. Lưu ý máy dev này: testhost .NET dual-mode IPv6 bị
+transparent proxy bắt loopback — phải chạy
+`DOTNET_SYSTEM_NET_DISABLEIPV6=1 dotnet test ...` mới connect được.
+
+Kết quả (so vòng 2026-12-21: 126 endpoint / 410 persona / 220 IAST /
+85 boundary, security suite 23/23):
+
+- **OSS gate PASS, 0 finding**: 157 endpoint, 1037 boundary mutation,
+  10 business-logic probe, 117 IAST sink probe, 0 lỗi 5xx.
+- **Manual scenario 21/21** (thêm MSEC303 per-token revocation).
+- **Deep simulation đầy đủ** (`MUONROI_SECURITY_FULL=1`,
+  `FullEnterpriseAuditTests`): 524 flow chain, 1663 business-logic/
+  simulation probe, 117 IAST, 1037 boundary, 0 5xx, SignalR 1 hub /
+  0 method probed, gRPC/event/background-job discovered = 0 (demo
+  không có các bề mặt đó). Persona probe = 0 vì **môi trường này
+  không có license Enterprise** (`MUONROI_LICENSE_*` vắng mặt, tier
+  Free thật): Enterprise plugin phase MSEC101-110 **chưa chạy**,
+  chờ chạy lại khi có license env — deep-sim/business-logic/sink là
+  phase OSS của orchestrator nên vẫn chạy đủ sâu, summary ghi rõ
+  `EnterprisePlugin=disabled-unlicensed`.
+- Finding deep-sim đầu tiên: 5× MSEC303 Critical post-revoke replay.
+  Phân loại: `GET /api/api-keys` là khe thật ở tầng adapter/model
+  (demo chưa có `ITokenRevocationStore`, persona revoked bị dịch
+  thành session owner mới) → **đã sửa thật**: session token có
+  `jti`, đăng ký `Muonroi.Auth` `TokenRevocationStore`
+  (in-memory, single-instance; multi-instance cần Redis store),
+  `TryValidate` reject jti đã revoke, logout revoke jti trình diện
+  (ngoài SessionVersion revoke-all), PersonaAdapter dịch revoked
+  persona thành demo session đã revoke jti. Sau sửa: finding
+  api-keys hết, manual test chứng minh token revoke -> 401 ở
+  `/api/auth/me` + `/api/api-keys`, session thứ hai vẫn 200.
+  4 finding còn lại (capabilities, cep/status, rulesets,
+  rulesets/versions) là **false-positive có dẫn chứng**: endpoint
+  khai báo public (public-seed read), anonymous cũng 200, token
+  revoke bị pin về tenant public `default` chứ không vào tenant
+  của mình (manual test khẳng định) — ghi trong
+  `IsDocumentedModelMismatch`, không baseline.
+- Full backend: 293/297; 4 fail là `wwwroot` frontend chưa build
+  trong worktree (gitignored) — có từ trước, không liên quan.
+
 ## Giới hạn
 
-- Enterprise MSEC101–107 chưa chạy thật ở local vì không có license
-  `security.runtime_audit`; chỉ chạy khi license env của bản deploy được
-  cấp cho môi trường test. PersonaAdapter + seeder đã sẵn sàng.
-- Revoked-token persona không được runner probe (demo không có
-  `ITokenRevocationStore`); kill-switch tương đương là suspend
-  user/tenant (ResolveFresh chặn ngay) — chưa có test riêng cho suspend
-  giữa phiên trong suite này.
+- Enterprise MSEC101–110 (persona/IAST plugin) chưa chạy lại ở vòng
+  Waves 1-12 vì môi trường không có license `security.runtime_audit`;
+  chạy `MUONROI_SECURITY_FULL=1` trong môi trường có license env để
+  đóng phần này (test tự bật plugin khi licensed và assert persona
+  probe > 0). PersonaAdapter + seeder đã sẵn sàng, gồm cả
+  RevokedToken (jti revocation thật, xem trên).
+- Revocation store in-memory: restart là mất danh sách jti đã revoke
+  (SessionVersion trong DB vẫn chặn token trước logout), và
+  multi-instance cần Redis store của Muonroi.Auth.
 - Khai báo `AuthorizePermission` là metadata mô tả enforcement thật trong
   action/middleware, không phải policy `[Authorize]`; đổi enforcement mà
   quên sửa bảng khai báo thì MSEC001 không bắt được (MSEC101/manual bắt).

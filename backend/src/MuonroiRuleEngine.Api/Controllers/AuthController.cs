@@ -209,6 +209,10 @@ public sealed class AuthController(AppDbContext db, UserAuthService auth,
     public async Task<IActionResult> Logout(CancellationToken ct)
     {
         UserAuthService.SessionUser? claims = auth.ResolveForLogout(HttpContext);
+        // Per-token revocation of the presented session, on top of the
+        // SessionVersion revoke-all below.
+        auth.RevokeToken(claims?.Jti,
+            DateTimeOffset.UtcNow.AddHours(UserAuthService.LifetimeHours));
         bool guestSessionDeleted = false;
         if (claims is not null)
         {

@@ -577,6 +577,58 @@ public sealed class ManualSecurityScenarioTests(SecurityFactory factory)
         Assert.DoesNotContain(SecurityFactory.AuthSigningKey, body);
     }
 
+    // ── MSEC303 per-token revocation ────────────────────────────────────
+
+    [Fact]
+    public async Task Msec303_RevokedSessionToken_Rejected_OtherSessionStillWorks()
+    {
+        string revoked = await AdminAAsync();
+        string other = await AdminAAsync();
+        Assert.NotEqual(revoked, other);
+        Assert.Equal(HttpStatusCode.OK,
+            (await SendAsync(HttpMethod.Get, "/api/auth/me", revoked)).StatusCode);
+
+        // Revoke exactly the first token's jti in the app's real
+        // ITokenRevocationStore (same store PersonaTokenMinter uses).
+        string payload = revoked.Split('.')[1];
+        payload = payload.Replace('-', '+').Replace('_', '/');
+        payload = payload.PadRight(payload.Length + (4 - payload.Length % 4) % 4, '=');
+        using JsonDocument doc = JsonDocument.Parse(Convert.FromBase64String(payload));
+        string jti = doc.RootElement.GetProperty("jti").GetString()!;
+        var store = factory.Services
+            .GetRequiredService<Muonroi.Auth.Jwt.ITokenRevocationStore>();
+        store.Revoke(jti, DateTime.UtcNow.AddHours(12));
+
+        Assert.Equal(HttpStatusCode.Unauthorized,
+            (await SendAsync(HttpMethod.Get, "/api/auth/me", revoked)).StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized,
+            (await SendAsync(HttpMethod.Get, "/api/api-keys", revoked)).StatusCode);
+        // Per-token, not per-user: the second session is untouched.
+        Assert.Equal(HttpStatusCode.OK,
+            (await SendAsync(HttpMethod.Get, "/api/auth/me", other)).StatusCode);
+
+        // Evidence for the 4 documented MSEC303 model mismatches in the
+        // full audit: capabilities / cep-status / rulesets are PUBLIC
+        // endpoints - anonymous gets the same 200, and a revoked token
+        // is pinned back to the public seed tenant, never its own.
+        foreach (string path in new[]
+                 {
+                     "/api/rule-depth/capabilities", "/api/rule-depth/cep/status",
+                     "/api/rule-depth/rulesets"
+                 })
+        {
+            Assert.Equal(HttpStatusCode.OK,
+                (await SendAsync(HttpMethod.Get, path)).StatusCode);
+            Assert.Equal(HttpStatusCode.OK,
+                (await SendAsync(HttpMethod.Get, path, revoked)).StatusCode);
+        }
+        HttpResponseMessage rulesets = await SendAsync(
+            HttpMethod.Get, "/api/rule-depth/rulesets", revoked);
+        string rulesetsBody = await BodyAsync(rulesets);
+        Assert.Contains("\"tenantId\":\"default\"", rulesetsBody);
+        Assert.DoesNotContain(PersonaAdapter.TenantA, rulesetsBody);
+    }
+
     // ── Quota race ──────────────────────────────────────────────────────
 
     [Fact]
