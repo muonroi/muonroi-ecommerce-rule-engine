@@ -11,13 +11,13 @@
     <PackageReference Include="xunit.runner.visualstudio" Version="2.8.2" />
     <PackageReference Include="Microsoft.AspNetCore.Mvc.Testing" Version="8.0.24" />
     <PackageReference Include="Microsoft.AspNetCore.SignalR.Client" Version="8.0.24" />
-    <PackageReference Include="Muonroi.RuleEngine.Testing" Version="3.1.0-dev" />
+    <PackageReference Include="Muonroi.RuleEngine.Testing" Version="3.1.0-dev-static" />
     <!-- Muonroi Security Testing: OSS static gate MSEC001-MSEC004 + boundary
          runner (Apache-2.0) and the Enterprise runtime audit MSEC101-107
          (commercial, gated by security.runtime_audit license capability;
          only executes when the app's real license state grants it). -->
-    <PackageReference Include="Muonroi.SecurityTesting" Version="3.1.0-dev" />
-    <PackageReference Include="Muonroi.SecurityTesting.Enterprise" Version="3.1.0-dev" />
+    <PackageReference Include="Muonroi.SecurityTesting" Version="3.1.0-dev-static" />
+    <PackageReference Include="Muonroi.SecurityTesting.Enterprise" Version="3.1.0-dev-static" />
   </ItemGroup>
   <ItemGroup>
     <None Include="Golden\*.json" CopyToOutputDirectory="PreserveNewest" />

@@ -195,6 +195,11 @@ public sealed class SecurityEndpointDeclarations : IApplicationModelConvention
         // Wizard khuyến mãi: preview = public demo tính thử trên đơn mẫu
         // (TenantScope chặn tenant riêng tư); save như lưu quy trình.
         ["POST api/studio/promotion-wizard/preview"] = null,
+        // Phân tích tĩnh luật trước xuất bản: read-only, tenant-scoped
+        // như preview/simulate; không ghi dữ liệu.
+        ["POST api/studio/rule-analysis/workflow"] = null,
+        ["POST api/studio/rule-analysis/decision-table"] = null,
+        ["POST api/studio/rule-analysis/promotion-wizard"] = null,
         ["POST api/studio/promotion-wizard/save"] = Permissions.WorkflowsManage,
         // P5-A khuyến mãi tự động không mã: xem danh sách như xem quy
         // trình (TenantScope chặn tenant riêng tư); bật/tắt như sửa quy trình.

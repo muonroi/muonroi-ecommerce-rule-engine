@@ -32,7 +32,8 @@ public sealed class StudioController(
     LicenseState licenseState,
     LicenseBootstrap.LicenseMaterial licenseMaterial,
     UserAuthService userAuth, TenantScope tenantScope,
-    BillingService billing, AuditService audit) : ControllerBase
+    BillingService billing, AuditService audit,
+    RuleStaticAnalysisService ruleAnalysis) : ControllerBase
 {
     // ── Templates & capabilities ────────────────────────────────────────────
     [HttpGet("workflow-templates")]
@@ -332,6 +333,19 @@ public sealed class StudioController(
         input.TenantId = scope.TenantId!;
         var errors = ValidateGenericGraph(input.Graph);
         if (errors.Count > 0) return BadRequest(new { errors });
+        // Static rule analysis before publish (branch A): warnings never
+        // block and drafts are never blocked; only a severe conflict
+        // (same conditions, different results / hit-policy violation in a
+        // referenced decision table) refuses the publish.
+        RuleStaticAnalysisService.Report staticAnalysis =
+            await ruleAnalysis.AnalyzeGraphAsync(input.TenantId, input.Graph, ct);
+        if (input.Status == "published" && staticAnalysis.HasBlockingConflicts)
+            return BadRequest(new
+            {
+                error = staticAnalysis.SummaryVi,
+                code = "static-analysis-conflict",
+                staticAnalysis
+            });
         // QuotaGate covers isNewName + quota check + save atomically.
         using IDisposable quotaLock = await QuotaGate.AcquireAsync(ct);
         // New workflow name = new quota slot; saving a new version is free.
@@ -397,11 +411,13 @@ public sealed class StudioController(
             "Workflow", def.Id.ToString(), isSuccess: true, newStatus: def.Status,
             extraData: new { name = def.Name, version = def.Version, tenant = def.TenantId });
         return Created($"/api/studio/workflows/{def.Id}",
-            WorkflowDto(def, publishedVersion: publishedVersion));
+            WorkflowDto(def, publishedVersion: publishedVersion,
+                staticAnalysis: staticAnalysis));
     }
 
     public static object WorkflowDto(WorkflowDefinition w, bool secretCleared = false,
-        int? publishedVersion = null)
+        int? publishedVersion = null,
+        RuleStaticAnalysisService.Report? staticAnalysis = null)
     {
         string triggerType = "manual";
         string? scheduleCron = null;
@@ -450,7 +466,10 @@ public sealed class StudioController(
             // Secrets never leave the server: webhook secret / literal
             // auth headers are masked (see GraphSecretRedactor). Saving
             // the mask back keeps the stored value.
-            Graph = GraphSecretRedactor.RedactJson(w.GraphJson)
+            Graph = GraphSecretRedactor.RedactJson(w.GraphJson),
+            // Pre-publish static-analysis findings (save response only;
+            // null on list/get so payloads stay lean).
+            StaticAnalysis = staticAnalysis
         };
     }
 

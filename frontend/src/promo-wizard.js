@@ -14,6 +14,7 @@ import { ensureQuotaForNewWorkflow, loadMyWorkflows, loadSavedWorkflows, openSav
 import { $, debounce, esc, idempotencyKeyFor, money, toast } from './util.js';
 import { icon } from './icons.js';
 import { mountGoldenPanel } from './golden-orders.js';
+import { confirmPromotionPublish } from './rule-analysis.js';
 
 const TIERS = [['', 'Mọi hạng khách'], ['standard', 'Thường'], ['silver', 'Bạc'],
   ['gold', 'Vàng'], ['vip', 'VIP']];
@@ -159,6 +160,9 @@ function previewHtml(result) {
 }
 
 async function savePromo(status) {
+  // Kiểm tra tĩnh trước xuất bản: trùng/cộng dồn với khuyến mãi đang
+  // bật thì cảnh báo và hỏi; lưu nháp không hỏi.
+  if (status === 'published' && !await confirmPromotionPublish(formValues())) return;
   const btnDraft = $('promoSaveDraft'), btnPublish = $('promoPublish');
   btnDraft.disabled = btnPublish.disabled = true;
   try {

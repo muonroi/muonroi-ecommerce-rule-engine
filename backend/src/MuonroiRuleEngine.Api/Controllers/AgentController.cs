@@ -30,6 +30,7 @@ public sealed class AgentController(
     HttpNodeExecutor httpExecutor,
     BillingService billing,
     AuditService audit,
+    RuleStaticAnalysisService ruleAnalysis,
     Muonroi.Logging.Abstractions.IMLog<AgentController> log) : ControllerBase
 {
     private static readonly ConcurrentDictionary<string, List<DateTime>> RateWindow = new();
@@ -276,6 +277,17 @@ public sealed class AgentController(
             {
                 error = "Graph chưa hợp lệ — sửa các lỗi rồi gửi lại.",
                 validation = ReportDto(report)
+            });
+        // Same static-analysis publish gate as Studio (branch A): a
+        // severe rule conflict refuses publish:true; drafts/warnings pass.
+        RuleStaticAnalysisService.Report staticAnalysis =
+            await ruleAnalysis.AnalyzeGraphAsync(input.TenantId, input.Graph, ct);
+        if (input.Publish && staticAnalysis.HasBlockingConflicts)
+            return BadRequest(new
+            {
+                error = staticAnalysis.SummaryVi,
+                code = "static-analysis-conflict",
+                staticAnalysis
             });
         // Same quota gate as Studio/wizard saves (P5-C): a new workflow
         // name from the Agent API counts against the plan, and a block is

@@ -10,6 +10,7 @@ import { loadRuns } from './runs-logs.js';
 import { factsFromRows, renderSimPanel } from './simulation.js';
 import { $, confirmDialog, esc, fmtDateTime, promptDialog, toast } from './util.js';
 import { SECRET_MASK, webhookAuthHeaders } from './workflow-utils.js';
+import { confirmWorkflowPublish } from './rule-analysis.js';
 
 /* ───────────────────────── Templates / save / load ───────────────────────── */
 /* Thay graph trên canvas (mở mẫu/mở quy trình đã lưu) khi đang có nháp
@@ -186,6 +187,9 @@ export async function saveWorkflow(status) {
   if (isNewWorkflow && !await warnQuotaBeforeCreate(
       status === 'published' ? 'Xuất bản quy trình mới này' : 'Lưu quy trình mới này',
       name)) return;
+  // Kiểm tra tĩnh luật trước xuất bản: cảnh báo thì hỏi (vẫn xuất bản
+  // được), xung đột nghiêm trọng thì dừng ở lại sửa. Lưu nháp không hỏi.
+  if (status === 'published' && !await confirmWorkflowPublish(S.graph)) return;
   try {
     const saved = await client().workflows.save({
       tenantId: currentTenantId(), name: $('wfName').value.trim() || 'Quy trình của tôi',
