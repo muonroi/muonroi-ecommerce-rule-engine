@@ -68,12 +68,15 @@ public sealed class UserAuthService
 
     private readonly byte[] _signingKey;
     private readonly TimeProvider _time;
+    private readonly Muonroi.Auth.Jwt.ITokenRevocationStore? _revocation;
 
     public UserAuthService(IConfiguration configuration,
         Muonroi.Logging.Abstractions.IMLog<UserAuthService> log,
-        TimeProvider? timeProvider = null)
+        TimeProvider? timeProvider = null,
+        Muonroi.Auth.Jwt.ITokenRevocationStore? revocation = null)
     {
         _time = timeProvider ?? TimeProvider.System;
+        _revocation = revocation;
         string? configured = configuration["Auth:SigningKey"]
             ?? configuration["UiActivation:SigningKey"];
         if (string.IsNullOrWhiteSpace(configured))
@@ -97,7 +100,7 @@ public sealed class UserAuthService
         bool IsGuest = false, DateTime? DemoExpiresAt = null,
         int? ImpersonatedById = null, string? ImpersonatedByEmail = null,
         string[]? OrgPermissions = null, int? OrgUnitId = null,
-        int SessionVersion = 0)
+        int SessionVersion = 0, string? Jti = null)
     {
         public string[] PermissionsList =>
             Permissions.For(Role, IsHostAdmin, ExplicitPermissions, OrgPermissions);
@@ -218,13 +221,17 @@ public sealed class UserAuthService
                 claims.ImpersonatedById, claims.ImpersonatedByEmail),
             StatusCodes.Status200OK, null);
     }
-    public sealed record IssuedSession(string Token, DateTimeOffset ExpiresAt);
+    public sealed record IssuedSession(
+        string Token, DateTimeOffset ExpiresAt, string Jti = "");
 
     public IssuedSession Issue(AppUser user,
         AppUser? impersonator = null)
     {
         DateTimeOffset now = _time.GetUtcNow();
         DateTimeOffset expiresAt = now.AddHours(LifetimeHours);
+        // Per-token id so a single session can be revoked (logout,
+        // security probe) without bumping SessionVersion for everyone.
+        string jti = Guid.NewGuid().ToString("N");
         string header = Base64UrlEncode(JsonSerializer.SerializeToUtf8Bytes(
             new { alg = "HS256", typ = "JWT" }));
         string payload = Base64UrlEncode(JsonSerializer.SerializeToUtf8Bytes(new
@@ -237,6 +244,7 @@ public sealed class UserAuthService
             hostAdmin = user.IsHostAdmin,
             permissions = FromUser(user).PermissionsList,
             guest = user.IsGuest,
+            jti,
             sv = user.SessionVersion,
             impBy = impersonator?.Id,
             impEmail = impersonator?.Email,
@@ -246,7 +254,8 @@ public sealed class UserAuthService
             exp = expiresAt.ToUnixTimeSeconds()
         }));
         string signingInput = $"{header}.{payload}";
-        return new IssuedSession($"{signingInput}.{Base64UrlEncode(Sign(signingInput))}", expiresAt);
+        return new IssuedSession(
+            $"{signingInput}.{Base64UrlEncode(Sign(signingInput))}", expiresAt, jti);
     }
 
     /// <summary>Resolve the signed-in user from Bearer header or session cookie.</summary>
@@ -310,6 +319,17 @@ public sealed class UserAuthService
                       root.TryGetProperty("sub", out JsonElement sub) &&
                       int.TryParse(sub.GetString(), out id);
             if (!ok) return null;
+            string? jti = root.TryGetProperty("jti", out JsonElement jtiEl) &&
+                          jtiEl.ValueKind == JsonValueKind.String
+                ? jtiEl.GetString() : null;
+            // Per-token revocation (MSEC303 post-revoke replay): a token
+            // whose jti was revoked (logout / explicit revoke) is dead
+            // even before exp and even if SessionVersion still matches.
+            // Logout identification (ignoreExpiry) skips this so an
+            // already-revoked token can still be cleaned up idempotently.
+            if (!ignoreExpiry && jti is not null &&
+                _revocation?.IsRevoked(jti) == true)
+                return null;
             return new SessionUser(id,
                 root.GetProperty("email").GetString() ?? "",
                 root.TryGetProperty("name", out JsonElement name) ? name.GetString() ?? "" : "",
@@ -327,12 +347,21 @@ public sealed class UserAuthService
                 null, null,
                 root.TryGetProperty("sv", out JsonElement sv) &&
                     sv.ValueKind == JsonValueKind.Number && sv.TryGetInt32(out int svValue)
-                    ? svValue : 0);
+                    ? svValue : 0,
+                jti);
         }
         catch (Exception ex) when (ex is FormatException or JsonException or KeyNotFoundException)
         {
             return null;
         }
+    }
+
+    /// <summary>Revoke one session token by jti (no-op without a store
+    /// or jti; SessionVersion bump remains the revoke-all mechanism).</summary>
+    public void RevokeToken(string? jti, DateTimeOffset expiresAt)
+    {
+        if (!string.IsNullOrWhiteSpace(jti))
+            _revocation?.Revoke(jti, expiresAt.UtcDateTime);
     }
 
     public void SetSessionCookie(HttpContext context, IssuedSession session) =>

@@ -47,6 +47,22 @@ What the script does:
 The `.nupkg` files and the manifest are gitignored; only
 `local-feed/README.md`, the script, and `nuget.config` are committed.
 
+## Mixed pin (2026-12-22, branch p7-e-security-enterprise)
+
+Five packages were repacked from muonroi-building-block `develop`
+**`1d19d1b2`** (SecurityTesting Waves 1-12) over the 182ab6fa feed:
+`Muonroi.AspNetCore`, `Muonroi.SecurityTesting`,
+`Muonroi.SecurityTesting.Abstractions`,
+`Muonroi.SecurityTesting.Enterprise`,
+`Muonroi.SecurityTesting.Extensions.Muonroi` (verify via the
+`<repository commit=...>` in each `.nuspec`). The other 51 packages
+remain at 182ab6fa. Re-running `scripts/build-local-feed.sh` at its
+current pin would overwrite the five newer packages with 182ab6fa
+builds — move the script pin to 1d19d1b2 (repacking all 56) before
+the next feed rebuild. After repacking same-version packages, delete
+their `~/.nuget/packages/<id>/3.1.0-dev` cache entries or restore
+silently keeps the old binaries.
+
 ## How resolution stays honest
 
 The repo-root `nuget.config` uses package source mapping:

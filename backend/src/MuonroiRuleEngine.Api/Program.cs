@@ -345,6 +345,11 @@ builder.Services.AddScoped<AiWorkflowBuilder>();
 builder.Services.AddSingleton<UiContractService>();
 builder.Services.AddSingleton<UiActivationTokenService>();
 builder.Services.AddSingleton<UserAuthService>();
+// Per-token session revocation (jti) via the building-block store.
+// In-memory = single instance (demo VPS); multi-instance deployments
+// must swap in Muonroi.Auth RedisTokenRevocationStore.
+builder.Services.AddSingleton<Muonroi.Auth.Jwt.ITokenRevocationStore,
+    Muonroi.Auth.Jwt.TokenRevocationStore>();
 // Credentials vault + real email/Slack (docs/CREDENTIALS-VAULT.md):
 // Muonroi.Secrets resolves named secrets from configuration (Vault:Key,
 // {{env:}} fallbacks); Muonroi.Integration.Connectors provides the SMTP /
