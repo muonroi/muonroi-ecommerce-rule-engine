@@ -617,7 +617,23 @@ else
     app.MapControllers();
 app.MapHub<StudioHub>("/hubs/studio")
     .WithMetadata(new Muonroi.AspNetCore.Attributes.AuthorizePermissionAttribute(
-        MuonroiRuleEngine.Api.Services.Permissions.DashboardView));
+        MuonroiRuleEngine.Api.Services.Permissions.DashboardView))
+    // Real gate, not just metadata (MSEC112): anonymous negotiate/connect
+    // is rejected with 401 before SignalR issues a connection token. The
+    // session check mirrors StudioHub.ResolveUser (cookie/Bearer session,
+    // or ?access_token= for browser WebSocket clients).
+    .AddEndpointFilter(async (context, next) =>
+    {
+        HttpContext http = context.HttpContext;
+        var auth = http.RequestServices.GetRequiredService<UserAuthService>();
+        if (auth.Resolve(http) is not null ||
+            auth.TryValidate(http.Request.Query["access_token"]) is not null)
+            return await next(context);
+        return Results.Json(new
+        {
+            error = "Bạn cần đăng nhập để dùng tính năng realtime của Studio."
+        }, statusCode: StatusCodes.Status401Unauthorized);
+    });
 app.MapGet("/health", () => Results.Ok(new { status = "Healthy", service = "muonroi-rule-engine" }))
     .WithMetadata(new Muonroi.Core.Abstractions.SecurityTesting.MPublicEndpointAttribute(
         "Liveness probe for the reverse proxy / container healthcheck; no data."));

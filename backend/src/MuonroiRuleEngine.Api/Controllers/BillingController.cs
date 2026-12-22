@@ -1,4 +1,6 @@
 using System.Globalization;
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
@@ -12,8 +14,8 @@ namespace MuonroiRuleEngine.Api.Controllers;
 /// and labelled as such everywhere: no card is collected and no external
 /// payment call happens. When real payment opens it will be Vietnamese
 /// rails — chuyển khoản ngân hàng / VNPay / MoMo (not Stripe). The seam is
-/// POST /api/billing/webhook/payment (signature verification TODO when a
-/// real VNPay/MoMo/bank adapter + webhook secret are configured; the old
+/// POST /api/billing/webhook/payment (HMAC signature verification via
+/// Billing:PaymentWebhookSecret; unconfigured → 503, nothing accepted; the old
 /// webhook/stripe path stays as a legacy alias) plus the
 /// Muonroi.Billing.Abstractions.IBillingProvider record-only rail.
 /// </summary>
@@ -245,11 +247,15 @@ public sealed class BillingController(
 
     /// <summary>
     /// Payment webhook STUB for the future Vietnamese rails (chuyển khoản
-    /// ngân hàng / VNPay / MoMo): accepts the event shape and logs the type,
-    /// but does not mutate subscriptions until a real adapter with signature
-    /// verification (Billing:PaymentWebhookSecret) is configured. Never
-    /// trust unsigned payloads in production. webhook/stripe is a legacy
-    /// alias kept only so old integrations/tests do not break.
+    /// ngân hàng / VNPay / MoMo). It never mutates subscriptions, and it
+    /// must not acknowledge forged events either (MSEC203):
+    ///  - no Billing:PaymentWebhookSecret configured → 503, nothing accepted;
+    ///  - secret configured → the caller must send X-Webhook-Signature =
+    ///    hex HMAC-SHA256(secret, raw body); mismatch → 401;
+    ///  - valid signature → 200 stub acknowledgement (still no mutation
+    ///    until a real adapter lands).
+    /// webhook/stripe is a legacy alias kept only so old integrations do
+    /// not break.
     /// </summary>
     [HttpPost("webhook/payment")]
     [HttpPost("webhook/stripe")]
@@ -269,16 +275,44 @@ public sealed class BillingController(
         {
             return BadRequest(new { error = "Payload webhook chưa đúng JSON." });
         }
-        bool secretConfigured =
-            !string.IsNullOrWhiteSpace(configuration["Billing:PaymentWebhookSecret"]);
-        log.Info("Payment webhook stub received event {EventType}; signature verification " +
-                 "configured: {Configured} (stub: no subscription mutation)",
-            eventType ?? "unknown", secretConfigured);
+        string? secret = configuration["Billing:PaymentWebhookSecret"];
+        if (string.IsNullOrWhiteSpace(secret))
+        {
+            log.Warn("Payment webhook rejected: Billing:PaymentWebhookSecret " +
+                     "is not configured, so no event is accepted (stub).");
+            return StatusCode(StatusCodes.Status503ServiceUnavailable, new
+            {
+                received = false, stub = true, eventType,
+                error = "Cổng thanh toán thật (chuyển khoản/VNPay/MoMo) chưa được " +
+                        "cấu hình nên hệ thống chưa nhận sự kiện webhook nào. " +
+                        "Thanh toán trong bản demo vẫn là giả lập."
+            });
+        }
+        string? signature = Request.Headers["X-Webhook-Signature"].FirstOrDefault()?.Trim();
+        byte[] expected = HMACSHA256.HashData(
+            Encoding.UTF8.GetBytes(secret), Encoding.UTF8.GetBytes(raw));
+        byte[]? provided = null;
+        if (!string.IsNullOrWhiteSpace(signature))
+        {
+            try { provided = Convert.FromHexString(signature); }
+            catch (FormatException) { provided = null; }
+        }
+        if (provided is null ||
+            !CryptographicOperations.FixedTimeEquals(expected, provided))
+        {
+            log.Warn("Payment webhook rejected: missing/invalid X-Webhook-Signature.");
+            return StatusCode(StatusCodes.Status401Unauthorized, new
+            {
+                received = false, stub = true, eventType,
+                error = "Chữ ký webhook không hợp lệ nên sự kiện bị từ chối."
+            });
+        }
+        log.Info("Payment webhook stub received verified event {EventType} " +
+                 "(stub: no subscription mutation)", eventType ?? "unknown");
         return Ok(new
         {
             received = true, stub = true, eventType,
-            note = "Webhook stub: chưa nối cổng thanh toán thật (chuyển khoản/VNPay/MoMo) " +
-                   "nên sự kiện chỉ được ghi nhận, " +
+            note = "Webhook stub: chữ ký hợp lệ, sự kiện chỉ được ghi nhận, " +
                    "chưa thay đổi subscription."
         });
     }

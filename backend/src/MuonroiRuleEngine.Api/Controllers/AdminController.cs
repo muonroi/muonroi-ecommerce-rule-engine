@@ -76,11 +76,17 @@ public sealed class AdminController(AppDbContext db, TenantScope tenantScope) : 
     {
         TenantScope.Result scope = await tenantScope.ResolveAsync(db, HttpContext, tenantId, ct);
         if (!scope.Ok) return scope.Error!;
-        return Ok(await db.Promotions.AsNoTracking()
+        // Latest version per code. Group in memory: the server-side
+        // GroupBy+First projection throws EmptyProjectionMember on the
+        // EF Core version the new Muonroi packages bring in, and a shop's
+        // promotion list is small.
+        var all = await db.Promotions.AsNoTracking()
             .Where(p => p.TenantId == scope.TenantId)
-            .GroupBy(p => p.Code)
-            .Select(g => g.OrderByDescending(p => p.Version).First())
-            .OrderBy(p => p.Code).ToListAsync(ct));
+            .OrderByDescending(p => p.Version)
+            .ToListAsync(ct);
+        return Ok(all.GroupBy(p => p.Code)
+            .Select(g => g.First())
+            .OrderBy(p => p.Code).ToList());
     }
 
     [HttpGet("rule-definitions/{code}/versions")]

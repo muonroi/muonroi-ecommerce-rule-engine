@@ -217,8 +217,10 @@ public sealed class CoreDemoCApiTests(ApiFactory factory) : IClassFixture<ApiFac
 
         var orders = await SendAsync(token, HttpMethod.Get,
             $"/api/dynamic/orders?tenantId={tenantId}");
+        // Seeded sample orders carry no "code" field; match defensively.
         Assert.Single(orders.Body.EnumerateArray(), o =>
-            o.GetProperty("data").GetProperty("code").GetString() == orderCode);
+            o.GetProperty("data").TryGetProperty("code", out JsonElement code)
+            && code.GetString() == orderCode);
     }
 
     [Fact]

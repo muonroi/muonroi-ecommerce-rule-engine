@@ -1,4 +1,6 @@
+using System.Text.Encodings.Web;
 using System.Text.Json;
+using System.Text.Unicode;
 using Microsoft.AspNetCore.Mvc;
 using Muonroi.RuleEngine.Abstractions.Execution;
 
@@ -35,8 +37,14 @@ public static class IdempotentResponses
         public Stored Stored { get; } = stored;
     }
 
+    // Match MVC's JsonOptions exactly (camelCase + UnicodeRanges.All
+    // encoder): stored/replayed bodies must be byte-identical to what the
+    // controller would have returned, Vietnamese text unescaped.
     private static readonly JsonSerializerOptions JsonOptions =
-        new(JsonSerializerDefaults.Web);
+        new(JsonSerializerDefaults.Web)
+        {
+            Encoder = JavaScriptEncoder.Create(UnicodeRanges.All)
+        };
 
     /// <summary>The caller's key, or null when absent/blank. Throws
     /// <see cref="ArgumentException"/> with a Vietnamese message for a

@@ -222,12 +222,15 @@ public sealed class SaasBatchTests(ApiFactory factory) : IClassFixture<ApiFactor
             }, token);
         Assert.Equal(HttpStatusCode.Created, afterStatus);
 
-        // Stripe webhook stub acknowledges without mutating.
+        // Payment webhook stub must not acknowledge forged events: with no
+        // Billing:PaymentWebhookSecret configured it rejects with 503
+        // (MSEC203) and mutates nothing.
         var (hookStatus, hook) = await SendAsync(HttpMethod.Post,
             "/api/billing/webhook/stripe",
             new { type = "checkout.session.completed" });
-        Assert.Equal(HttpStatusCode.OK, hookStatus);
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, hookStatus);
         Assert.True(hook.GetProperty("stub").GetBoolean());
+        Assert.False(hook.GetProperty("received").GetBoolean());
     }
 
     [Fact]

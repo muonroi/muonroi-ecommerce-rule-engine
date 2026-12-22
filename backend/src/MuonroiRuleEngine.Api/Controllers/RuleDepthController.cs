@@ -88,6 +88,29 @@ public sealed class RuleDepthController(
         {
             return BadRequest(new { error = ex.Message });
         }
+        catch (Muonroi.Core.Abstractions.Exceptions.MException ex)
+        {
+            // The new core validates tenant/workflow segments and versions
+            // itself and throws MInternalException/MArgumentException for
+            // bad caller input (invalid characters, version <= 0, unknown
+            // ruleset). That is a 400 for the shop owner, not a 500.
+            return BadRequest(new { error = FriendlyCoreError(ex) });
+        }
+    }
+
+    private static string FriendlyCoreError(Exception ex)
+    {
+        string message = ex.Message;
+        if (message.Contains("invalid characters", StringComparison.OrdinalIgnoreCase))
+            return "Mã shop hoặc tên bộ quy tắc chứa ký tự không hợp lệ. " +
+                   "Hãy kiểm tra lại mã shop/tên bộ quy tắc rồi thử lại.";
+        if (message.Contains("Version must be greater than zero", StringComparison.OrdinalIgnoreCase))
+            return "Số phiên bản phải lớn hơn 0. Hãy chọn một phiên bản hợp lệ trong danh sách.";
+        if (message.Contains("not found", StringComparison.OrdinalIgnoreCase))
+            return "Không tìm thấy bộ quy tắc/phiên bản này trong shop của bạn. " +
+                   "Hãy tải lại danh sách rồi thử lại.";
+        return "Yêu cầu chưa hợp lệ nên hệ thống chưa thực hiện được. " +
+               $"Chi tiết từ engine: {message}";
     }
 
     // ── Control plane ────────────────────────────────────────────────────
@@ -98,8 +121,11 @@ public sealed class RuleDepthController(
     {
         TenantScope.Result scope = await tenantScope.ResolveAsync(db, HttpContext, tenantId, ct);
         if (!scope.Ok) return scope.Error!;
-        IReadOnlyList<string> names = await depth.ListRulesetsAsync(scope.TenantId!, ct);
-        return Ok(new { tenantId = scope.TenantId, rulesets = names });
+        return await RunAsync(async () =>
+        {
+            IReadOnlyList<string> names = await depth.ListRulesetsAsync(scope.TenantId!, ct);
+            return new { tenantId = scope.TenantId, rulesets = names };
+        });
     }
 
     [HttpPost("rulesets/publish")]
@@ -138,7 +164,8 @@ public sealed class RuleDepthController(
     {
         TenantScope.Result scope = await tenantScope.ResolveAsync(db, HttpContext, tenantId, ct);
         if (!scope.Ok) return scope.Error!;
-        return Ok(await depth.VersionsAsync(scope.TenantId!, workflowName, ct));
+        return await RunAsync(async () =>
+            await depth.VersionsAsync(scope.TenantId!, workflowName, ct));
     }
 
     [HttpPost("rulesets/{workflowName}/versions/{version:int}/decide")]
