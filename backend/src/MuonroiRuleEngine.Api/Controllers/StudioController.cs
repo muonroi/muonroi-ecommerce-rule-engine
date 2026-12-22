@@ -492,7 +492,29 @@ public sealed class StudioController(
         TenantScope.Result scope = await tenantScope.ResolveAsync(
             db, HttpContext, input.TenantId ?? "default", ct);
         if (!scope.Ok) return scope.Error!;
+        // MSEC102 (wave15 licensed audit): reporting a quota block writes
+        // audit state, so a signed-in user needs workflows.manage as
+        // declared. ApiKey/public-seed callers keep existing behaviour.
+        if (scope.User is { } quotaUser &&
+            !quotaUser.Has(Permissions.WorkflowsManage))
+            return StatusCode(StatusCodes.Status403Forbidden, new
+            {
+                error = "Tài khoản của bạn chưa có quyền quản lý quy trình " +
+                        "(workflows.manage). Hãy nhờ quản trị shop (Admin) " +
+                        "thực hiện hoặc cấp quyền."
+            });
         string tenantId = scope.TenantId!;
+        // MSEC201 (wave15): 8 concurrent quota-blocked reports produced
+        // 2 exceptions on the SQLite test host — CheckAsync mutates the
+        // shared in-memory quota tracker (reset + record snapshot) and
+        // the audit insert is a write; SQLite allows one writer at a
+        // time, so parallel reports raced into "database is locked"
+        // 500s. Serialize check+audit through the same QuotaGate as
+        // every other quota path (single-instance demo). On Postgres
+        // (live VPS) concurrent inserts would not lock each other out,
+        // but the shared tracker reset still needs the gate; the cost
+        // is negligible for this rare endpoint.
+        using IDisposable quotaLock = await QuotaGate.AcquireAsync(ct);
         BillingService.QuotaCheck quota =
             await billing.CheckAsync(tenantId, "workflow", ct);
         if (quota.Allowed)

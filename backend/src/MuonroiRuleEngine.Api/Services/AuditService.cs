@@ -130,18 +130,79 @@ public sealed partial class AuditService(AppDbContext db)
     [GeneratedRegex(@"(?i)\bBearer\s+[A-Za-z0-9._\-]{8,}")]
     private static partial Regex BearerPattern();
 
-    /// <summary>Last-line secret scrub for audit details shown to end
-    /// users: callers already record only name/last4, but a provider error
-    /// string must never smuggle a webhook URL or raw API key into the
-    /// Nhật ký page.</summary>
+    // MSEC307 (wave15): stack frames / exception detail must never reach
+    // the tenant Nhật ký (durable journal) — type names, method frames
+    // and source paths fingerprint the server internals. The full
+    // exception stays in the server-side console log (ECS provider);
+    // only this tenant-facing copy is scrubbed, at write time
+    // (DurableLogWriter / RecordAsync) and again on the way out
+    // (LogsController), so pre-existing rows are covered too.
+    [GeneratedRegex(@"(?im)^[ \t]*(?:at\s+[\w.$<>+\[\], ]+\(.*\)|---\s*End of .*|---\+.*)$")]
+    private static partial Regex StackFrameLinePattern();
+
+    [GeneratedRegex(@"(?i)\s*\|\s*[\w.]+(?:Exception|Error)\s*:.*$", RegexOptions.Singleline)]
+    private static partial Regex ExceptionTailPattern();
+
+    [GeneratedRegex(@"(?i)(?:^|\s)(?:[\w.]+\.)?[\w]+(?:Exception|Error)\s*:\s*[^\n]*")]
+    private static partial Regex ExceptionHeaderPattern();
+
+    [GeneratedRegex(@"(?i)\b[\w./\\-]+\.cs(?::line\s*\d+)?\b")]
+    private static partial Regex SourcePathPattern();
+
+    // MSEC307 (wave15 licensed audit): framework type/category names
+    // embedded in a log message (Microsoft.AspNetCore.Hosting...,
+    // System.InvalidOperationException, "StackTrace") fingerprint the
+    // server stack in the tenant Nhật ký just like a stack frame does.
+    [GeneratedRegex(@"(?i)\b(?:Microsoft\.(?:AspNetCore|EntityFrameworkCore|Extensions)|System)\.[\w.]+")]
+    private static partial Regex FrameworkTypePattern();
+
+    [GeneratedRegex(@"(?i)\bStackTrace\b")]
+    private static partial Regex StackTraceWordPattern();
+
+    [GeneratedRegex(@"[ \t]{2,}")]
+    private static partial Regex MultiSpacePattern();
+
+    /// <summary>Last-line scrub for audit/log details shown to end users:
+    /// secrets (callers already record only name/last4, but a provider
+    /// error string must never smuggle a webhook URL or raw API key into
+    /// the Nhật ký page) and exception/stack-trace detail (MSEC307).</summary>
     public static string SanitizeDetails(string? details, int maxLength = 600)
     {
         if (string.IsNullOrWhiteSpace(details)) return string.Empty;
-        string text = UrlPattern().Replace(details, "[địa chỉ đã ẩn]");
+        string text = StackFrameLinePattern().Replace(details, "");
+        text = ExceptionTailPattern().Replace(text, " | [chi tiết lỗi hệ thống đã ẩn]");
+        text = ExceptionHeaderPattern().Replace(text, " [chi tiết lỗi hệ thống đã ẩn]");
+        text = SourcePathPattern().Replace(text, "[đường dẫn mã nguồn đã ẩn]");
+        text = FrameworkTypePattern().Replace(text, "[chi tiết hệ thống đã ẩn]");
+        text = StackTraceWordPattern().Replace(text, "[chi tiết hệ thống đã ẩn]");
+        text = UrlPattern().Replace(text, "[địa chỉ đã ẩn]");
         text = ApiKeyPattern().Replace(text, "[khoá đã ẩn]");
         text = BearerPattern().Replace(text, "Bearer [đã ẩn]");
         text = SecretAssignmentPattern().Replace(text, "$1=[đã ẩn]");
+        // Collapse blank lines / double spaces left by removed frames.
+        text = string.Join("\n", text.Split('\n')
+            .Select(line => MultiSpacePattern().Replace(line, " ").Trim())
+            .Where(line => line.Length > 0));
         return text.Length <= maxLength ? text : text[..maxLength] + "…";
+    }
+
+    /// <summary>MSEC307: logger category shown in the tenant Nhật ký.
+    /// Framework categories (Microsoft.AspNetCore.Hosting.Diagnostics,
+    /// Microsoft.EntityFrameworkCore.Database.Command, System.*) reveal
+    /// server internals and are collapsed to a neutral label; app
+    /// categories keep only their last segment (the UI already displays
+    /// just that part).</summary>
+    public static string SanitizeCategory(string? category)
+    {
+        if (string.IsNullOrWhiteSpace(category)) return "Hệ thống";
+        string trimmed = category.Trim();
+        if (trimmed.StartsWith("Microsoft.", StringComparison.OrdinalIgnoreCase) ||
+            trimmed.StartsWith("System.", StringComparison.OrdinalIgnoreCase) ||
+            trimmed.StartsWith("Npgsql", StringComparison.OrdinalIgnoreCase))
+            return "Hệ thống";
+        int dot = trimmed.LastIndexOf('.');
+        return dot >= 0 && dot + 1 < trimmed.Length
+            ? trimmed[(dot + 1)..] : trimmed;
     }
 
     /// <summary>Actions whose merged-log level is Warning (see LevelFor);

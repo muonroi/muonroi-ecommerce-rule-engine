@@ -151,14 +151,104 @@ Kết quả (so vòng 2026-12-21: 126 endpoint / 410 persona / 220 IAST /
 - Full backend: 293/297; 4 fail là `wwwroot` frontend chưa build
   trong worktree (gitignored) — có từ trước, không liên quan.
 
+## Vòng chốt xanh Enterprise audit (wave15, 2026-12-22)
+
+Audit licensed trên VPS (main `355fcf6`, lõi develop `81d2f6f3`) cho 337
+finding, đa số false positive do SystemLogs (oracle lõi sửa riêng).
+Phần thật thuộc demo đã xử lý (`Wave15EnterpriseFixTests`):
+
+- **MSEC101×2 (agent manifest/list nhận RevokedToken) — sửa thật.**
+  PersonaAdapter gắn AgentApiKey cho owner kể cả khi persona đã revoke.
+  Nay adapter chỉ gắn key cho owner có session sống; đồng thời
+  `AgentController.Guard` fail-closed: request trình Bearer session demo
+  đã revoke/hết hạn/sai chữ ký thì 401 dù X-Api-Key đúng (agent thật chỉ
+  gửi key, không Bearer, không bị ảnh hưởng). Test: revoked+key → 401 ở
+  manifest + workflows list; key đơn độc / session sống+key → 200;
+  persona revoked qua adapter → 401, persona sống → 200.
+- **MSEC307×2 (Nhật ký lộ stack trace) — sửa thật.**
+  `AuditService.SanitizeDetails` nay scrub stack frame
+  (`at Ns.Type.Method() in …cs:line N`), dòng `--- End of … ---`,
+  header/tail exception (`System.XException: …`) và đường dẫn mã nguồn,
+  áp cả lúc ghi (DurableLogWriter/RecordAsync) lẫn lúc đọc/xuất
+  (LogsController GET + export CSV/JSON) nên dòng cũ trong DB cũng được
+  che. Chi tiết exception đầy đủ vẫn ở log console phía máy chủ (ECS),
+  không vào journal của tenant. Test unit + integration (dòng SystemLogs
+  chứa stack có sẵn → journal/export không còn dấu vết stack).
+- **MSEC204×2 (billing cancel/cancel-renewal lần hai trả 200) — quyết
+  định: giữ idempotent, documented.** Chuẩn API billing: huỷ gia hạn
+  retry/double-click không được lỗi hay áp hai lần. Cả hai endpoint nhất
+  quán: lần đầu lật `CancelAtPeriodEnd` + ghi 1 audit; lần sau 200 cùng
+  trạng thái cuối + `alreadyCancelled=true`, không audit trùng, không
+  đổi trạng thái. Không đổi sang 409. Test cả hai endpoint.
+- **MSEC201 (quota-blocked 8 request đồng thời → 2 exception trên test
+  host SQLite) — sửa thật.** Endpoint `POST
+  /api/studio/workflows/quota-blocked` trước đây không qua QuotaGate:
+  `CheckAsync` reset/ghi snapshot quota tracker dùng chung và audit
+  insert là write — SQLite single-writer nên request song song văng
+  "database is locked" 500. Nay serialize check+audit qua `QuotaGate`
+  như mọi đường quota khác, và connection SQLite được thêm
+  `Default Timeout=30` (busy_timeout) để write đồng thời xếp hàng thay
+  vì fail ngay. Trên Postgres (VPS demo live) insert đồng thời không
+  khoá nhau kiểu đó (row-level locking), nhưng reset tracker dùng chung
+  vẫn cần gate; chi phí không đáng kể cho endpoint hiếm này. Test: 16
+  report song song trên tenant Free đầy 5/5 → tất cả 200 blocked, đủ 16
+  audit, không 5xx.
+- MSEC303×4 (endpoint public rule-depth) giữ nguyên documented model
+  mismatch như vòng trước; MSEC103×12/201/204 trong persona run phần
+  lớn thuộc lớp SystemLogs false positive — không sửa mù.
+- Test thật (VPS, Docker SDK 9 + ASP.NET runtime 8, feed 3.1.0-dev):
+  `Wave15EnterpriseFixTests` 7/7; regression Security + durable audit +
+  quota/billing/agent 53/53; full backend 315/319 (4 fail là `wwwroot`
+  frontend chưa build trong bản copy test — có từ trước). Chưa chạy lại
+  licensed Enterprise audit (integrator chạy sau khi lõi xong).
+
+## Vòng integrator chốt xanh (2026-12-22, licensed audit chạy lại thật)
+
+Feed 3.1.0-dev pack lại từ lõi `9d53f86c`
+(`core/wave15-oracle-audit-exclude`: Wave15 oracle loại trừ passive
+log/audit/telemetry + QA C2 batch listener nhiều bảng + C3 InsideOut
+substantive override thắng cả CLR/table; xem `docs/LOCAL-NUGET-FEED.md`),
+56 package, manifest `core_sha=9d53f86c…`. Chạy trên VPS Docker SDK 9 +
+runtime 8 (không roll-forward net9), license Enterprise qua env-file,
+test host in-process cô lập, không đụng live container/DB.
+
+Kết quả licensed audit: từ 337 finding Blocking còn **14 finding, tất cả
+documented mismatch, 0 unexpected** — Enterprise persona run xanh
+(161 endpoint, 631 persona probe, 559 IAST probe, 38 business-logic
+probe, 9 finding documented) và full `MUONROI_SECURITY_FULL=1` xanh
+(1122 boundary mutation, 1941 business-logic/simulation probe, 741 flow
+chain, Unhandled5xx=0). Phân loại 14 finding còn lại: MSEC101×4
+TenantHeaderClaimMismatch (session tenant thắng, header bị bỏ qua),
+MSEC102×3 endpoint session-only, MSEC204×2 billing cancel idempotent
+(documented ở trên), MSEC303×4 endpoint public rule-depth + 1 Info
+webhook thanh toán 503 graceful. Không baseline mù: mỗi lớp có test tay
+chứng minh an toàn (`IsDocumentedModelMismatch` + Wave15 tests).
+
+Finding thật phát hiện thêm trong vòng này và đã sửa thật ở demo:
+MSEC102×2 (`golden-orders/capture`, `workflows/quota-blocked` khai
+`workflows.manage` nhưng không enforce — session 0 quyền ghi được;
+nay 403), MSEC307×2 (category logger framework
+`Microsoft.AspNetCore.*` lọt vào Nhật ký; nay `SanitizeCategory` +
+scrub marker framework trong message, cả lúc ghi lẫn đọc/export), và
+QA C1 crafted JWT (`{"iss":123,"scope":"user-session"}`, payload mảng)
+làm `PresentedSessionIsDead` ném 500; nay kiểm ValueKind/root Object và
+fail-closed 401 kể cả kèm AgentApiKey đúng.
+
+Test: lõi Wave15 59/59, Enterprise 237/237, OSS SecurityTesting
+171/171; demo Wave15 9/9, security suite (licensed) 34/34, full backend
+321/321 khi có wwwroot frontend build (chạy không license env như CI;
+có license env thì 5 test Free-fallback fail đúng kỳ vọng vì license
+thật đang bật). Quota concurrency kiểm trên Postgres thật (container
+tạm, không đụng DB live): guest Free đầy 5/5 workflow, 16 report
+quota-blocked song song → 16/16 HTTP 200 blocked, đủ 16 audit
+`quota.blocked`, không 5xx.
+
 ## Giới hạn
 
-- Enterprise MSEC101–110 (persona/IAST plugin) chưa chạy lại ở vòng
-  Waves 1-12 vì môi trường không có license `security.runtime_audit`;
-  chạy `MUONROI_SECURITY_FULL=1` trong môi trường có license env để
-  đóng phần này (test tự bật plugin khi licensed và assert persona
-  probe > 0). PersonaAdapter + seeder đã sẵn sàng, gồm cả
-  RevokedToken (jti revocation thật, xem trên).
+- Enterprise persona/IAST + full deep-simulation đã chạy licensed thật
+  ở vòng integrator trên và xanh (chỉ còn documented mismatch). Chạy
+  lại khi đổi bề mặt auth/endpoint: cần license env
+  `security.runtime_audit` + `MUONROI_SECURITY_FULL=1` cho full run.
 - Revocation store in-memory: restart là mất danh sách jti đã revoke
   (SessionVersion trong DB vẫn chặn token trước logout), và
   multi-instance cần Redis store của Muonroi.Auth.

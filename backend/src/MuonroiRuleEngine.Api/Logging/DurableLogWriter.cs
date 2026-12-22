@@ -163,7 +163,7 @@ public sealed class DurableLogWriter(
                     TenantId = string.IsNullOrWhiteSpace(e.TenantId)
                         ? null : e.TenantId,
                     Level = e.Level,
-                    Category = e.Category,
+                    Category = AuditService.SanitizeCategory(e.Category),
                     Message = AuditService.SanitizeDetails(e.Message, 2000),
                     CorrelationId = Prop(e, "CorrelationId"),
                     WorkflowRunId = Prop(e, "WorkflowRunId"),

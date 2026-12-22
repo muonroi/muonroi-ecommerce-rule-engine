@@ -251,7 +251,18 @@ builder.Services.AddDbContext<AppDbContext>(o =>
     if (connectionString.Contains("Host=", StringComparison.OrdinalIgnoreCase))
         o.UseNpgsql(connectionString);
     else
-        o.UseSqlite(connectionString);
+    {
+        // MSEC201 (wave15): SQLite is single-writer; without a busy
+        // timeout, concurrent writes (audit + durable log batch) fail
+        // instantly with "database is locked" instead of queueing.
+        // Default Timeout = busy_timeout seconds. Postgres (live VPS)
+        // needs no equivalent — row-level locking handles concurrency.
+        string sqlite = connectionString.Contains(
+                "Default Timeout", StringComparison.OrdinalIgnoreCase)
+            ? connectionString
+            : connectionString.TrimEnd(';') + ";Default Timeout=30";
+        o.UseSqlite(sqlite);
+    }
 });
 
 // Muonroi Rule Engine: orchestrator + compiled rules + source-generated rules + audit hook,

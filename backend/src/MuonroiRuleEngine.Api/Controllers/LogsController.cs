@@ -172,7 +172,8 @@ public sealed class LogsController(
         if (l.WorkflowRunId is not null) props["WorkflowRunId"] = l.WorkflowRunId;
         return new Entry(
             DateTime.SpecifyKind(l.CreatedAt, DateTimeKind.Utc), l.Level,
-            l.Category, AuditService.SanitizeDetails(l.Message, 2000),
+            AuditService.SanitizeCategory(l.Category),
+            AuditService.SanitizeDetails(l.Message, 2000),
             l.TenantId, "system", null, null, null, props);
     }
 

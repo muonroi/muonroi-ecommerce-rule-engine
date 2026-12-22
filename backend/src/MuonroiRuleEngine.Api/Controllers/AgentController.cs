@@ -31,6 +31,7 @@ public sealed class AgentController(
     BillingService billing,
     AuditService audit,
     RuleStaticAnalysisService ruleAnalysis,
+    UserAuthService userAuth,
     Muonroi.Logging.Abstractions.IMLog<AgentController> log) : ControllerBase
 {
     private static readonly ConcurrentDictionary<string, List<DateTime>> RateWindow = new();
@@ -43,6 +44,17 @@ public sealed class AgentController(
     /// <summary>Returns an error result when auth/rate-limit fails, else null.</summary>
     private IActionResult? Guard()
     {
+        // MSEC101 (wave15): a presented demo session that is revoked /
+        // expired / forged fails closed even next to a valid AgentApiKey —
+        // the key must not resurrect a dead session (post-revoke replay).
+        // Requests with no session Bearer (the normal agent shape) are
+        // unaffected; a live session + key also passes.
+        if (userAuth.PresentedSessionIsDead(HttpContext))
+            return Unauthorized(new
+            {
+                error = "Phiên đăng nhập kèm theo đã hết hạn hoặc đã bị thu hồi. " +
+                        "Hãy đăng nhập lại, hoặc gọi Agent API chỉ bằng X-Api-Key."
+            });
         string? expected = configuration["AgentApiKey"] ?? configuration["ApiKey"];
         if (string.IsNullOrWhiteSpace(expected))
             return StatusCode(StatusCodes.Status503ServiceUnavailable, new

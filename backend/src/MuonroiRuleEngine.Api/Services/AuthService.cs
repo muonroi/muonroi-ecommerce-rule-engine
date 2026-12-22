@@ -289,6 +289,55 @@ public sealed class UserAuthService
     public SessionUser? TryValidate(string? token) =>
         TryValidate(token, ignoreExpiry: false);
 
+    /// <summary>MSEC101 (wave15): true when the request PRESENTED a demo
+    /// session Bearer token (our issuer + user-session scope) that no
+    /// longer validates — revoked jti, expired, or bad signature. API-key
+    /// surfaces (Agent API) must fail closed on a dead presented session
+    /// instead of silently falling back to the key: a revoked persona
+    /// replaying its token next to a valid AgentApiKey is still a
+    /// post-revoke replay. No Bearer, or a Bearer that is not a demo
+    /// session token at all, returns false (the key alone governs, as
+    /// before — real agent clients send only X-Api-Key).</summary>
+    public bool PresentedSessionIsDead(HttpContext context)
+    {
+        string auth = context.Request.Headers.Authorization.ToString();
+        if (!auth.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase))
+            return false;
+        string token = auth["Bearer ".Length..].Trim();
+        string[] parts = token.Split('.');
+        if (parts.Length != 3) return false;
+        try
+        {
+            using JsonDocument payload =
+                JsonDocument.Parse(Base64UrlDecode(parts[1]));
+            JsonElement root = payload.RootElement;
+            // Crafted JWTs (QA wave15 C1): a non-object payload, or a
+            // payload claiming our session scope / issuer with
+            // non-string claim values ({"iss":123,...}), must fail
+            // closed (401), never throw InvalidOperationException out
+            // of GetString/TryGetProperty into a 500. A well-formed
+            // foreign JWT (different iss+scope strings) is not a demo
+            // session and the key alone still governs.
+            if (root.ValueKind != JsonValueKind.Object) return true;
+            bool scopeIsSession =
+                root.TryGetProperty("scope", out JsonElement scope) &&
+                scope.ValueKind == JsonValueKind.String &&
+                scope.GetString() == SessionScope;
+            bool issuerIsOurs =
+                root.TryGetProperty("iss", out JsonElement iss) &&
+                iss.ValueKind == JsonValueKind.String &&
+                iss.GetString() == UiActivationTokenService.Issuer;
+            bool claimsSession = scopeIsSession || issuerIsOurs;
+            return claimsSession && TryValidate(token) is null;
+        }
+        catch (Exception ex) when (ex is FormatException or JsonException
+                                        or InvalidOperationException)
+        {
+            // Unparseable presented JWT next to a key: fail closed.
+            return true;
+        }
+    }
+
     private SessionUser? TryValidate(string? token, bool ignoreExpiry)
     {
         if (string.IsNullOrWhiteSpace(token)) return null;
@@ -297,7 +346,9 @@ public sealed class UserAuthService
         try
         {
             using JsonDocument header = JsonDocument.Parse(Base64UrlDecode(parts[0]));
-            if (!header.RootElement.TryGetProperty("alg", out JsonElement alg) ||
+            if (header.RootElement.ValueKind != JsonValueKind.Object ||
+                !header.RootElement.TryGetProperty("alg", out JsonElement alg) ||
+                alg.ValueKind != JsonValueKind.String ||
                 alg.GetString() != "HS256")
                 return null;
             byte[] provided = Base64UrlDecode(parts[2]);
@@ -308,15 +359,20 @@ public sealed class UserAuthService
             using JsonDocument payload = JsonDocument.Parse(Base64UrlDecode(parts[1]));
             JsonElement root = payload.RootElement;
             int id = 0;
-            bool ok = root.TryGetProperty("iss", out JsonElement iss) &&
+            bool ok = root.ValueKind == JsonValueKind.Object &&
+                      root.TryGetProperty("iss", out JsonElement iss) &&
+                      iss.ValueKind == JsonValueKind.String &&
                       iss.GetString() == UiActivationTokenService.Issuer &&
                       root.TryGetProperty("scope", out JsonElement scope) &&
+                      scope.ValueKind == JsonValueKind.String &&
                       scope.GetString() == SessionScope &&
                       root.TryGetProperty("exp", out JsonElement exp) &&
+                      exp.ValueKind == JsonValueKind.Number &&
                       exp.TryGetInt64(out long expUnix) &&
                       (ignoreExpiry ||
                        expUnix > _time.GetUtcNow().ToUnixTimeSeconds()) &&
                       root.TryGetProperty("sub", out JsonElement sub) &&
+                      sub.ValueKind == JsonValueKind.String &&
                       int.TryParse(sub.GetString(), out id);
             if (!ok) return null;
             string? jti = root.TryGetProperty("jti", out JsonElement jtiEl) &&
@@ -350,7 +406,9 @@ public sealed class UserAuthService
                     ? svValue : 0,
                 jti);
         }
-        catch (Exception ex) when (ex is FormatException or JsonException or KeyNotFoundException)
+        catch (Exception ex) when (ex is FormatException or JsonException
+                                        or KeyNotFoundException
+                                        or InvalidOperationException)
         {
             return null;
         }
