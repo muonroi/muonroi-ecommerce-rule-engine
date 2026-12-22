@@ -25,10 +25,11 @@ dotnet build backend/MuonroiRuleEngine.sln
 
 What the script does:
 
-1. Pins core commit **`182ab6fa`** (the `develop` merge of
-   `core/rule-pdf-improvements`, i.e. DecisionTrace + hit policies +
-   idempotency/limits + PDF master-detail/AcroForm/export). If the object
-   is missing locally it fetches `develop` once. Override with `--ref`.
+1. Pins core commit **`903d3c60`** (branch `core/pdf-nested-anchor` on top
+   of `develop` `1d19d1b2` (which includes the `182ab6fa` merge: DecisionTrace + hit policies +
+   idempotency/limits + PDF master-detail/AcroForm/export + nested report
+   grouping + placeholder-anchored form fields). Re-pin to the merge commit
+   once that branch lands on `develop`. Override with `--ref`.
 2. Computes the package closure with `scripts/local-feed-closure.py`:
    every `Muonroi.*` package the demo references (Api + Tests projects),
    plus the transitive Muonroi closure, because packed `ProjectReference`s

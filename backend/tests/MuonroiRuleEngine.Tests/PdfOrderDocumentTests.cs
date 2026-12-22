@@ -11,10 +11,11 @@ using Xunit;
 namespace MuonroiRuleEngine.Tests;
 
 /// <summary>
-/// Core-demo-b: master-detail invoice (PdfReportBuilder), fillable AcroForm
-/// (PdfFormField) and Excel/Word export (IDocumentExporter) from the same
-/// order. Requires the Muonroi.Pdf build from muonroi-bb-core 56d2657e
-/// (local feed, branch A) — see the CHỜ FEED note in the Api csproj.
+/// Master-detail invoice with two-level grouping (PdfReportBuilder),
+/// placeholder-anchored fillable AcroForm (PdfFormField.AnchoredTo) and
+/// Excel/Word export (IDocumentExporter) from the same order. Requires the
+/// Muonroi.Pdf build from muonroi-bb-core branch core/pdf-nested-anchor
+/// (local feed) — see the CHỜ FEED note in OrderDocumentService.
 /// </summary>
 public sealed class PdfOrderDocumentUnitTests
 {
@@ -50,11 +51,13 @@ public sealed class PdfOrderDocumentUnitTests
         new("default", "Muonroi Demo Shop", "#0f766e", "VND", 500_000m, 0.3m, 70);
 
     [Fact]
-    public void InvoiceReport_GroupsByCategory_WithSubtotalsAndGrandTotal()
+    public void InvoiceReport_GroupsTwoLevels_WithSubtotalsAndGrandTotal()
     {
         PdfReportDocument report =
             OrderDocumentService.BuildInvoiceReport(Request(), Response(), Shop());
 
+        // Level 1: nhóm hàng; level 2: phân khúc giá.
+        Assert.Equal(2, report.GroupDepth);
         Assert.Equal(3, report.Groups.Count);
         Assert.Equal(new[] { "Thời trang", "Điện tử", "Làm đẹp" },
             report.Groups.Select(g => g.Key!).ToArray());
@@ -67,9 +70,23 @@ public sealed class PdfOrderDocumentUnitTests
         Assert.Equal(6m, report.GrandTotals[3]);
         Assert.Contains(report.MasterFields, f => f.Label == "TỔNG THANH TOÁN");
 
+        // Thời trang splits into two price bands: áo 600k (≥500k) and
+        // túi 250k×2 (200k–500k); band subtotals sum to the category subtotal.
+        PdfReportGroup fashion = report.Groups[0];
+        Assert.True(fashion.IsIntermediate);
+        Assert.Equal(new[] { "Từ 500.000đ trở lên", "200.000đ – dưới 500.000đ" },
+            fashion.Children.Select(g => g.Key!).ToArray());
+        Assert.Equal(600_000m, fashion.Children[0].Subtotals[4]);
+        Assert.Equal(500_000m, fashion.Children[1].Subtotals[4]);
+        Assert.Equal(fashion.Subtotals[4],
+            fashion.Children.Sum(c => c.Subtotals[4] ?? 0m));
+        Assert.All(fashion.Children, c => Assert.Equal(1, c.Level));
+
         string html = report.ToHtml();
         Assert.Contains("Nhóm hàng: Thời trang", html);
-        Assert.Contains("Tổng phụ — Thời trang", html);
+        Assert.Contains("Phân khúc giá: Từ 500.000đ trở lên", html);
+        Assert.Contains("Tổng phụ — Thời trang / Từ 500.000đ trở lên", html);
+        Assert.Contains("Tổng phụ — Thời trang<", html);
         Assert.Contains("Tổng tiền hàng", html);
         Assert.Contains("1.910.000", html); // vi-VN grouping
     }
@@ -88,7 +105,14 @@ public sealed class PdfOrderDocumentUnitTests
         Assert.Equal("payment_method", dropdown.Name);
         Assert.Equal("Thẻ ngân hàng", dropdown.DefaultValue); // card → thẻ
         Assert.Contains("Chuyển khoản", dropdown.Options);
-        Assert.All(fields, f => Assert.Equal(0, f.PageIndex));
+        // Every field is placeholder-anchored (no absolute coordinates):
+        // the template decides placement, size comes from the placeholder.
+        Assert.All(fields, f =>
+        {
+            Assert.NotNull(f.Anchor);
+            Assert.Equal(f.Name, f.Anchor!.Key);
+            Assert.True(f.Anchor.MatchPlaceholderSize);
+        });
     }
 }
 
@@ -146,6 +170,9 @@ public sealed class PdfOrderDocumentApiTests(ApiFactory factory) : IClassFixture
         Assert.Contains("customer_name", raw);
         Assert.Contains("payment_method", raw);
         Assert.Contains("agree_terms", raw);
+        // All 8 anchored fields resolved to real widgets.
+        Assert.Equal(8, System.Text.RegularExpressions.Regex
+            .Matches(raw, "/Subtype /Widget").Count);
     }
 
     [Fact]
