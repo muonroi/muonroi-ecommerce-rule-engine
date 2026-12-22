@@ -117,6 +117,7 @@ public sealed class DataExchangeController(
             {
                 result.Entity, result.TotalRows, result.Created, result.Updated,
                 result.Failed, result.Message,
+                result.WorkflowsTriggered, result.WorkflowsBlockedByQuota,
                 errors = result.Errors.Select(e => new { row = e.Row, message = e.Message })
             });
         }

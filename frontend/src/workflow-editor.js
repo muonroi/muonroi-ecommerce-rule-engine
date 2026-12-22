@@ -500,6 +500,16 @@ function panelProps(node) {
       break;
     }
     case 'webhook-trigger': {
+      const source = c.triggerSource || 'webhook';
+      props.fieldOptions = {
+        triggerSource: opt([['data','Khi có đơn mới trong Dữ liệu'],
+          ['webhook','Khi hệ thống khác gửi webhook'],
+          ['both','Cả hai: đơn mới trong Dữ liệu và webhook']]),
+        dataEntity: opt([['orders','Đơn hàng'],['products','Sản phẩm'],
+          ['customers','Khách hàng']])};
+      props.fieldVisibility = {
+        dataEntity: source !== 'webhook',
+        secret: source !== 'data'};
       const hook = webhookState();
       const secret = String(c.secret || '');
       const sample = factsFromRows();
@@ -517,7 +527,19 @@ function panelProps(node) {
               'Xoá trắng ô khoá rồi xuất bản lại sẽ bỏ bảo vệ bằng khoá.'
             : 'Khoá bí mật đã đặt. Chỉ chia sẻ khoá cho hệ thống gửi dữ liệu, không đăng công khai. ' +
               'Sau khi lưu/xuất bản, khoá sẽ không hiện lại nữa — hãy sao chép khoá ngay bây giờ nếu chưa lưu ở nơi an toàn.';
+      const sourceNote = source === 'data'
+        ? 'Nguồn kích hoạt: chỉ khi có dữ liệu mới trong mục Dữ liệu (tạo tay hoặc nhập Excel/CSV) ' +
+          'quy trình mới tự chạy — nhập lại/cập nhật bản ghi cũ không chạy lại, và webhook sẽ bị từ chối. ' +
+          'Xuất bản để kích hoạt; mỗi lượt chạy ghi ở Lịch sử chạy với nguồn “Đơn/dữ liệu mới trong Dữ liệu”.'
+        : source === 'both'
+          ? 'Nguồn kích hoạt: cả hai — có dữ liệu mới trong mục Dữ liệu (tạo tay hoặc nhập Excel/CSV; ' +
+            'nhập lại/cập nhật bản ghi cũ không chạy lại) và webhook từ hệ thống khác đều tự chạy quy trình. ' +
+            'Lịch sử chạy ghi rõ từng lượt đến từ nguồn nào.'
+          : 'Nguồn kích hoạt: chỉ webhook từ hệ thống khác. Muốn quy trình tự chạy khi có đơn mới ' +
+            'trong Dữ liệu (tạo tay hoặc nhập Excel/CSV), đổi “Nguồn kích hoạt” ở trên thành ' +
+            '“Khi có đơn mới trong Dữ liệu” hoặc “Cả hai” rồi xuất bản lại.';
       props.infoText = [
+        sourceNote,
         hook.published
           ? `Đã xuất bản. Địa chỉ webhook riêng của workflow này:\n${hook.url}\n` +
             'Đưa địa chỉ này cho hệ thống khác để họ gửi dữ liệu (JSON) vào; mỗi lần gửi, quy trình chạy thật một lần.'

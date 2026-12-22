@@ -175,7 +175,7 @@ public sealed class AgentController(
             {
                 new
                 {
-                    title = "Webhook đơn mới → đơn lớn thì gọi API và thông báo",
+                    title = "Đơn mới trong Dữ liệu hoặc webhook → đơn lớn thì thông báo đội vận hành",
                     graph = StudioDefaults.AutomationTemplate()
                 },
                 new

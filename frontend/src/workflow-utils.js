@@ -13,7 +13,7 @@ import { esc, fmtDateTime, money, planLabel } from './util.js';
 /* ───────────────────────── Node definitions ───────────────────────── */
 export const NODE_DEFS = {
   trigger:      {icon:'play', label:'Bắt đầu / Kích hoạt', group:'Bắt đầu', desc:'Khi dữ liệu thay đổi hoặc chạy tay', generic:true},
-  'webhook-trigger': {icon:'link', label:'Nhận webhook', group:'Bắt đầu', desc:'Hệ thống khác gửi dữ liệu tới địa chỉ riêng', generic:true},
+  'webhook-trigger': {icon:'link', label:'Đơn/dữ liệu mới hoặc webhook', group:'Bắt đầu', desc:'Đơn mới trong Dữ liệu, webhook từ hệ thống khác, hoặc cả hai', generic:true},
   'schedule-trigger': {icon:'clock', label:'Chạy theo lịch', group:'Bắt đầu', desc:'Tự chạy mỗi ngày / mỗi tuần / mỗi X phút', generic:true},
   'http-request': {icon:'globe', label:'Gọi API bên ngoài', group:'Tích hợp', desc:'Gọi Slack, CRM, hệ thống khác qua HTTP', generic:true},
   cart:         {icon:'cart', label:'Giỏ hàng', group:'Tính giá', desc:'Điểm bắt đầu của đơn hàng', pricing:true, locked:true},
@@ -71,7 +71,9 @@ export const CONFIG_FIELDS = {
     F('operation','Thao tác','string','Create',['Create','Update','Delete']),
     F('timing','Thời điểm','string','Before',['Before','After']),
     F('schedule','Lịch chạy (campaign)','string','Chạy thủ công')],
-  'webhook-trigger': [F('secret','Khoá bí mật (tuỳ chọn)','string','',[],false,{secret:true})],
+  'webhook-trigger': [F('triggerSource','Nguồn kích hoạt','string','webhook',['data','webhook','both'],true),
+    F('dataEntity','Loại dữ liệu kích hoạt','string','orders',['orders','products','customers']),
+    F('secret','Khoá bí mật webhook (tuỳ chọn)','string','',[],false,{secret:true})],
   'schedule-trigger': [F('scheduleKind','Chạy khi nào?','string','daily',
       ['everyMinutes','hourly','daily','weekly'],true),
     F('everyMinutes','Mỗi bao nhiêu phút?','number',30), F('time','Lúc mấy giờ? (giờ Việt Nam)','string','09:00'),
@@ -253,7 +255,7 @@ export function defaultConfig(type) {
     notification:{channel:'email', smtpCredentialId:'', slackCredentialId:'', to:'',
       subject:'Thông báo từ Muonroi Studio', message:'Xin chào {name}!'},
     generatePdf:{templateId:'', documentType:'invoice'}, pdfOutput:{templateId:'', documentType:'invoice'},
-    'webhook-trigger':{secret:''},
+    'webhook-trigger':{triggerSource:'webhook', dataEntity:'orders', secret:''},
     'schedule-trigger':{scheduleKind:'daily', time:'09:00', everyMinutes:30, weekday:1,
       cron:'0 9 * * *', timezone:'Asia/Ho_Chi_Minh'},
     loop:{sourceFact:'items', itemFact:'item', indexFact:'index', collectFact:'', resultFact:'loopResults',
@@ -320,7 +322,11 @@ export function sentenceFor(node) {
       ? 'Cảnh báo khi khách đặt ≥8 đơn trong 5 phút'
       : 'Cảnh báo khi khách thử coupon ≥5 lần trong 10 phút';
     case 'subWorkflow': return `Gọi quy trình con ${publishedWorkflowOptions().find(o => String(o.value) === String(c.workflowId))?.label || c.workflowId || '(chưa chọn)'}`;
-    case 'webhook-trigger': return 'Khi hệ thống khác gửi dữ liệu tới địa chỉ webhook';
+    case 'webhook-trigger': return c.triggerSource === 'data'
+      ? `Khi có ${{orders:'đơn hàng',products:'sản phẩm',customers:'khách hàng'}[c.dataEntity || 'orders'] || 'dữ liệu'} mới trong Dữ liệu (tạo tay hoặc nhập Excel/CSV)`
+      : c.triggerSource === 'both'
+        ? 'Khi có đơn/dữ liệu mới trong Dữ liệu hoặc hệ thống khác gửi webhook'
+        : 'Khi hệ thống khác gửi dữ liệu tới địa chỉ webhook';
     case 'schedule-trigger': return `Tự chạy ${scheduleDescribe(c)} (giờ Việt Nam)`;
     case 'http-request': {
       const cred = c.credentialId ? credentialOptions('httpCredentials')

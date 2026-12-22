@@ -123,7 +123,7 @@ public sealed class WorkflowRun
     public int? WorkflowId { get; set; }
     public string WorkflowName { get; set; } = string.Empty;
     public int WorkflowVersion { get; set; }
-    /// <summary>webhook|schedule|manual|campaign|crud</summary>
+    /// <summary>webhook|schedule|manual|campaign|crud|data-create|data-import</summary>
     public string TriggerType { get; set; } = "manual";
     /// <summary>success|failed|partial</summary>
     public string Status { get; set; } = "success";

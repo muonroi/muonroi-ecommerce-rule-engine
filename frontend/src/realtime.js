@@ -82,8 +82,13 @@ export async function initRealtime() {
   });
   connection.on('runStarted', event => {
     for (const k of Object.keys(liveNodeStates)) delete liveNodeStates[k];
+    const triggerLabel = {webhook:'webhook từ hệ thống khác', schedule:'theo lịch',
+      manual:'chạy tay', campaign:'campaign', crud:'quy tắc dữ liệu',
+      'data-create':'đơn/dữ liệu mới trong Dữ liệu (tạo tay)',
+      'data-import':'đơn/dữ liệu mới trong Dữ liệu (nhập Excel/CSV)'}[event.triggerType]
+      || event.triggerType;
     renderRunLive(`<strong>${icon('play', 14)} Đang chạy “${esc(event.workflowName)}” ` +
-      `(${esc(event.triggerType)})…</strong><ul class="run-live-steps"></ul>`);
+      `(${esc(triggerLabel)})…</strong><ul class="run-live-steps"></ul>`);
   });
   connection.on('runProgress', event => {
     liveNodeStates[event.nodeId] = event.status;

@@ -194,8 +194,9 @@ export function renderPublishInfo(saved, status) {
 }
 
 /* ───────────────────────── My Workflows ───────────────────────── */
-export const TRIGGER_LABELS = {webhook:'Webhook', schedule:'Theo lịch', crud:'Dữ liệu thay đổi',
-  manual:'Chạy tay', pricing:'Tính giá', campaign:'Campaign'};
+export const TRIGGER_LABELS = {webhook:'Webhook từ hệ thống khác', schedule:'Theo lịch',
+  crud:'Dữ liệu thay đổi', manual:'Chạy tay', pricing:'Tính giá', campaign:'Campaign',
+  data:'Đơn/dữ liệu mới trong Dữ liệu', 'data+webhook':'Đơn mới trong Dữ liệu + webhook'};
 export async function loadMyWorkflows() {
   try {
     const list = await client().workflows.list();

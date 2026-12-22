@@ -5,8 +5,10 @@ import { icon } from './icons.js';
 import { $, esc, fmtDateTime, fmtTime } from './util.js';
 
 /* ───────────────────────── Run history ───────────────────────── */
-export const RUN_TRIGGER_LABELS = {webhook:'Webhook', schedule:'Theo lịch', manual:'Chạy tay',
-  campaign:'Campaign', crud:'Quy tắc dữ liệu'};
+export const RUN_TRIGGER_LABELS = {webhook:'Webhook từ hệ thống khác', schedule:'Theo lịch',
+  manual:'Chạy tay', campaign:'Campaign', crud:'Quy tắc dữ liệu',
+  'data-create':'Đơn/dữ liệu mới trong Dữ liệu (tạo tay)',
+  'data-import':'Đơn/dữ liệu mới trong Dữ liệu (nhập Excel/CSV)'};
 export const RUN_STATUS_LABELS = {success:['ok','Thành công'], failed:['error','Thất bại'],
   partial:['partial','Xong nhưng có lỗi']};
 export async function loadRuns(selectRunId) {

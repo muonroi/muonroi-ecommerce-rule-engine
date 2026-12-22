@@ -146,8 +146,11 @@ public sealed partial class DynamicWorkflowEngine(AppDbContext db, HttpNodeExecu
                 break;
             case "webhook-trigger":
                 effect = ctx.DryRun
-                    ? "Khi hệ thống khác gửi dữ liệu tới địa chỉ webhook (đang chạy thử với dữ liệu mẫu)."
-                    : "Đã nhận dữ liệu từ webhook.";
+                    ? "Khi có đơn/dữ liệu mới trong Dữ liệu, hoặc hệ thống khác gửi dữ liệu tới " +
+                      "địa chỉ webhook (đang chạy thử với dữ liệu mẫu)."
+                    : string.Equals(ctx.Operation, "Create", StringComparison.OrdinalIgnoreCase)
+                        ? "Đã có dữ liệu mới trong Dữ liệu (tạo tay hoặc nhập Excel/CSV) — quy trình tự chạy."
+                        : "Đã nhận dữ liệu từ webhook.";
                 break;
             case "schedule-trigger":
                 effect = $"Chạy theo lịch: {DescribeSchedule(current)} (giờ Việt Nam).";

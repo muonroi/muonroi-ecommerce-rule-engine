@@ -351,6 +351,9 @@ Muonroi.Integration.Connectors.Registration.ConnectorRegistration
 builder.Services.AddSingleton<INotificationSender, MuonroiConnectorNotificationSender>();
 // P1: Excel/CSV import-export + Zalo/Telegram channels on the same vault.
 builder.Services.AddScoped<DataExchangeService>();
+// P5: published automation workflows with a data trigger source run when
+// a record is created in Data (manual create or Excel/CSV import).
+builder.Services.AddScoped<DataTriggerService>();
 builder.Services.AddHttpClient(NotifyChannelService.HttpClientName,
     c => c.Timeout = TimeSpan.FromSeconds(15));
 builder.Services.AddScoped<NotifyChannelService>();

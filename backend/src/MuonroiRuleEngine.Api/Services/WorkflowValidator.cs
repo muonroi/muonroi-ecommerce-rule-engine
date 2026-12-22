@@ -68,6 +68,23 @@ public static class WorkflowValidator
                     $"Bước '{n.Label}' trỏ tới địa chỉ nội bộ '{parsed.Host}' nên bị chặn (bảo vệ SSRF). " +
                     "Hãy dùng URL công khai.", n.Id, "url"));
         }
+        foreach (WorkflowNode n in nodes.Where(n => n.Type == "webhook-trigger"))
+        {
+            string? source = DynamicWorkflowEngine.GetString(n, "triggerSource");
+            if (!string.IsNullOrWhiteSpace(source) &&
+                source.Trim().ToLowerInvariant() is not ("data" or "webhook" or "both"))
+                errors.Add(new("trigger-source-invalid",
+                    $"Bước '{n.Label}' có nguồn kích hoạt chưa đúng. Hãy chọn: khi có đơn mới " +
+                    "trong Dữ liệu, khi hệ thống khác gửi webhook, hoặc cả hai.",
+                    n.Id, "triggerSource"));
+            string? dataEntity = DynamicWorkflowEngine.GetString(n, "dataEntity");
+            if (!string.IsNullOrWhiteSpace(dataEntity) &&
+                dataEntity.Trim().ToLowerInvariant() is not ("orders" or "products" or "customers"))
+                errors.Add(new("trigger-data-entity-invalid",
+                    $"Bước '{n.Label}' có loại dữ liệu kích hoạt chưa đúng. " +
+                    "Hãy chọn Đơn hàng, Sản phẩm hoặc Khách hàng.",
+                    n.Id, "dataEntity"));
+        }
         foreach (WorkflowNode n in nodes.Where(n => n.Type == "schedule-trigger"))
         {
             string? cron = DynamicWorkflowEngine.GetString(n, "cron");
