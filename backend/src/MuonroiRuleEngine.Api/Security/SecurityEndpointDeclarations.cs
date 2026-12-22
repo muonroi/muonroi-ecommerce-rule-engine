@@ -211,6 +211,13 @@ public sealed class SecurityEndpointDeclarations : IApplicationModelConvention
         ["POST api/studio/pdf-templates/render"] = null,
         ["POST api/studio/pdf-templates/preview"] = null,
         ["GET api/studio/pdf-files/{id:guid}"] = Permissions.PdfManage,
+        // Order documents (master-detail invoice, Excel/Word export, fillable
+        // form): same public-demo classification as pdf-templates/preview —
+        // TenantScope pins signed-in users to their own shop.
+        ["POST api/studio/pdf-documents/invoice"] = null,
+        ["POST api/studio/pdf-documents/invoice/excel"] = null,
+        ["POST api/studio/pdf-documents/invoice/word"] = null,
+        ["POST api/studio/pdf-documents/form"] = null,
         ["GET api/studio/outbox"] = null,
         ["GET api/license/status"] = null,
 

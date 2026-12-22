@@ -291,6 +291,8 @@ builder.Services.AddPdf(builder.Configuration);
 
 builder.Services.AddScoped<PricingService>();
 builder.Services.AddScoped<PdfDocumentService>();
+// Master-detail invoice / Excel+Word export / fillable AcroForm (core-demo-b).
+builder.Services.AddScoped<OrderDocumentService>();
 builder.Services.AddScoped<WorkflowSimulationService>();
 builder.Services.AddScoped<PromotionWizardService>();
 builder.Services.AddScoped<DynamicWorkflowEngine>();
