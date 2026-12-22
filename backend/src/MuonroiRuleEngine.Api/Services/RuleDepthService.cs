@@ -505,7 +505,7 @@ public sealed partial class RuleDepthService(
             "cepCount", "cepFlagged", "cepThreshold", "cepWindowMinutes",
             "decisionTableMatched", "decisionTableRow", "decisionTableRows",
             "decisionTablePolicy", "notificationChannel", "notificationSent",
-            "notificationOutbox"
+            "notificationOutbox", "originalTotal"
         };
         var diffs = new List<object>();
         foreach (string key in demoRecord.Keys.Union(shadowFacts.Keys)

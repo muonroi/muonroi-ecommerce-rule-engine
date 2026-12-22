@@ -244,7 +244,7 @@ public sealed class AutoPromotionTests(ApiFactory factory) : IClassFixture<ApiFa
             $"/api/dynamic/orders?tenantId={tenantId}");
         JsonElement importedOrder = orders.EnumerateArray()
             .Select(o => o.GetProperty("data"))
-            .Single(d => d.GetProperty("code").GetString() == "DH-AUTO-3");
+            .Single(d => d.TryGetProperty("code", out JsonElement code) && code.GetString() == "DH-AUTO-3");
         Assert.Equal(540_000m, importedOrder.GetProperty("total").GetDecimal());
         Assert.Equal(60_000m, importedOrder.GetProperty("promotionDiscount").GetDecimal());
 

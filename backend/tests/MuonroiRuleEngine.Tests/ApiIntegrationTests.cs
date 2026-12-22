@@ -271,7 +271,7 @@ public sealed class ApiIntegrationTests(ApiFactory factory) : IClassFixture<ApiF
     {
         var json = await _client.GetStringAsync("/ui-engine/catalog/graph");
         using var doc = JsonDocument.Parse(json);
-        Assert.Equal(10, doc.RootElement.GetProperty("nodes").GetArrayLength());
+        Assert.Equal(11, doc.RootElement.GetProperty("nodes").GetArrayLength());
         Assert.True(doc.RootElement.GetProperty("edges").GetArrayLength() >= 5);
     }
 }
