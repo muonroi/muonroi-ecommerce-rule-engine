@@ -5,7 +5,7 @@ This folder is the local NuGet feed the repo-root `nuget.config` resolves
 them from the pinned core commit:
 
 ```bash
-scripts/build-local-feed.sh          # core: ../muonroi-bb-core @ 182ab6fa
+scripts/build-local-feed.sh          # core: ../muonroi-bb-core @ 903d3c60
 dotnet restore backend/MuonroiRuleEngine.sln
 ```
 

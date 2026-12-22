@@ -8,28 +8,39 @@ using MuonroiRuleEngine.Api.Domain;
 namespace MuonroiRuleEngine.Api.Pdf;
 
 /// <summary>
-/// Order documents built on the new Muonroi.Pdf core APIs (core-demo-b):
+/// Order documents built on the Muonroi.Pdf core APIs:
 ///  - master-detail invoice via <see cref="PdfReportBuilder{T}"/>: master
-///    header fields, detail lines grouped by category with per-group
-///    subtotals and a grand total computed by the core model;
+///    header fields, detail lines grouped two levels deep (nhóm hàng →
+///    phân khúc giá) with a subtotal per level and a grand total computed
+///    by the core model; group headers repeat on continuation pages;
 ///  - the same report model exported to Excel (.xlsx) / Word (.docx) via
-///    <see cref="IDocumentExporter"/> (report HTML → OpenXML, tfoot totals
-///    become live SUM formulas in Excel);
+///    <see cref="IDocumentExporter"/> (report HTML → OpenXML; the Excel
+///    grand-total SUM covers detail rows only, never the nested subtotals);
 ///  - a fillable order-confirmation form: real AcroForm fields
-///    (<see cref="PdfFormField"/>) — text, check box, drop-down — attached
-///    through <see cref="PdfRenderOptions.FormFields"/>.
+///    (<see cref="PdfFormField"/>) — text, check box, drop-down — anchored
+///    to <c>data-mr-field</c> placeholders in the HTML template
+///    (<see cref="PdfFormField.AnchoredTo"/>), so no absolute coordinates
+///    have to be kept in sync with the layout by hand.
 ///
-/// NOTE (chờ feed): PdfReportBuilder / PdfFormField / IDocumentExporter ship
-/// in the Muonroi.Pdf package built from muonroi-bb-core HEAD 56d2657e.
-/// Until branch A publishes that build to the local NuGet feed and the
-/// Muonroi.Pdf PackageReference version is bumped, this file does not
-/// compile against the public 3.0.0 package. Keep the PackageReference —
-/// do not replace it with a ProjectReference.
+/// NOTE (chờ feed): nested grouping / placeholder anchoring ship in the
+/// Muonroi.Pdf package built from muonroi-bb-core branch
+/// core/pdf-nested-anchor. Until that build is published to the local NuGet
+/// feed (scripts/build-local-feed.sh --ref &lt;core commit&gt;) this file does
+/// not compile against the older 3.1.0-dev package. Keep the
+/// PackageReference — do not replace it with a ProjectReference.
 /// </summary>
 public sealed class OrderDocumentService(IMPdfService pdf, IDocumentExporter exporter)
 {
     public static string InvoiceNo(PricingResponse res) =>
         $"INV-{res.ExecutionId.ToString("N")[..8].ToUpperInvariant()}";
+
+    /// <summary>Second grouping level of the invoice: unit-price band.</summary>
+    public static string PriceBand(decimal unitPrice) => unitPrice switch
+    {
+        < 200_000m => "Dưới 200.000đ",
+        < 500_000m => "200.000đ – dưới 500.000đ",
+        _ => "Từ 500.000đ trở lên"
+    };
 
     /// <summary>Master-detail invoice model: grouped lines + subtotals + grand total.</summary>
     public static PdfReportDocument BuildInvoiceReport(
@@ -71,10 +82,13 @@ public sealed class OrderDocumentService(IMPdfService pdf, IDocumentExporter exp
                 PdfAggregateFunction.Sum, "#,##0", widthPercent: 12)
             .Column("Thành tiền (đ)", i => i.UnitPrice * i.Quantity, PdfReportAlign.Right,
                 PdfAggregateFunction.Sum, "#,##0", widthPercent: 23)
-            // Group key is the friendly Vietnamese category label so the
-            // subtotal row reads "Tổng phụ — Thời trang".
+            // Two grouping levels: nhóm hàng → phân khúc giá. Group keys are
+            // friendly Vietnamese labels so subtotal rows read e.g.
+            // "Tổng phụ — Thời trang / Từ 500.000đ trở lên".
             .GroupBy(i => PricingLabels.Category(i.Category),
                 key => $"Nhóm hàng: {key}")
+            .GroupBy(i => PriceBand(i.UnitPrice),
+                key => $"Phân khúc giá: {key}")
             .Rows(req.Items)
             .SubtotalLabel("Tổng phụ")
             .GrandTotalLabel("Tổng tiền hàng")
@@ -110,18 +124,12 @@ public sealed class OrderDocumentService(IMPdfService pdf, IDocumentExporter exp
                 Language = "vi-VN"
             }, ct);
 
-    // ── Fillable AcroForm ───────────────────────────────────────────────────
-    // A4 = 595.28 × 841.89 pt; 15 mm margins = 42.52 pt. Field coordinates
-    // are absolute points from the page top-left (PdfFormField contract), so
-    // the HTML below uses fixed pt heights that mirror these constants:
-    // title 26 + subtitle 18 + intro 18 + spacer 12, then 30 pt rows.
-    private const float MarginPt = 42.52f;
-    private const float LabelWidthPt = 158f;
-    private const float FieldWidthPt = 352f;
-    private const float FirstRowTopPt = MarginPt + 26 + 18 + 18 + 12;
-    private const float RowHeightPt = 30f;
-
-    private static float RowTop(int row) => FirstRowTopPt + row * RowHeightPt;
+    // ── Fillable AcroForm (placeholder-anchored) ───────────────────────────
+    // Fields anchor to data-mr-field placeholders in the HTML below; the
+    // engine computes each widget's page/rectangle from the laid-out
+    // placeholder, so editing the template (adding a row, longer shop name,
+    // wrapping intro) never misaligns the form — no absolute pt constants
+    // to keep in sync by hand.
 
     public static readonly string[] PaymentOptions =
         ["Tiền mặt", "Chuyển khoản", "Thẻ ngân hàng", "Thanh toán khi nhận hàng (COD)"];
@@ -134,32 +142,41 @@ public sealed class OrderDocumentService(IMPdfService pdf, IDocumentExporter exp
         _ => "Chuyển khoản"
     };
 
-    /// <summary>The AcroForm fields of the order-confirmation form (text/checkbox/dropdown).</summary>
-    public static IReadOnlyList<PdfFormField> BuildFormFields(PricingRequest req)
-    {
-        float x = MarginPt + LabelWidthPt;
-        return
-        [
-            PdfFormField.Text("customer_name", 0, x, RowTop(0) + 4, FieldWidthPt, 20,
-                defaultValue: req.Customer.Name, required: true,
-                tooltip: "Họ và tên người nhận hàng"),
-            PdfFormField.Text("phone", 0, x, RowTop(1) + 4, FieldWidthPt, 20,
-                required: true, tooltip: "Số điện thoại liên hệ khi giao hàng"),
-            PdfFormField.Text("email", 0, x, RowTop(2) + 4, FieldWidthPt, 20,
-                tooltip: "Email nhận hoá đơn điện tử"),
-            PdfFormField.Text("address", 0, x, RowTop(3) + 4, FieldWidthPt, 20,
-                required: true, tooltip: "Địa chỉ giao hàng đầy đủ"),
-            PdfFormField.DropDown("payment_method", PaymentOptions, 0, x, RowTop(4) + 4,
-                FieldWidthPt, 20, defaultValue: PaymentDefault(req.PaymentMethod),
-                required: true, tooltip: "Chọn hình thức thanh toán"),
-            PdfFormField.CheckBox("want_vat_invoice", 0, MarginPt, RowTop(5) + 5, 14,
-                tooltip: "Tick nếu bạn cần xuất hoá đơn VAT"),
-            PdfFormField.CheckBox("agree_terms", 0, MarginPt, RowTop(6) + 5, 14,
-                required: true, tooltip: "Tick để xác nhận đồng ý điều khoản mua hàng"),
-            PdfFormField.Text("note", 0, x, RowTop(7) + 4, FieldWidthPt, 50,
-                multiline: true, tooltip: "Ghi chú thêm cho shop (không bắt buộc)"),
-        ];
-    }
+    /// <summary>
+    /// The AcroForm fields of the order-confirmation form (text/checkbox/
+    /// dropdown), each anchored to its template placeholder. Page/coordinate
+    /// factory arguments are 0 — the placeholder decides placement, and
+    /// matchPlaceholderSize takes the widget size from the placeholder span.
+    /// </summary>
+    public static IReadOnlyList<PdfFormField> BuildFormFields(PricingRequest req) =>
+    [
+        PdfFormField.Text("customer_name", 0, 0, 0,
+            defaultValue: req.Customer.Name, required: true,
+            tooltip: "Họ và tên người nhận hàng")
+            .AnchoredTo("customer_name", matchPlaceholderSize: true),
+        PdfFormField.Text("phone", 0, 0, 0,
+            required: true, tooltip: "Số điện thoại liên hệ khi giao hàng")
+            .AnchoredTo("phone", matchPlaceholderSize: true),
+        PdfFormField.Text("email", 0, 0, 0,
+            tooltip: "Email nhận hoá đơn điện tử")
+            .AnchoredTo("email", matchPlaceholderSize: true),
+        PdfFormField.Text("address", 0, 0, 0,
+            required: true, tooltip: "Địa chỉ giao hàng đầy đủ")
+            .AnchoredTo("address", matchPlaceholderSize: true),
+        PdfFormField.DropDown("payment_method", PaymentOptions, 0, 0, 0,
+            defaultValue: PaymentDefault(req.PaymentMethod),
+            required: true, tooltip: "Chọn hình thức thanh toán")
+            .AnchoredTo("payment_method", matchPlaceholderSize: true),
+        PdfFormField.CheckBox("want_vat_invoice", 0, 0, 0,
+            tooltip: "Tick nếu bạn cần xuất hoá đơn VAT")
+            .AnchoredTo("want_vat_invoice", matchPlaceholderSize: true),
+        PdfFormField.CheckBox("agree_terms", 0, 0, 0,
+            required: true, tooltip: "Tick để xác nhận đồng ý điều khoản mua hàng")
+            .AnchoredTo("agree_terms", matchPlaceholderSize: true),
+        PdfFormField.Text("note", 0, 0, 0,
+            multiline: true, tooltip: "Ghi chú thêm cho shop (không bắt buộc)")
+            .AnchoredTo("note", matchPlaceholderSize: true),
+    ];
 
     public async Task<(byte[] Bytes, PdfRenderResult Result)> FillableFormPdfAsync(
         PricingRequest req, PricingResponse res, ShopSettings shop, CancellationToken ct)
@@ -182,35 +199,42 @@ public sealed class OrderDocumentService(IMPdfService pdf, IDocumentExporter exp
 
     private static string BuildFormHtml(PricingRequest req, PricingResponse res, ShopSettings shop)
     {
-        // Fixed pt heights mirror FirstRowTopPt/RowHeightPt so the printed
-        // labels line up with the AcroForm widgets overlaid on top.
+        // Placeholder spans carry the field geometry (width/height in pt);
+        // labels are plain flow content. The anchored widgets land exactly
+        // on the spans wherever the layout puts them.
         var sb = new StringBuilder();
         sb.Append($$"""
         <!DOCTYPE html><html><head><meta charset="utf-8"/><style>
           body { font-family: Arial, sans-serif; font-size: 11pt; color: #222; margin: 0; }
-          .title { height: 26pt; line-height: 26pt; font-size: 16pt; font-weight: bold;
-                   color: {{shop.BrandColor}}; margin: 0; padding: 0; }
-          .sub { height: 18pt; line-height: 18pt; margin: 0; padding: 0; color: #555; }
-          .intro { height: 18pt; line-height: 18pt; margin: 0; padding: 0; }
-          .spacer { height: 12pt; margin: 0; padding: 0; }
-          .row { height: 30pt; line-height: 30pt; margin: 0; padding: 0; }
-          .row-note { height: 58pt; line-height: 30pt; margin: 0; padding: 0; }
+          .title { font-size: 16pt; font-weight: bold; color: {{shop.BrandColor}}; margin: 0 0 4pt 0; }
+          .sub { margin: 0 0 4pt 0; color: #555; }
+          .intro { margin: 0 0 14pt 0; }
+          table { width: 100%; border-collapse: separate; border-spacing: 0; table-layout: fixed; }
+          td { padding: 5pt 0; vertical-align: top; }
           .foot { margin-top: 18pt; color: #555; font-size: 10pt; }
         </style></head><body>
         <p class="title">PHIẾU XÁC NHẬN ĐƠN HÀNG</p>
         <p class="sub">{{Esc(shop.ShopName)}} — Đơn {{Esc(InvoiceNo(res))}} — Tổng thanh toán: <b>{{Esc(VndMoney.Format(res.GrandTotal, res.Currency))}}</b></p>
         <p class="intro">Vui lòng điền thông tin bên dưới (bấm vào ô trống để gõ), rồi lưu/gửi lại cho shop.</p>
-        <p class="spacer"></p>
+        <table><tbody>
         """);
-        foreach (string label in new[]
+        foreach ((string label, string field) in new[]
                  {
-                     "Họ và tên người nhận *", "Số điện thoại *", "Email nhận hoá đơn",
-                     "Địa chỉ giao hàng *", "Hình thức thanh toán *"
+                     ("Họ và tên người nhận *", "customer_name"),
+                     ("Số điện thoại *", "phone"),
+                     ("Email nhận hoá đơn", "email"),
+                     ("Địa chỉ giao hàng *", "address"),
+                     ("Hình thức thanh toán *", "payment_method")
                  })
-            sb.Append($"<p class=\"row\">{Esc(label)}</p>");
-        sb.Append("<p class=\"row\">&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;Tôi cần xuất hoá đơn VAT</p>");
-        sb.Append("<p class=\"row\">&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;Tôi đồng ý với điều khoản mua hàng *</p>");
-        sb.Append("<p class=\"row-note\">Ghi chú cho shop</p>");
+        {
+            sb.Append($"<tr><td style=\"width:34%;\">{Esc(label)}</td>" +
+                      $"<td><span data-mr-field=\"{field}\" style=\"display:inline-block;width:320pt;height:20pt\"></span></td></tr>");
+        }
+        sb.Append("<tr><td colspan=\"2\"><span data-mr-field=\"want_vat_invoice\" style=\"display:inline-block;width:14pt;height:14pt\"></span> Tôi cần xuất hoá đơn VAT</td></tr>");
+        sb.Append("<tr><td colspan=\"2\"><span data-mr-field=\"agree_terms\" style=\"display:inline-block;width:14pt;height:14pt\"></span> Tôi đồng ý với điều khoản mua hàng *</td></tr>");
+        sb.Append("<tr><td>Ghi chú cho shop</td>" +
+                  "<td><span data-mr-field=\"note\" style=\"display:inline-block;width:320pt;height:50pt\"></span></td></tr>");
+        sb.Append("</tbody></table>");
         sb.Append("""
         <p class="foot">Ô có dấu * là bắt buộc. File PDF này điền trực tiếp được bằng
         Adobe Acrobat, trình duyệt hoặc ứng dụng đọc PDF trên điện thoại — không cần in ra giấy.</p>

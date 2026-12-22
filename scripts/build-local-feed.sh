@@ -13,7 +13,7 @@
 #                               [--out DIR] [--keep-cache]
 #
 # Defaults: core = $MUONROI_CORE_DIR or ../muonroi-bb-core next to this repo,
-# ref = 182ab6fa (develop merge of core/rule-pdf-improvements),
+# ref = 903d3c60 (core/pdf-nested-anchor on develop 1d19d1b2),
 # version = 3.1.0-dev, out = ./local-feed.
 #
 # The core checkout is never modified: the pinned ref is packed from a
@@ -25,7 +25,7 @@ set -euo pipefail
 
 REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 CORE_DIR="${MUONROI_CORE_DIR:-$REPO_DIR/../muonroi-bb-core}"
-CORE_REF="182ab6fa"
+CORE_REF="903d3c60"
 VERSION="3.1.0-dev"
 OUT_DIR="$REPO_DIR/local-feed"
 CLEAR_CACHE=1
