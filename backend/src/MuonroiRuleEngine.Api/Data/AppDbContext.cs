@@ -374,6 +374,22 @@ public sealed class RuleSetControlRecord
     public DateTime UpdatedAt { get; set; } = DateTime.UtcNow;
 }
 
+/// <summary>Golden-set baseline of sample orders for one tenant: the
+/// Muonroi.RuleEngine.Testing GoldenSet JSON captured from real pricing,
+/// re-run after rule/promotion changes to report which sample orders
+/// changed and by how much money. One row per (tenant, set name);
+/// re-capturing bumps Version.</summary>
+public sealed class GoldenBaselineRecord
+{
+    public int Id { get; set; }
+    public string TenantId { get; set; } = "default";
+    public string Name { get; set; } = string.Empty;
+    public int Version { get; set; } = 1;
+    public string SetJson { get; set; } = string.Empty;
+    public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+    public DateTime UpdatedAt { get; set; } = DateTime.UtcNow;
+}
+
 public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(options)
 {
     public DbSet<Shop> Shops => Set<Shop>();
@@ -396,6 +412,7 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
     public DbSet<BillingInvoice> BillingInvoices => Set<BillingInvoice>();
     public DbSet<RuleSetControlRecord> RuleSetControls => Set<RuleSetControlRecord>();
     public DbSet<TenantApiKey> TenantApiKeys => Set<TenantApiKey>();
+    public DbSet<GoldenBaselineRecord> GoldenBaselines => Set<GoldenBaselineRecord>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -428,5 +445,7 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
         modelBuilder.Entity<BillingInvoice>().HasIndex(i => new { i.TenantId, i.CreatedAt });
         modelBuilder.Entity<RuleSetControlRecord>()
             .HasIndex(r => new { r.TenantId, r.WorkflowName, r.Version }).IsUnique();
+        modelBuilder.Entity<GoldenBaselineRecord>()
+            .HasIndex(g => new { g.TenantId, g.Name }).IsUnique();
     }
 }

@@ -117,3 +117,24 @@ export function promptDialog({title, message = '', initial = '', confirmLabel = 
     input.focus(); input.select();
   });
 }
+
+/* Khoá chống chạy trùng (Idempotency-Key): cùng nội dung + cùng lượt
+   (nonce) thì cùng khoá, nên bấm đúp / gửi lại do mạng chập chờn không
+   tạo hai lần; đổi nội dung hoặc đã thành công (tăng nonce) thì khoá
+   mới, thao tác chủ đích vẫn chạy. Máy chủ dedupe bằng core
+   IRuleIdempotencyStore. */
+export async function idempotencyKeyFor(scope, payload, nonce) {
+  const text = `${scope}|${nonce}|${JSON.stringify(payload)}`;
+  try {
+    const digest = await crypto.subtle.digest(
+      'SHA-256', new TextEncoder().encode(text));
+    const hex = [...new Uint8Array(digest)]
+      .map(b => b.toString(16).padStart(2, '0')).join('');
+    return `${scope}-${nonce}-${hex.slice(0, 32)}`;
+  } catch {
+    let h = 5381;
+    for (let i = 0; i < text.length; i++)
+      h = ((h << 5) + h + text.charCodeAt(i)) >>> 0;
+    return `${scope}-${nonce}-${h.toString(16)}`;
+  }
+}

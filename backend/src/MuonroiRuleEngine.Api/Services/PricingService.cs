@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Muonroi.RuleEngine.Abstractions;
+using Muonroi.RuleEngine.Abstractions.Execution;
 using Muonroi.RuleEngine.Core;
 using MuonroiRuleEngine.Api.Data;
 using MuonroiRuleEngine.Api.Domain;
@@ -31,8 +32,13 @@ public sealed class PricingService(
 
         var sw = Stopwatch.StartNew();
         // BestEffort: collect every rule outcome/reason instead of throwing on first failure.
+        // Core resource limits (mặc định): bounded steps/facts/timeout per
+        // quote; a limit breach throws RuleExecutionLimitExceededException
+        // instead of running unbounded.
         OrchestratorResult result = await orchestrator.ExecuteWithResultAsync(
-            context, ExecutionMode.BestEffort, cancellationToken: ct);
+            context, ExecutionMode.BestEffort,
+            new RuleExecutionRequest { Limits = RuleExecutionLimits.Default },
+            cancellationToken: ct);
         sw.Stop();
 
         FactBag f = result.Facts;

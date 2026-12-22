@@ -20,7 +20,8 @@ namespace MuonroiRuleEngine.Api.Services;
 /// the same mã đơn updates the order and does not re-run anything.
 /// </summary>
 public sealed class DataExchangeService(AppDbContext db, AuditService? audit = null,
-    DataTriggerService? dataTrigger = null)
+    DataTriggerService? dataTrigger = null,
+    Muonroi.RuleEngine.DecisionTable.IDecisionTableExecutor? tableExecutor = null)
 {
     public const int MaxFileBytes = 2 * 1024 * 1024;
     public const int MaxRows = 1000;
@@ -146,7 +147,8 @@ public sealed class DataExchangeService(AppDbContext db, AuditService? audit = n
                 if (entity == "orders")
                 {
                     decimal discount = await AutoPromotionService.ApplyToOrderRecordAsync(
-                        db, tenantId, record, previous: null, ct, autoPromotions);
+                        db, tenantId, record, previous: null, ct, autoPromotions,
+                        tableExecutor);
                     if (discount > 0)
                     {
                         promoAppliedOrders++;

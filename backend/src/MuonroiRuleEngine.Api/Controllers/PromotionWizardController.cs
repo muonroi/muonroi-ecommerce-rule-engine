@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
+using Muonroi.RuleEngine.Abstractions.Execution;
 using MuonroiRuleEngine.Api.Data;
 using MuonroiRuleEngine.Api.Domain;
 using MuonroiRuleEngine.Api.Services;
@@ -24,7 +25,8 @@ public sealed class PromotionWizardController(
     TenantScope tenantScope,
     BillingService billing,
     AuditService audit,
-    UserAuthService userAuth) : ControllerBase
+    UserAuthService userAuth,
+    IRuleIdempotencyStore idempotency) : ControllerBase
 {
     [HttpPost("preview")]
     public async Task<IActionResult> Preview(
@@ -64,10 +66,38 @@ public sealed class PromotionWizardController(
             db, HttpContext, input.TenantId, ct);
         if (!scope.Ok) return scope.Error!;
         string tenantId = scope.TenantId!;
+
+        // Chống chạy trùng khi xuất bản: a double-click / retried POST with
+        // the same Idempotency-Key returns the first publish result instead
+        // of creating another PromotionRule + workflow version (core
+        // IRuleIdempotencyStore). No key = previous behaviour.
+        string? idempotencyKey;
+        try { idempotencyKey = IdempotentResponses.KeyFrom(HttpContext); }
+        catch (ArgumentException ex) { return BadRequest(new { error = ex.Message }); }
+        if (idempotencyKey is null)
+        {
+            (int status, object payload, string? location) =
+                await SaveCoreAsync(input, promo, scope, tenantId, ct);
+            return IdempotentResponses.ToResult(this,
+                IdempotentResponses.From(status, payload, location),
+                replayed: false);
+        }
+        (IdempotentResponses.Stored stored, bool replayed) =
+            await IdempotentResponses.ExecuteOnceAsync(
+                idempotency, $"promo-wizard-save:{tenantId}:{idempotencyKey}",
+                token => SaveCoreAsync(input, promo, scope, tenantId, token), ct);
+        return IdempotentResponses.ToResult(this, stored, replayed);
+    }
+
+    private async Task<(int Status, object Payload, string? Location)> SaveCoreAsync(
+        PromotionWizardService.Input input, PromotionWizardService.Normalized promo,
+        TenantScope.Result scope, string tenantId, CancellationToken ct)
+    {
         WorkflowGraph graph = PromotionWizardService.BuildGraph(promo);
         var graphErrors = WorkflowValidator.Validate(graph).Errors;
         if (graphErrors.Count > 0)
-            return BadRequest(new { error = graphErrors[0].Message, errors = graphErrors });
+            return (StatusCodes.Status400BadRequest,
+                new { error = graphErrors[0].Message, errors = graphErrors }, null);
 
         using IDisposable quotaLock = await QuotaGate.AcquireAsync(ct);
         bool isNewName = !await db.Workflows.AnyAsync(
@@ -85,8 +115,8 @@ public sealed class PromotionWizardController(
                     (quota.ErrorVi ?? "Vượt hạn mức quy trình.") +
                     $" (wizard khuyến mãi “{promo.Name}”)",
                     actorUserId: quotaActor?.Id ?? 0, targetType: "Workflow", ct: ct);
-                return StatusCode(StatusCodes.Status403Forbidden,
-                    new { error = quota.ErrorVi });
+                return (StatusCodes.Status403Forbidden,
+                    new { error = quota.ErrorVi }, null);
             }
         }
 
@@ -159,7 +189,7 @@ public sealed class PromotionWizardController(
                 : "Đã lưu nháp — khuyến mãi tự động chưa bật nên đơn thật chưa được " +
                   "giảm. Bấm Xuất bản khuyến mãi, hoặc bật trong danh sách “Khuyến mãi " +
                   "tự động của shop” trong wizard này khi sẵn sàng.";
-        return Created($"/api/studio/workflows/{def.Id}", new
+        return (StatusCodes.Status201Created, new
         {
             workflow = StudioController.WorkflowDto(def),
             coupon = couponRule is null ? null : new
@@ -170,7 +200,7 @@ public sealed class PromotionWizardController(
             autoPromotion = autoRule is null ? null : AutoDto(autoRule),
             summary = promo.Summary,
             howToUse
-        });
+        }, $"/api/studio/workflows/{def.Id}");
     }
 
     private static object AutoDto(PromotionRule rule) => new

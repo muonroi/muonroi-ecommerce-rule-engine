@@ -12,7 +12,7 @@ using Xunit;
 namespace MuonroiRuleEngine.Tests;
 
 /// <summary>Rule-engine depth batch (docs/RULE-ENGINE-DEPTH-PLAN.md):
-/// hit policies incl. the pinned upstream executor bug, CEP windows,
+/// hit policies (full DMN set in the new core), CEP windows,
 /// graph compiler, canary bucketing, and the control-plane API end to end.</summary>
 public sealed class RuleDepthUnitTests
 {
@@ -23,18 +23,19 @@ public sealed class RuleDepthUnitTests
         pairs.ToDictionary(p => p.Item1, p => p.Item2, StringComparer.OrdinalIgnoreCase);
 
     [Fact]
-    public async Task UpstreamExecutor_CollectSum_FallsThroughToFirst_PinnedBug()
+    public async Task CoreExecutor_CollectSum_AggregatesAllMatches()
     {
-        // Pin verified package behaviour: DecisionTableExecutor does not
-        // implement CollectSum and silently returns the first matched row.
-        // When upstream fixes this, this test fails and HitPolicyExecutor's
-        // workaround can be removed.
+        // New core: CollectSum is implemented by DecisionTableExecutor
+        // itself (the old pinned fall-through-to-first bug is fixed), so
+        // the demo workaround was deleted. One synthetic output row holds
+        // the decimal sum; MatchedRowIds lists every contributing row.
         var executor = new DecisionTableExecutor();
         DecisionTableExecutionResult result = await executor.ExecuteAsync(
             Stacking(), Facts(("tier", "vip"), ("subtotal", 600_000m), ("couponCount", 2m)));
         Assert.True(result.Matched);
         Assert.Single(result.Outputs);
-        Assert.Equal(["vip"], result.MatchedRowIds);
+        Assert.Equal(["vip", "big-order", "multi-coupon"], result.MatchedRowIds);
+        Assert.Equal(0.15m, result.Outputs[0].Outputs["stackedDiscountRate"]);
     }
 
     [Fact]
@@ -43,7 +44,8 @@ public sealed class RuleDepthUnitTests
         var executor = new HitPolicyExecutor(new DecisionTableExecutor());
         HitPolicyExecutor.Result result = await executor.ExecuteAsync(
             Stacking(), Facts(("tier", "vip"), ("subtotal", 600_000m), ("couponCount", 2m)));
-        Assert.True(result.AggregatedByDemo);
+        Assert.False(result.AggregatedByDemo);
+        Assert.True(result.AggregatedByCore);
         Assert.Equal(["vip", "big-order", "multi-coupon"], result.MatchedRowIds);
         Assert.Equal(0.15m, result.Outputs["stackedDiscountRate"]);
     }

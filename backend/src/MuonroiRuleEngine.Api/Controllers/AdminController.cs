@@ -235,8 +235,9 @@ public sealed class AdminController(AppDbContext db, TenantScope tenantScope) : 
                 }
                 : value;
         }
-        // HitPolicyExecutor wraps the package executor (Collect*/OutputOrder
-        // workaround, Unique friendly error — docs/RULE-ENGINE-DEPTH-PLAN.md §2).
+        // HitPolicyExecutor is a thin wrapper: Collect sum/min/max/count
+        // aggregation is core engine code now; the wrapper only adds the
+        // Vietnamese label + friendly Unique/Any violation message.
         HitPolicy? policyOverride = Enum.TryParse<HitPolicy>(
             input.HitPolicy, ignoreCase: true, out HitPolicy parsed) ? parsed : null;
         var stopwatch = System.Diagnostics.Stopwatch.StartNew();
@@ -252,6 +253,7 @@ public sealed class AdminController(AppDbContext db, TenantScope tenantScope) : 
                 HitPolicy = result.Policy.ToString(),
                 HitPolicyLabelVi = Services.HitPolicyExecutor.LabelVi(result.Policy),
                 result.AggregatedByDemo,
+                result.AggregatedByCore,
                 Outputs = result.Rows,
                 AggregatedOutputs = result.Outputs,
                 EvaluationMs = stopwatch.Elapsed.TotalMilliseconds

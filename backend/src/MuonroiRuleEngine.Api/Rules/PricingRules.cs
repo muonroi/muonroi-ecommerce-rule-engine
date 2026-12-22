@@ -243,7 +243,8 @@ public sealed class CouponPromotionRule(AppDbContext db) : IRule<OrderContext>
 /// tier / switched off). See AutoPromotionService.
 /// </summary>
 [RuleGroup("pricing")]
-public sealed class AutoPromotionRule(AppDbContext db) : IRule<OrderContext>
+public sealed class AutoPromotionRule(AppDbContext db,
+    Muonroi.RuleEngine.DecisionTable.IDecisionTableExecutor tableExecutor) : IRule<OrderContext>
 {
     public string Code => "AUTO_PROMOTION";
     public int Order => 55;
@@ -254,8 +255,12 @@ public sealed class AutoPromotionRule(AppDbContext db) : IRule<OrderContext>
         decimal subtotal = facts.Get<decimal>("subtotal");
         IReadOnlyList<PromotionRule> promotions =
             await Services.AutoPromotionService.LatestAsync(db, ctx.TenantId, ct);
-        Services.AutoPromotionService.Result result = Services.AutoPromotionService.Evaluate(
-            promotions, subtotal, ctx.Customer.Tier, ctx.Request.ExcludeAutoPromotionName);
+        // Stacked total from the core CollectSum decision table
+        // (cộng dồn nhiều khoản giảm), not a hand sum.
+        Services.AutoPromotionService.Result result =
+            await Services.AutoPromotionService.EvaluateCollectAsync(
+                tableExecutor, promotions, subtotal, ctx.Customer.Tier,
+                ctx.Request.ExcludeAutoPromotionName, ct);
         facts.Set("autoPromotionAmount", result.TotalAmount);
         facts.Set("autoPromotionLines", result.Lines);
         foreach (Services.AutoPromotionService.Evaluation applied in result.Applied)

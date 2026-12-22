@@ -233,6 +233,7 @@ public static class SeedData
         await EnsureSaasSchemaAsync(db, postgres, id, dt, ct);
         await EnsureRuleDepthSchemaAsync(db, id, dt, ct);
         await EnsureAutoPromotionSchemaAsync(db, postgres, ct);
+        await EnsureGoldenSchemaAsync(db, id, dt, ct);
     }
 
     /// <summary>P5-A additive schema: PromotionRule.Kind/Name so a no-code
@@ -744,6 +745,23 @@ public static class SeedData
                 "CreatedAt" {dt} NOT NULL, "UpdatedAt" {dt} NOT NULL);
             CREATE UNIQUE INDEX IF NOT EXISTS "IX_RuleSetControls_Tenant_Workflow_Version"
                 ON "RuleSetControls" ("TenantId", "WorkflowName", "Version");
+            """, ct);
+#pragma warning restore EF1002
+    }
+
+    /// <summary>Golden-set sample-order baselines (core GoldenSet JSON per
+    /// tenant). Idempotent CREATE IF NOT EXISTS for existing DBs.</summary>
+    private static async Task EnsureGoldenSchemaAsync(
+        AppDbContext db, string id, string dt, CancellationToken ct)
+    {
+#pragma warning disable EF1002
+        await db.Database.ExecuteSqlRawAsync($"""
+            CREATE TABLE IF NOT EXISTS "GoldenBaselines" (
+                {id}, "TenantId" TEXT NOT NULL, "Name" TEXT NOT NULL,
+                "Version" INTEGER NOT NULL, "SetJson" TEXT NOT NULL,
+                "CreatedAt" {dt} NOT NULL, "UpdatedAt" {dt} NOT NULL);
+            CREATE UNIQUE INDEX IF NOT EXISTS "IX_GoldenBaselines_Tenant_Name"
+                ON "GoldenBaselines" ("TenantId", "Name");
             """, ct);
 #pragma warning restore EF1002
     }

@@ -6,7 +6,7 @@ import { fieldHtml, optionLabel } from './workflow-utils.js';
 import { icon } from './icons.js';
 import { loadOutbox } from './runs-logs.js';
 import { refreshExchangeHint } from './data-exchange.js';
-import { $, confirmDialog, esc, money, toast } from './util.js';
+import { $, confirmDialog, esc, idempotencyKeyFor, money, toast } from './util.js';
 
 /* ───────────────────────── Data tab ───────────────────────── */
 
@@ -131,6 +131,10 @@ export function showDataError(e) {
       `<li class="${t.isSuccess ? 'ok' : 'bad'}"><strong>${esc(t.label)}:</strong> ${esc(t.effectText)}</li>`).join('')}</ul>` : ''}`;
   toast('Bị chặn: ' + e.message);
 }
+/* Lượt tạo bản ghi: tăng sau mỗi lần tạo thành công để tạo thêm một
+   bản ghi giống hệt là thao tác mới; bấm đúp/gửi lại cùng lượt thì
+   cùng khoá chống trùng, máy chủ không tạo hai đơn / áp khuyến mãi hai lần. */
+let createNonce = 0;
 export async function saveDataRecord() {
   const data = readDataForm();
   try {
@@ -138,7 +142,11 @@ export async function saveDataRecord() {
       ? await api(`/api/dynamic/${S.currentEntity}/${S.editingRecordId}?tenantId=${currentTenantId()}`,
           {method:'PUT', body: JSON.stringify(data)})
       : await api(`/api/dynamic/${S.currentEntity}?tenantId=${currentTenantId()}`,
-          {method:'POST', body: JSON.stringify(data)});
+          {method:'POST',
+           headers: {'Idempotency-Key': await idempotencyKeyFor(
+             `dynamic-create-${S.currentEntity}`, data, createNonce)},
+           body: JSON.stringify(data)});
+    if (!S.editingRecordId) createNonce++;
     const promoNote = result.record?.data?.promotionNote;
     showDataTrace(result, (S.editingRecordId ? 'Đã cập nhật bản ghi.' : 'Đã tạo bản ghi mới.') +
       (promoNote ? ' ' + promoNote : ''));
